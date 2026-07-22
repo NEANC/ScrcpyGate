@@ -159,14 +159,14 @@ def extract_instance_nav_callbacks(state: PyWebIOPageState) -> dict[str, tuple[s
 def extract_config_status(state: PyWebIOPageState, boundary: int) -> str:
     """从导航边界之后的页面输出提取配置运行状态。"""
     outputs = [output for sequence, output in state.output_history if sequence > boundary]
-    for output in outputs:
+    for output in reversed(outputs):
         scope = str(output.get("scope") or "")
         if scope != "header_status":
             continue
         text = _content_text(output.get("content")).strip().lower()
         if text in STATUS_TEXT_MAP:
             return STATUS_TEXT_MAP[text]
-    for output in outputs:
+    for output in reversed(outputs):
         scope = str(output.get("scope") or "")
         if scope != "scheduler_btn":
             continue

@@ -133,6 +133,18 @@ class TestAlasWebSocketExtraction(unittest.TestCase):
 
         self.assertEqual(result, "disconnected")
 
+    def test_output_ctl_replace_uses_new_status(self):
+        state = PyWebIOPageState()
+        state.apply_message({"command": "output", "spec": {"scope": "header_status", "content": "Idle"}})
+        state.apply_message({
+            "command": "output_ctl",
+            "spec": {"scope": "header_status", "replace": {"content": "Running"}},
+        })
+
+        result = extract_config_status(state, 0)
+
+        self.assertEqual(result, "running")
+
 
 from app.alas_websocket import AlasControlCommand
 from app.alas_websocket import build_buttons_callback_event
