@@ -78,3 +78,57 @@ class TestPyWebIOPageState(unittest.TestCase):
         self.assertEqual(state.session_id, "new-session")
         self.assertEqual(state.outputs, [])
         self.assertEqual(state.output_history, [])
+
+
+from app.alas_websocket import extract_config_status
+from app.alas_websocket import extract_instance_names
+from app.alas_websocket import extract_instance_nav_callbacks
+
+
+class TestAlasWebSocketExtraction(unittest.TestCase):
+    """测试配置、导航 callback 与状态提取。"""
+
+    def test_extract_instance_names_from_alas_instance_scope(self):
+        state = PyWebIOPageState()
+        state.apply_message({
+            "command": "output",
+            "spec": {
+                "scope": "alas-instance-list",
+                "content": {"buttons": [{"label": "alas"}, {"label": "maa"}]},
+            },
+        })
+
+        self.assertEqual(extract_instance_names(state), ["alas", "maa"])
+
+    def test_extract_instance_nav_callbacks_with_value(self):
+        state = PyWebIOPageState()
+        state.apply_message({
+            "command": "output",
+            "spec": {
+                "scope": "alas-instance-list",
+                "content": {
+                    "callback_id": "cb-nav",
+                    "buttons": [{"label": "alas", "value": "alas"}],
+                },
+            },
+        })
+
+        callbacks = extract_instance_nav_callbacks(state)
+
+        self.assertEqual(callbacks["alas"], ("cb-nav", "alas"))
+
+    def test_extract_config_status_from_header_status(self):
+        state = PyWebIOPageState()
+        state.apply_message({"command": "output", "spec": {"scope": "header_status", "content": "Update"}})
+
+        result = extract_config_status(state, 0)
+
+        self.assertEqual(result, "update")
+
+    def test_not_running_does_not_match_running(self):
+        state = PyWebIOPageState()
+        state.apply_message({"command": "output", "spec": {"scope": "header_status", "content": "not running"}})
+
+        result = extract_config_status(state, 0)
+
+        self.assertEqual(result, "disconnected")
