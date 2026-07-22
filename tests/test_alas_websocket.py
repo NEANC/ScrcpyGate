@@ -207,3 +207,42 @@ class TestAlasWebSocketButtonAction(unittest.TestCase):
         result = find_button_action(state, 0, "stop")
 
         self.assertEqual(result, ("cb-stop", "stop"))
+
+
+from app.alas_websocket import ALAS_STATUS_QUEUED
+from app.alas_websocket import AlasWebSocketManager
+
+
+class TestAlasWebSocketManager(unittest.IsolatedAsyncioTestCase):
+    """测试 ALAS WebSocket manager 快照与控制队列。"""
+
+    async def test_initial_snapshot(self):
+        manager = AlasWebSocketManager("http://127.0.0.1:22267")
+
+        snapshot = manager.get_snapshot()
+
+        self.assertEqual(snapshot["connection_state"], "stopped")
+        self.assertFalse(snapshot["ready"])
+        self.assertEqual(snapshot["configs"], [])
+        self.assertEqual(snapshot["pending_controls"], [])
+
+    async def test_post_action_denied_without_callback(self):
+        manager = AlasWebSocketManager("http://127.0.0.1:22267")
+        permission = AlasWebSocketPermission(config_name="alas", can_run=False, can_edit=False)
+
+        result = await manager.post_action("alas", "start", permission)
+
+        self.assertFalse(result)
+        self.assertEqual(manager.control_errors["alas"], "permission_denied")
+        self.assertEqual(manager.statuses.get("alas"), None)
+
+    async def test_post_action_queues_allowed_control(self):
+        manager = AlasWebSocketManager("http://127.0.0.1:22267")
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+
+        result = await manager.post_action("alas", "start", permission)
+        snapshot = manager.get_snapshot()
+
+        self.assertTrue(result)
+        self.assertEqual(manager.statuses["alas"], ALAS_STATUS_QUEUED)
+        self.assertEqual(snapshot["pending_controls"], [{"config_name": "alas", "action": "start"}])
