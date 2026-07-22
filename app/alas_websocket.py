@@ -259,3 +259,51 @@ def validate_control_permission(command: AlasControlCommand) -> str:
     if command.config_name != permission.config_name:
         return "permission_denied"
     return ""
+
+
+START_BUTTON_LABELS = {"start", "启动", "啟動", "実行"}
+STOP_BUTTON_LABELS = {"stop", "停止", "中止"}
+
+
+def find_button_action(state: PyWebIOPageState, boundary: int, action: str) -> tuple[str, str] | None:
+    """查找开始或停止按钮的 callback id 与 value。"""
+    labels = START_BUTTON_LABELS if action == "start" else STOP_BUTTON_LABELS
+    for sequence, output in state.output_history:
+        if sequence <= boundary:
+            continue
+        if output.get("scope") != "scheduler_btn":
+            continue
+        content = output.get("content")
+        group_callback_id = _extract_callback_id(content)
+        for button in _iter_buttons(content):
+            label = str(button.get("label") or button.get("value") or "").strip().lower()
+            if label not in labels:
+                continue
+            callback_id = str(button.get("callback_id") or group_callback_id or "")
+            value = str(button.get("value") or button.get("label") or action)
+            if callback_id:
+                return callback_id, value
+        direct = _extract_direct_button_action(content, labels, action)
+        if direct:
+            return direct
+    return None
+
+
+def _extract_direct_button_action(content: Any, labels: set[str], action: str) -> tuple[str, str] | None:
+    """从直接 button content 中提取 callback id 与 value。"""
+    if isinstance(content, dict):
+        tag = str(content.get("tag") or "").lower()
+        label = str(content.get("label") or content.get("value") or content.get("content") or "").strip().lower()
+        if tag == "button" and label in labels:
+            callback_id = _extract_callback_id(content)
+            value = str(content.get("value") or content.get("label") or action)
+            if callback_id:
+                return callback_id, value
+        nested = content.get("content")
+        return _extract_direct_button_action(nested, labels, action)
+    if isinstance(content, list):
+        for item in content:
+            result = _extract_direct_button_action(item, labels, action)
+            if result:
+                return result
+    return None

@@ -172,3 +172,38 @@ class TestAlasWebSocketControl(unittest.TestCase):
         command = AlasControlCommand(config_name="maa", action="stop", permission=permission)
 
         self.assertEqual(validate_control_permission(command), "")
+
+
+from app.alas_websocket import find_button_action
+
+
+class TestAlasWebSocketButtonAction(unittest.TestCase):
+    """测试开始/停止按钮 callback 提取。"""
+
+    def test_find_start_button_from_buttons_group(self):
+        state = PyWebIOPageState()
+        state.apply_message({
+            "command": "output",
+            "spec": {
+                "scope": "scheduler_btn",
+                "content": {"callback_id": "cb-scheduler", "buttons": [{"label": "Start", "value": "start"}]},
+            },
+        })
+
+        result = find_button_action(state, 0, "start")
+
+        self.assertEqual(result, ("cb-scheduler", "start"))
+
+    def test_find_stop_button_from_attributes(self):
+        state = PyWebIOPageState()
+        state.apply_message({
+            "command": "output",
+            "spec": {
+                "scope": "scheduler_btn",
+                "content": {"tag": "button", "label": "Stop", "callback_id": "cb-stop", "value": "stop"},
+            },
+        })
+
+        result = find_button_action(state, 0, "stop")
+
+        self.assertEqual(result, ("cb-stop", "stop"))
