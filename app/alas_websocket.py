@@ -107,3 +107,114 @@ class PyWebIOPageState:
     def _clear_scope(self, scope: str) -> None:
         """清理指定 scope 的当前输出，保留历史输出边界。"""
         self.outputs = [output for output in self.outputs if output.get("scope") != scope]
+
+
+STATUS_TEXT_MAP = {
+    "running": "running",
+    "run": "running",
+    "idle": "idle",
+    "waiting": "idle",
+    "error": "error",
+    "failed": "error",
+    "update": "update",
+    "updating": "update",
+}
+
+
+def extract_instance_names(state: PyWebIOPageState) -> list[str]:
+    """从 ALAS 侧边栏输出中提取配置名称。"""
+    names: list[str] = []
+    for _, output in state.output_history:
+        scope = str(output.get("scope") or "")
+        if not scope.startswith("alas-instance-"):
+            continue
+        content = output.get("content")
+        for button in _iter_buttons(content):
+            name = str(button.get("label") or button.get("value") or "").strip()
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
+def extract_instance_nav_callbacks(state: PyWebIOPageState) -> dict[str, tuple[str, str]]:
+    """从 ALAS 侧边栏 buttons 中提取配置导航 callback。"""
+    callbacks: dict[str, tuple[str, str]] = {}
+    for _, output in state.output_history:
+        scope = str(output.get("scope") or "")
+        if not scope.startswith("alas-instance-"):
+            continue
+        content = output.get("content")
+        callback_id = _extract_callback_id(content)
+        if not callback_id:
+            continue
+        for button in _iter_buttons(content):
+            name = str(button.get("label") or button.get("value") or "").strip()
+            value = str(button.get("value") or name)
+            if name:
+                callbacks[name] = (callback_id, value)
+    return callbacks
+
+
+def extract_config_status(state: PyWebIOPageState, boundary: int) -> str:
+    """从导航边界之后的页面输出提取配置运行状态。"""
+    outputs = [output for sequence, output in state.output_history if sequence > boundary]
+    for output in outputs:
+        scope = str(output.get("scope") or "")
+        if scope != "header_status":
+            continue
+        text = _content_text(output.get("content")).strip().lower()
+        if text in STATUS_TEXT_MAP:
+            return STATUS_TEXT_MAP[text]
+    for output in outputs:
+        scope = str(output.get("scope") or "")
+        if scope != "scheduler_btn":
+            continue
+        for button in _iter_buttons(output.get("content")):
+            label = str(button.get("label") or button.get("value") or "").strip().lower()
+            if label == "start" or label == "启动" or label == "啟動" or label == "実行":
+                return "idle"
+            if label == "stop" or label == "停止" or label == "中止":
+                return "running"
+    return "disconnected"
+
+
+def _iter_buttons(content: Any) -> list[dict[str, Any]]:
+    """递归提取 PyWebIO content 中的 buttons。"""
+    if isinstance(content, dict):
+        buttons = content.get("buttons")
+        if isinstance(buttons, list):
+            return [button for button in buttons if isinstance(button, dict)]
+        nested = content.get("content")
+        return _iter_buttons(nested)
+    if isinstance(content, list):
+        result: list[dict[str, Any]] = []
+        for item in content:
+            result.extend(_iter_buttons(item))
+        return result
+    return []
+
+
+def _extract_callback_id(content: Any) -> str:
+    """从 PyWebIO content 中提取 callback id。"""
+    if isinstance(content, dict):
+        callback_id = content.get("callback_id")
+        if callback_id:
+            return str(callback_id)
+        return _extract_callback_id(content.get("content"))
+    if isinstance(content, list):
+        for item in content:
+            callback_id = _extract_callback_id(item)
+            if callback_id:
+                return callback_id
+    return ""
+
+
+def _content_text(content: Any) -> str:
+    """将 PyWebIO content 转为可匹配文本。"""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, dict):
+        return _content_text(content.get("content") or content.get("label") or content.get("value") or "")
+    if isinstance(content, list):
+        return " ".join(_content_text(item) for item in content)
+    return str(content or "")
