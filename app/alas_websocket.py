@@ -218,3 +218,44 @@ def _content_text(content: Any) -> str:
     if isinstance(content, list):
         return " ".join(_content_text(item) for item in content)
     return str(content or "")
+
+
+@dataclass(frozen=True)
+class AlasControlCommand:
+    """ALAS 控制命令。"""
+
+    config_name: str
+    action: str
+    permission: AlasWebSocketPermission
+
+
+def build_pin_callback_event(callback_id: str, value: str) -> dict[str, Any]:
+    """构造 PyWebIO pin/onchange callback 事件。"""
+    return {
+        "event": "callback",
+        "task_id": "main",
+        "data": {"callback_id": str(callback_id), "value": str(value)},
+    }
+
+
+def build_buttons_callback_event(callback_id: str, value: str) -> dict[str, Any]:
+    """构造 PyWebIO buttons callback 事件。"""
+    return {
+        "event": "callback",
+        "task_id": str(callback_id),
+        "data": value,
+    }
+
+
+def validate_control_permission(command: AlasControlCommand) -> str:
+    """校验 ALAS 控制命令权限，返回空字符串表示允许。"""
+    if command.action not in {"start", "stop"}:
+        return "invalid_action"
+    permission = command.permission
+    if not permission.can_run:
+        return "permission_denied"
+    if permission.is_admin:
+        return ""
+    if command.config_name != permission.config_name:
+        return "permission_denied"
+    return ""

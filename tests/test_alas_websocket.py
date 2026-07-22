@@ -132,3 +132,43 @@ class TestAlasWebSocketExtraction(unittest.TestCase):
         result = extract_config_status(state, 0)
 
         self.assertEqual(result, "disconnected")
+
+
+from app.alas_websocket import AlasControlCommand
+from app.alas_websocket import build_buttons_callback_event
+from app.alas_websocket import build_pin_callback_event
+from app.alas_websocket import validate_control_permission
+
+
+class TestAlasWebSocketControl(unittest.TestCase):
+    """测试控制事件与权限校验。"""
+
+    def test_build_pin_callback_event(self):
+        event = build_pin_callback_event("cb-pin", "alas")
+
+        self.assertEqual(event["event"], "callback")
+        self.assertEqual(event["task_id"], "main")
+        self.assertEqual(event["data"], {"callback_id": "cb-pin", "value": "alas"})
+
+    def test_build_buttons_callback_event(self):
+        event = build_buttons_callback_event("cb-button", "start")
+
+        self.assertEqual(event, {"event": "callback", "task_id": "cb-button", "data": "start"})
+
+    def test_permission_rejects_without_run_permission(self):
+        permission = AlasWebSocketPermission(config_name="alas", can_run=False, can_edit=False)
+        command = AlasControlCommand(config_name="alas", action="start", permission=permission)
+
+        self.assertEqual(validate_control_permission(command), "permission_denied")
+
+    def test_permission_rejects_other_config_for_non_admin(self):
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+        command = AlasControlCommand(config_name="maa", action="stop", permission=permission)
+
+        self.assertEqual(validate_control_permission(command), "permission_denied")
+
+    def test_permission_allows_admin_cross_config(self):
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False, is_admin=True)
+        command = AlasControlCommand(config_name="maa", action="stop", permission=permission)
+
+        self.assertEqual(validate_control_permission(command), "")
