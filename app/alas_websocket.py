@@ -3,6 +3,7 @@
 
 """ScrcpyGate 内置 ALAS PyWebIO WebSocket 通讯能力。"""
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any
 
@@ -307,3 +308,93 @@ def _extract_direct_button_action(content: Any, labels: set[str], action: str) -
             if result:
                 return result
     return None
+
+
+ALAS_STATUS_QUEUED = "queued"
+CONNECTION_STOPPED = "stopped"
+
+
+class AlasWebSocketManager:
+    """管理 ALAS PyWebIO WebSocket 通讯、控制队列与状态快照。"""
+
+    def __init__(self, base_url: str, poll_interval: float = 3.0, poll_mode: str = "round_robin") -> None:
+        self.base_url = base_url
+        self.poll_interval = poll_interval
+        self.poll_mode = poll_mode
+        self.configs: list[str] = []
+        self.statuses: dict[str, str] = {}
+        self.tasks: dict[str, str] = {}
+        self.scan_errors: dict[str, str] = {}
+        self.control_errors: dict[str, str] = {}
+        self.connection_state = CONNECTION_STOPPED
+        self.ready = False
+        self.bootstrapped = False
+        self.transport_available = False
+        self.last_transport_error = ""
+        self.failure_count = 0
+        self.consecutive_degraded_count = 0
+        self.last_scan_config = ""
+        self.initial_scan_completed = False
+        self._control_queue: asyncio.Queue[AlasControlCommand] = asyncio.Queue()
+        self._active_control_targets: set[str] = set()
+        self._main_task: asyncio.Task[None] | None = None
+
+    async def post_action(self, config_name: str, action: str, permission: AlasWebSocketPermission) -> bool:
+        """提交 ALAS start/stop 控制命令。"""
+        command = AlasControlCommand(config_name=config_name, action=action, permission=permission)
+        error = validate_control_permission(command)
+        if error:
+            self.control_errors[config_name] = error
+            return False
+        await self._control_queue.put(command)
+        self.statuses[config_name] = ALAS_STATUS_QUEUED
+        return True
+
+    def get_snapshot(self) -> dict[str, Any]:
+        """返回 ALAS WebSocket manager 当前快照。"""
+        return {
+            "configs": list(self.configs),
+            "statuses": dict(self.statuses),
+            "tasks": dict(self.tasks),
+            "scan_errors": dict(self.scan_errors),
+            "control_errors": dict(self.control_errors),
+            "connection_state": self.connection_state,
+            "ready": self.ready,
+            "bootstrapped": self.bootstrapped,
+            "transport_available": self.transport_available,
+            "last_transport_error": self.last_transport_error,
+            "failure_count": self.failure_count,
+            "consecutive_degraded_count": self.consecutive_degraded_count,
+            "pending_controls": self._pending_controls_snapshot(),
+            "active_control_targets": sorted(self._active_control_targets),
+            "poll_interval": self.poll_interval,
+            "poll_mode": self.poll_mode,
+            "last_scan_config": self.last_scan_config,
+            "initial_scan_completed": self.initial_scan_completed,
+        }
+
+    def get_status_all(self) -> dict[str, str]:
+        """返回所有配置状态，初始化扫描期间补充 scanning。"""
+        result = dict(self.statuses)
+        if not self.initial_scan_completed:
+            for config_name in self.configs:
+                result.setdefault(config_name, "scanning")
+        return result
+
+    async def stop(self) -> None:
+        """停止 manager 主任务并进入 stopped。"""
+        if self._main_task:
+            self._main_task.cancel()
+            try:
+                await self._main_task
+            except asyncio.CancelledError:
+                pass
+        self.connection_state = CONNECTION_STOPPED
+        self.transport_available = False
+
+    def _pending_controls_snapshot(self) -> list[dict[str, str]]:
+        """返回控制队列快照。"""
+        return [
+            {"config_name": command.config_name, "action": command.action}
+            for command in list(self._control_queue._queue)
+        ]
