@@ -312,6 +312,8 @@ def _extract_direct_button_action(content: Any, labels: set[str], action: str) -
 
 ALAS_STATUS_QUEUED = "queued"
 CONNECTION_STOPPED = "stopped"
+CONNECTION_CONNECTING = "connecting"
+CONNECTION_PAUSED = "paused"
 
 
 class AlasWebSocketManager:
@@ -398,3 +400,37 @@ class AlasWebSocketManager:
             {"config_name": command.config_name, "action": command.action}
             for command in list(self._control_queue._queue)
         ]
+
+    async def start(self) -> None:
+        """启动 ALAS WebSocket manager 主循环。"""
+        if self._main_task and not self._main_task.done():
+            return
+        self.connection_state = CONNECTION_CONNECTING
+        self._main_task = asyncio.create_task(self._run_loop())
+
+    async def _run_loop(self) -> None:
+        """串行执行连接、扫描、控制和恢复逻辑。"""
+        try:
+            self.transport_available = False
+            await asyncio.sleep(0)
+        except asyncio.CancelledError:
+            self.connection_state = CONNECTION_STOPPED
+            self.transport_available = False
+            raise
+
+
+def should_reply_js_yield(message: dict[str, Any]) -> bool:
+    """判断 PyWebIO run_script 消息是否需要 js_yield 响应。"""
+    if message.get("command") != "run_script":
+        return False
+    spec = message.get("spec") or {}
+    return bool(spec.get("eval")) and bool(message.get("task_id"))
+
+
+def build_js_yield_event(message: dict[str, Any]) -> dict[str, Any]:
+    """构造 PyWebIO js_yield 响应事件。"""
+    return {
+        "event": "js_yield",
+        "task_id": message.get("task_id"),
+        "data": None,
+    }

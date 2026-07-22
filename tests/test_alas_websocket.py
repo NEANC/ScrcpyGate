@@ -246,3 +246,22 @@ class TestAlasWebSocketManager(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result)
         self.assertEqual(manager.statuses["alas"], ALAS_STATUS_QUEUED)
         self.assertEqual(snapshot["pending_controls"], [{"config_name": "alas", "action": "start"}])
+
+
+from app.alas_websocket import build_js_yield_event
+from app.alas_websocket import should_reply_js_yield
+
+
+class TestAlasWebSocketProtocol(unittest.TestCase):
+    """测试 PyWebIO 协议辅助函数。"""
+
+    def test_should_reply_js_yield_for_eval_run_script(self):
+        message = {"command": "run_script", "task_id": "task-js", "spec": {"eval": True}}
+
+        self.assertTrue(should_reply_js_yield(message))
+        self.assertEqual(build_js_yield_event(message), {"event": "js_yield", "task_id": "task-js", "data": None})
+
+    def test_should_not_reply_js_yield_without_eval(self):
+        message = {"command": "run_script", "task_id": "task-js", "spec": {"eval": False}}
+
+        self.assertFalse(should_reply_js_yield(message))
