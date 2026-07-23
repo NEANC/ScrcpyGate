@@ -483,6 +483,7 @@ class AlasWebSocketManager:
         session_changed = self.page_state.apply_message(message)
         if session_changed:
             self.nav_callbacks.clear()
+            self.pin_nav_callback = None
         if should_reply_js_yield(message):
             await self._send_event(build_js_yield_event(message))
         return message
@@ -662,6 +663,10 @@ class AlasWebSocketManager:
             return
 
         if self.poll_mode == "round_robin":
+            await self._scan_next_config()
+        elif self.poll_mode == "full_scan":
+            await self._full_scan()
+        else:
             await self._scan_next_config()
 
     async def _full_scan(self) -> None:
