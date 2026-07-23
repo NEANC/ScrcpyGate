@@ -110,6 +110,7 @@ class AlasBackendModesTests(unittest.TestCase):
         storage.set_setting("alas_backend_mode", "websocket")
         storage.set_setting("alas_token", "")
 
+        alas.resolve_base_url = lambda raw: raw or "http://127.0.0.1:22267"
         result = alas.status_for_config("test-config")
         self.assertTrue(result["configured"])
 
@@ -174,6 +175,44 @@ class AlasBackendModesTests(unittest.TestCase):
         alas.save_settings({"backend_mode": "overlay"})
         self.assertEqual(storage.get_setting("alas_backend_mode"), "overlay")
 
+
+    def test_websocket_configured_does_not_require_token_explicit(self):
+        """WebSocket 模式 configured() 在 enabled 且 base_url 为 HTTP URL 时返回 true，Token 为空不影响。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://192.168.5.18:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        storage.set_setting("alas_token", "")
+
+        self.assertTrue(alas.configured())
+        self.assertFalse(alas.public_settings()["token_set"])
+
+    def test_overlay_configured_requires_token_explicit(self):
+        """Overlay 模式 configured() 仍要求 token。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_backend_mode", "overlay")
+        storage.set_setting("alas_token", "")
+
+        self.assertFalse(alas.configured())
+
+    def test_ensure_manager_replaces_stale_base_url_manager(self):
+        """ensure_manager() 遇到残留的不同 base_url manager 时防御性 stop 并重建。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://192.168.5.18:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+
+        first = FakeManager()
+        first.base_url = "http://127.0.0.1:22267"
+        alas._manager = first
+
+        async def exercise():
+            second = await alas.ensure_manager()
+            self.assertTrue(first.stopped)
+            self.assertIsNot(first, second)
+
+        asyncio.run(exercise())
 
     def test_websocket_toggle_running_becomes_stop(self):
         """WebSocket 模式 toggle：running 状态转换为 stop。"""

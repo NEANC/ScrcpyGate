@@ -39,6 +39,20 @@ def backend_mode() -> str:
     return mode if mode in VALID_BACKEND_MODES else "overlay"
 
 
+def configured() -> bool:
+    """返回当前 ALAS 后端是否具备基础连接配置。"""
+    settings = _settings(False)
+    if not settings.get("enabled"):
+        return False
+    if backend_mode() == "websocket":
+        try:
+            resolve_base_url(settings.get("base_url") or "")
+        except ValueError:
+            return False
+        return True
+    return bool(settings.get("token_set"))
+
+
 def public_settings() -> dict:
     result = _settings(False)
     result.pop("current_config", None)
@@ -106,13 +120,16 @@ async def ensure_manager() -> "AlasWebSocketManager | None":
     global _manager, _manager_loop
     mode = backend_mode()
     settings = _settings()
-    if mode != "websocket" or not settings.get("enabled"):
+    if mode != "websocket" or not configured():
         return None
     if _test_manager is not None:
         return _test_manager
     base_url = settings["base_url"]
     if _manager is not None and getattr(_manager, "base_url", "").rstrip("/") == base_url.rstrip("/"):
         return _manager
+    if _manager is not None:
+        await _manager.stop()
+        _manager = None
     _manager_loop = asyncio.get_running_loop()
     _manager = AlasWebSocketManager(base_url=base_url)
     await _manager.start()
@@ -255,11 +272,7 @@ def status_for_config(config_name: str, include_configs: bool = False) -> dict:
     result = {
         "ok": True,
         "settings": public_settings(),
-        "configured": (
-            bool(settings.get("enabled"))
-            if mode == "websocket"
-            else bool(settings.get("enabled") and settings.get("token_set"))
-        ),
+        "configured": configured(),
         "status": "disabled" if not settings.get("enabled") else "disconnected",
         "task": "",
         "config": config_name,
