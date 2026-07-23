@@ -378,8 +378,7 @@ class AlasWebSocketManager:
         self.page_state = PyWebIOPageState()
         self.nav_callbacks: dict[str, tuple[str, str]] = {}
         self.pin_nav_callback = ""
-        self._control_queue: asyncio.Queue[AlasControlCommand] = asyncio.Queue()
-        self._pending_controls: list[dict[str, str]] = []
+        self._pending_controls: list[AlasControlCommand] = []
         self._active_control_targets: set[str] = set()
         self._main_task: asyncio.Task[None] | None = None
 
@@ -390,8 +389,7 @@ class AlasWebSocketManager:
         if error:
             self.control_errors[config_name] = error
             return False
-        await self._control_queue.put(command)
-        self._pending_controls.append({"config_name": config_name, "action": action})
+        self._pending_controls.append(command)
         self.statuses[config_name] = ALAS_STATUS_QUEUED
         return True
 
@@ -439,7 +437,7 @@ class AlasWebSocketManager:
 
     def _pending_controls_snapshot(self) -> list[dict[str, str]]:
         """返回控制队列快照。"""
-        return list(self._pending_controls)
+        return [{"config_name": c.config_name, "action": c.action} for c in self._pending_controls]
 
     async def _connect(self) -> None:
         """构造 WebSocket URL 并通过 connect factory 建立连接。"""
@@ -611,8 +609,13 @@ class AlasWebSocketManager:
         self._active_control_targets.add(command.config_name)
 
         try:
+            self._remove_pending_control(command)
             boundary = self.page_state.output_sequence
-            await self._scan_config(command.config_name)
+            try:
+                await self._scan_config(command.config_name)
+            except Exception:
+                self._put_control_front(command)
+                return
 
             result = find_button_action(self.page_state, boundary, command.action)
             if result is None:
@@ -638,7 +641,7 @@ class AlasWebSocketManager:
         Args:
             command: 需要重新入队的控制命令。
         """
-        self._control_queue._queue.appendleft(command)
+        self._pending_controls.insert(0, command)
 
     def _remove_pending_control(self, command: AlasControlCommand) -> None:
         """从 pending_controls 中移除已处理的命令。
@@ -648,17 +651,15 @@ class AlasWebSocketManager:
         """
         self._pending_controls = [
             entry for entry in self._pending_controls
-            if not (entry["config_name"] == command.config_name and entry["action"] == command.action)
+            if not (entry.config_name == command.config_name and entry.action == command.action)
         ]
 
     async def _process_one_cycle(self) -> None:
         """处理一个主循环周期：优先执行控制命令，否则轮询。"""
-        try:
-            command = self._control_queue.get_nowait()
+        if self._pending_controls:
+            command = self._pending_controls.pop(0)
             await self._execute_control(command)
             return
-        except asyncio.QueueEmpty:
-            pass
 
         if self.poll_mode == "round_robin":
             await self._scan_next_config()
