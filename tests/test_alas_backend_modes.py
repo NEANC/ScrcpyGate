@@ -558,6 +558,24 @@ class AlasSaveSettingsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             alas.save_settings({"base_url": "ftp://invalid"})
 
+    def test_switch_to_websocket_save_settings_does_not_probe_runtime(self):
+        """从 Overlay 切换到 WebSocket 并保存 base_url 时不进行同步网络探测。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_backend_mode", "overlay")
+
+        def fail_probe(_raw):
+            raise RuntimeError("probe called")
+
+        alas.resolve_base_url = fail_probe
+        alas.save_settings({
+            "backend_mode": "websocket",
+            "base_url": "http://10.255.255.1:22267",
+        })
+
+        self.assertEqual("websocket", storage.get_setting("alas_backend_mode"))
+        self.assertEqual("http://10.255.255.1:22267", storage.get_setting("alas_base_url"))
+
 
 if __name__ == "__main__":
     unittest.main()

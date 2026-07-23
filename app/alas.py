@@ -70,12 +70,18 @@ def save_settings(payload: dict) -> None:
     """保存 ALAS 设置，backend_mode 变化时停止旧 WebSocket manager。"""
     old_base_url = storage.get_setting("alas_base_url") or "http://127.0.0.1:22267"
     old_backend_mode = backend_mode()
+    target_backend_mode = old_backend_mode
+    if "backend_mode" in payload:
+        raw_mode = (payload.get("backend_mode") or "").strip().lower()
+        if not raw_mode or raw_mode not in VALID_BACKEND_MODES:
+            raise ValueError("invalid backend_mode")
+        target_backend_mode = raw_mode
 
     if "enabled" in payload:
         storage.set_setting("alas_enabled", "true" if payload.get("enabled") else "false")
     if payload.get("base_url") is not None:
         raw = str(payload.get("base_url") or "").strip().rstrip("/") or "http://127.0.0.1:22267"
-        if backend_mode() == "websocket":
+        if target_backend_mode == "websocket":
             parsed = urlparse(raw)
             if parsed.scheme not in ("http", "https") or not parsed.netloc:
                 raise ValueError("invalid websocket base_url: must be http:// or https:// with host")
@@ -94,10 +100,7 @@ def save_settings(payload: dict) -> None:
             raise ValueError("invalid ALAS token")
         storage.set_setting("alas_token", token)
     if "backend_mode" in payload:
-        raw_mode = (payload.get("backend_mode") or "").strip().lower()
-        if not raw_mode or raw_mode not in VALID_BACKEND_MODES:
-            raise ValueError("invalid backend_mode")
-        storage.set_setting("alas_backend_mode", raw_mode)
+        storage.set_setting("alas_backend_mode", target_backend_mode)
 
     new_base_url = storage.get_setting("alas_base_url") or "http://127.0.0.1:22267"
     new_backend_mode = backend_mode()
