@@ -3050,6 +3050,10 @@ td.table-action-cell {
   line-height: 1.55;
 }
 
+.alas-token-optional-hint {
+  margin-top: 4px;
+}
+
 .user-expiry-field {
   display: grid;
   gap: var(--ui-space-3);

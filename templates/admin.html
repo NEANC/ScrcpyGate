@@ -8,7 +8,7 @@
   <script src="/static/js/theme-init.js?v=fd7b6ddc6cde"></script>
   <link rel="stylesheet" href="/static/css/ui-tokens.css?v=0b50d7eab843">
   <link rel="stylesheet" href="/static/css/ui-components.css?v=54474b070308">
-  <link rel="stylesheet" href="/static/css/admin.css?v=12d5cfe40c60">
+  <link rel="stylesheet" href="/static/css/admin.css?v=23360ffcba32">
   <script src="/static/js/i18n.js?v=fa6da4c7cff5" defer></script>
   <script src="/static/js/ui-core.js?v=ec67834375f9" defer></script>
 </head>
@@ -466,7 +466,7 @@
     <div class="form-grid drawer-form">
       <div class="col-12"><label for="alasBaseUrl">Runtime URL</label><input id="alasBaseUrl" placeholder="http://127.0.0.1:22267" autocomplete="url"></div>
       <div class="col-12"><label for="alasBackendMode">{{ t('admin.ui.drawers.alas_connection.backend_mode_label') }}</label><select id="alasBackendMode"><option value="overlay">{{ t('admin.ui.drawers.alas_connection.backend_mode_overlay') }}</option><option value="websocket">{{ t('admin.ui.drawers.alas_connection.backend_mode_websocket') }}</option></select></div>
-      <div class="col-12"><label for="alasToken">{{ t('admin.ui.drawers.alas_connection.token') }}</label><input id="alasToken" type="password" placeholder="{{ t('admin.ui.drawers.alas_connection.token_placeholder') }}" autocomplete="new-password"><p id="alasTokenOptional" class="form-hint muted" style="margin-top:4px" hidden>{{ t('admin.ui.drawers.alas_connection.token_optional') }}</p></div>
+      <div class="col-12"><label for="alasToken">{{ t('admin.ui.drawers.alas_connection.token') }}</label><input id="alasToken" type="password" placeholder="{{ t('admin.ui.drawers.alas_connection.token_placeholder') }}" autocomplete="new-password"><p id="alasTokenOptional" class="form-hint muted alas-token-optional-hint" hidden>{{ t('admin.ui.drawers.alas_connection.token_optional') }}</p></div>
     </div>
     <p class="muted drawer-note">{{ t('admin.ui.drawers.alas_connection.note') }}</p>
   </div>
