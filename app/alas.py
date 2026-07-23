@@ -250,9 +250,10 @@ def list_configs() -> dict:
     if backend_mode() == "websocket":
         mgr = _get_manager()
         if mgr is None:
-            return {"ok": False, "configs": [], "error": "WebSocket manager not available"}
+            return {"ok": False, "configs": [], "runtime_configs": [], "backend_mode": "websocket", "error": "WebSocket manager not available"}
         snapshot = mgr.get_snapshot()
-        return {"ok": True, "configs": list(snapshot.get("configs", []))}
+        configs = list(snapshot.get("configs", []))
+        return {"ok": True, "configs": configs, "runtime_configs": configs, "backend_mode": "websocket"}
     payload, _, err = request_api("configs", timeout=2.0)
     if err:
         return {"ok": False, "configs": [], "error": err}
@@ -311,7 +312,7 @@ def _websocket_status_for_config(result: dict, settings: dict, config_name: str,
         return result
     mgr = _get_manager()
     if mgr is None:
-        result.update({"ok": False, "error": "WebSocket manager not available"})
+        result.update({"ok": False, "status": "disconnected", "error": "WebSocket manager not available"})
         return result
     snapshot = mgr.get_snapshot()
     statuses = snapshot.get("statuses", {})
@@ -389,6 +390,13 @@ def control_for_config_with_permission(action: str, config_name: str, permission
 
 
 def get_config(config_name: str | None = None) -> dict:
+    if backend_mode() == "websocket":
+        return {
+            "ok": False,
+            "unsupported": True,
+            "backend_mode": "websocket",
+            "error": "WebSocket 模式暂不支持读取或编辑 ALAS 配置 JSON",
+        }
     current = sanitize_config_name(config_name or _settings(True).get("current_config") or "alas")
     payload, code, err = request_api("config", params={"config": current}, timeout=4.0)
     if err:
@@ -397,6 +405,13 @@ def get_config(config_name: str | None = None) -> dict:
 
 
 def save_config(source: str, target: str, data: object, update_current: bool = True) -> dict:
+    if backend_mode() == "websocket":
+        return {
+            "ok": False,
+            "unsupported": True,
+            "backend_mode": "websocket",
+            "error": "WebSocket 模式暂不支持读取或编辑 ALAS 配置 JSON",
+        }
     source = sanitize_config_name(source)
     target = sanitize_config_name(target)
     st = status_for_config(target, False).get("status")

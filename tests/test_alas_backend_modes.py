@@ -148,6 +148,61 @@ class AlasBackendModesTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["configs"], ["fake-a", "fake-b"])
 
+    def test_websocket_list_configs_returns_runtime_configs(self):
+        """WebSocket 模式 list_configs() 返回 configs、runtime_configs 和 backend_mode。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://127.0.0.1:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+
+        fake = FakeManager()
+        fake._snapshot["configs"] = ["alas", "归属 3"]
+        alas._test_manager = fake
+
+        result = alas.list_configs()
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(["alas", "归属 3"], result["configs"])
+        self.assertEqual(["alas", "归属 3"], result["runtime_configs"])
+        self.assertEqual("websocket", result["backend_mode"])
+
+    def test_websocket_status_reads_manager_snapshot_without_token(self):
+        """WebSocket 模式 status_for_config() 从 fake manager snapshot 读取 running/task，且不返回 Token 错误。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://127.0.0.1:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        storage.set_setting("alas_token", "")
+
+        fake = FakeManager()
+        fake._snapshot["configs"] = ["alas"]
+        fake._snapshot["statuses"] = {"alas": "running"}
+        fake._snapshot["tasks"] = {"alas": "主线图"}
+        alas._test_manager = fake
+
+        result = alas.status_for_config("alas", False)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual("running", result["status"])
+        self.assertEqual("主线图", result["task"])
+        self.assertNotIn("Token", result.get("error", ""))
+
+    def test_websocket_config_json_is_unsupported(self):
+        """WebSocket 模式 get_config() 和 save_config() 返回 unsupported=True，不返回 Token 错误。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://127.0.0.1:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        storage.set_setting("alas_token", "")
+
+        loaded = alas.get_config("alas")
+        self.assertTrue(loaded.get("unsupported"))
+        self.assertNotIn("Token", loaded.get("error", ""))
+
+        saved = alas.save_config("alas", "alas", {"foo": "bar"})
+        self.assertTrue(saved.get("unsupported"))
+        self.assertNotIn("Token", saved.get("error", ""))
+
     def test_save_settings_stops_old_manager_on_url_or_mode_change(self):
         """切换 base_url 或 backend_mode 会停止旧 manager。"""
         storage, alas = load_modules(self.tmp)
