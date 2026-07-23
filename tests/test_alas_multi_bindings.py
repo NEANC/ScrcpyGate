@@ -105,11 +105,11 @@ class AlasMultiBindingRouteTests(unittest.TestCase):
         self.bind("alice", "AliceReadOnly", False, False)
         calls = []
 
-        def control_for_config(action, config_name):
-            calls.append((action, config_name))
+        def control_for_config_with_permission(action, config_name, permission):
+            calls.append((action, config_name, permission))
             return {"ok": True, "action": "restart", "config": config_name, "alas": {"status": "running", "config": config_name}}
 
-        self.main.alas.control_for_config = control_for_config
+        self.main.alas.control_for_config_with_permission = control_for_config_with_permission
 
         allowed = self.client.post(
             "/api/alas/toggle",
@@ -125,7 +125,10 @@ class AlasMultiBindingRouteTests(unittest.TestCase):
         self.assertEqual(allowed.status_code, 200)
         self.assertEqual(allowed.json()["config"], "AliceMain")
         self.assertEqual(denied.status_code, 403)
-        self.assertEqual(calls, [("toggle", "AliceMain")])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], "toggle")
+        self.assertEqual(calls[0][1], "AliceMain")
+        self.assertFalse(calls[0][2]["is_admin"])
 
     def test_embed_and_proxy_can_select_authorized_non_default_config(self):
         self.login("alice")
@@ -543,6 +546,33 @@ class AlasMultiBindingRouteTests(unittest.TestCase):
         self.assertEqual(catalog.status_code, 200)
         self.assertEqual(catalog.json()["bound_configs"], ["Foo", "foo"])
         self.assertEqual(catalog.json()["configs"], ["Foo", "foo"])
+
+
+    def test_admin_toggle_passes_is_admin_true_permission_context(self):
+        """管理员 toggle 构造 is_admin=True 权限上下文。"""
+        headers = self.login("admin", "admin")
+        self.storage.upsert_user_alas_binding("admin", "AdminConfig", True, True)
+        self.storage.set_setting("alas_enabled", "true")
+        self.storage.set_setting("alas_token", "test-token")
+
+        captured_permission: dict = {}
+
+        def control_for_config_with_permission(action, config_name, permission):
+            captured_permission.update(permission)
+            return {"ok": True, "action": "start", "config": config_name, "alas": {"status": "running", "config": config_name}}
+
+        self.main.alas.control_for_config_with_permission = control_for_config_with_permission
+
+        response = self.client.post(
+            "/api/admin/alas/toggle",
+            headers=headers,
+            json={"config_name": "AdminConfig"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(captured_permission["is_admin"])
+        self.assertEqual(captured_permission["config_name"], "AdminConfig")
+        self.assertTrue(captured_permission["can_run"])
 
 
 if __name__ == "__main__":

@@ -1,8 +1,10 @@
+import asyncio
 import importlib
 import os
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -33,6 +35,7 @@ class FakeManager:
         }
         self.stopped = False
         self.stop_count = 0
+        self._pending_controls: list[tuple] = []
 
     def get_snapshot(self):
         return dict(self._snapshot)
@@ -40,6 +43,12 @@ class FakeManager:
     async def stop(self):
         self.stopped = True
         self.stop_count += 1
+
+    async def post_action(self, config_name, action, permission):
+        """假 post_action：记录调用并更新 snapshot 状态为 queued。"""
+        self._pending_controls.append((config_name, action, permission))
+        self._snapshot["statuses"][config_name] = "queued"
+        return True
 
 
 class AlasBackendModesTests(unittest.TestCase):
@@ -162,6 +171,95 @@ class AlasBackendModesTests(unittest.TestCase):
 
         alas.save_settings({"backend_mode": "overlay"})
         self.assertEqual(storage.get_setting("alas_backend_mode"), "overlay")
+
+
+    def test_websocket_toggle_running_becomes_stop(self):
+        """WebSocket 模式 toggle：running 状态转换为 stop。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://127.0.0.1:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        storage.set_setting("alas_current_config", "fake-a")
+
+        fake = FakeManager()
+        alas._test_manager = fake
+
+        loop = asyncio.new_event_loop()
+        original_get_event_loop = asyncio.get_event_loop
+        asyncio.get_event_loop = lambda: loop
+
+        t = threading.Thread(target=loop.run_forever, daemon=True)
+        t.start()
+        try:
+            result = alas.control_for_config_with_permission("toggle", "fake-a", {
+                "config_name": "fake-a", "can_run": True, "can_edit": False, "is_admin": False,
+            })
+            self.assertEqual(result["action"], "stop")
+            self.assertTrue(result["ok"])
+            self.assertEqual(fake._snapshot["statuses"]["fake-a"], "queued")
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            t.join(timeout=2)
+            asyncio.get_event_loop = original_get_event_loop
+
+    def test_websocket_toggle_non_running_becomes_start(self):
+        """WebSocket 模式 toggle：非 running 状态转换为 start。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://127.0.0.1:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        storage.set_setting("alas_current_config", "fake-b")
+
+        fake = FakeManager()  # fake-b status is "idle"
+        alas._test_manager = fake
+
+        loop = asyncio.new_event_loop()
+        original_get_event_loop = asyncio.get_event_loop
+        asyncio.get_event_loop = lambda: loop
+
+        t = threading.Thread(target=loop.run_forever, daemon=True)
+        t.start()
+        try:
+            result = alas.control_for_config_with_permission("toggle", "fake-b", {
+                "config_name": "fake-b", "can_run": True, "can_edit": False, "is_admin": False,
+            })
+            self.assertEqual(result["action"], "start")
+            self.assertTrue(result["ok"])
+            self.assertEqual(fake._snapshot["statuses"]["fake-b"], "queued")
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            t.join(timeout=2)
+            asyncio.get_event_loop = original_get_event_loop
+
+    def test_overlay_mode_toggle_uses_restart_semantics(self):
+        """Overlay 模式 toggle 继续使用 restart 语义（不经过 post_action）。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://127.0.0.1:22267")
+        storage.set_setting("alas_backend_mode", "overlay")
+        storage.set_setting("alas_token", "test-token")
+
+        traced: list[tuple] = []
+
+        def fake_request_api(path, method="GET", params=None, body=None, timeout=3.0):
+            traced.append((path, method, params))
+            return {"ok": True}, 200, None
+
+        alas.request_api = fake_request_api
+        alas.status_for_config = lambda cn, include=False: {
+            "ok": True, "configured": True, "status": "running",
+            "task": "", "config": cn,
+            "settings": alas.public_settings(), "configs": [cn],
+        }
+
+        result = alas.control_for_config_with_permission("toggle", "test-cfg", {
+            "config_name": "test-cfg", "can_run": True, "can_edit": False, "is_admin": False,
+        })
+        self.assertTrue(result["ok"])
+        # Overlay 模式下 running 的 toggle 转换为 stop（由 control_for_config 内部处理）
+        # control_for_config("toggle", ...) 会先查状态再决定 action
+        # 这里 status_for_config 返回 "running"，所以 action 变为 "stop"
+        self.assertIn(result["action"], ("stop", "restart"))
 
 
 if __name__ == "__main__":

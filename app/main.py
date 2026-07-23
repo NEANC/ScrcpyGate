@@ -1751,7 +1751,13 @@ async def api_alas_toggle(request: Request):
     payload = await parse_body(request)
     requested = str(payload.get("config_name") or payload.get("config") or "").strip()
     binding = require_alas_binding(user, config_name=requested or None, run=True)
-    result = await asyncio.to_thread(alas.control_for_config, "toggle", binding["config_name"])
+    permission = {
+        "config_name": binding["config_name"],
+        "can_run": binding.get("can_run", False),
+        "can_edit": binding.get("can_edit", False),
+        "is_admin": user.get("role") == "admin",
+    }
+    result = await asyncio.to_thread(alas.control_for_config_with_permission, "toggle", binding["config_name"], permission)
     if not result.get("ok"):
         audit_request(
             request,
@@ -2514,7 +2520,12 @@ async def admin_toggle_alas(request: Request):
         config_name = alas.sanitize_config_name(config_name)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=i18n.translate("server.error.invalid_alas_config_name")) from exc
-    result = await asyncio.to_thread(alas.control_for_config, "toggle", config_name)
+    result = await asyncio.to_thread(alas.control_for_config_with_permission, "toggle", config_name, {
+        "config_name": config_name,
+        "can_run": True,
+        "can_edit": True,
+        "is_admin": True,
+    })
     audit_request(
         request,
         admin,

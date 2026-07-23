@@ -6,7 +6,7 @@ from urllib.request import Request, build_opener, ProxyHandler
 
 from . import storage
 from .alas_embed import resolve_base_url
-from .alas_websocket import AlasWebSocketManager
+from .alas_websocket import AlasWebSocketManager, AlasWebSocketPermission
 
 API_PREFIX = "/api/gyre"
 VALID_BACKEND_MODES = {"overlay", "websocket"}
@@ -280,6 +280,41 @@ def control_for_config(action: str, config_name: str) -> dict:
     if err:
         return {"ok": False, "error": err, "status_code": code}
     return {"ok": True, "action": action, "config": current, "result": payload, "alas": status_for_config(current, False)}
+
+
+def control_for_config_with_permission(action: str, config_name: str, permission: dict) -> dict:
+    """根据权限上下文控制 ALAS 配置。
+
+    WebSocket 模式：toggle 转换为 start/stop（不执行 restart），通过 manager post_action() 提交。
+    Overlay 模式：沿用原有 control_for_config() 路径。
+    """
+    mode = backend_mode()
+    if mode == "websocket":
+        current = sanitize_config_name(config_name)
+        if action == "toggle":
+            current_status = status_for_config(current, False).get("status")
+            action = "stop" if current_status == "running" else "start"
+        mgr = _get_manager()
+        if mgr is None:
+            return {"ok": False, "error": "WebSocket manager not available", "config": current}
+        ws_perm = AlasWebSocketPermission(
+            config_name=permission.get("config_name", current),
+            can_run=bool(permission.get("can_run", False)),
+            can_edit=bool(permission.get("can_edit", False)),
+            is_admin=bool(permission.get("is_admin", False)),
+        )
+        try:
+            loop = asyncio.get_event_loop()
+        except RuntimeError:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+        future = asyncio.run_coroutine_threadsafe(mgr.post_action(current, action, ws_perm), loop)
+        try:
+            success = future.result(timeout=5)
+        except Exception:
+            success = False
+        return {"ok": success, "action": action, "config": current, "queued": success}
+    return control_for_config(action, config_name)
 
 
 def get_config(config_name: str | None = None) -> dict:
