@@ -101,17 +101,27 @@ def _get_manager() -> "AlasWebSocketManager | None":
     return _manager
 
 
-async def init_manager() -> None:
-    """由 lifespan startup 调用，根据当前设置创建并启动 WebSocket manager。"""
+async def ensure_manager() -> "AlasWebSocketManager | None":
+    """按当前设置确保 WebSocket manager 已创建并启动。"""
     global _manager, _manager_loop
     mode = backend_mode()
     settings = _settings()
     if mode != "websocket" or not settings.get("enabled"):
-        return
-    _manager_loop = asyncio.get_running_loop()
+        return None
+    if _test_manager is not None:
+        return _test_manager
     base_url = settings["base_url"]
+    if _manager is not None and getattr(_manager, "base_url", "").rstrip("/") == base_url.rstrip("/"):
+        return _manager
+    _manager_loop = asyncio.get_running_loop()
     _manager = AlasWebSocketManager(base_url=base_url)
     await _manager.start()
+    return _manager
+
+
+async def init_manager() -> None:
+    """由 lifespan startup 调用，根据当前设置创建并启动 WebSocket manager。"""
+    await ensure_manager()
 
 
 async def stop_manager() -> None:

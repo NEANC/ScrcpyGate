@@ -382,6 +382,46 @@ class AlasAdminRouteTests(unittest.TestCase):
         self.assertIn("runtime_configs", data)
         self.assertNotIn("ALAS API token", data.get("error", ""))
 
+    def test_save_websocket_settings_starts_manager_before_reading_configs(self):
+        """运行中保存 WebSocket 设置后应启动 manager 并读取 runtime configs。"""
+
+        class FakeStartedManager(FakeManager):
+            """记录启动状态的假 WebSocket manager。"""
+
+            instances = []
+
+            def __init__(self, base_url, **kwargs):
+                super().__init__({"configs": ["alas"], "statuses": {"alas": "idle"}, "tasks": {}})
+                self.base_url = base_url
+                self.started = False
+                FakeStartedManager.instances.append(self)
+
+            async def start(self):
+                """记录 manager 已启动。"""
+                self.started = True
+
+        session = self._login_admin()
+        self.alas.AlasWebSocketManager = FakeStartedManager
+
+        resp = self.client.put(
+            "/api/admin/alas",
+            json={
+                "enabled": True,
+                "base_url": "http://192.168.5.18:22267",
+                "backend_mode": "websocket",
+            },
+            headers=self._admin_headers(session["csrf_token"]),
+        )
+        self.assertEqual(resp.status_code, 200)
+
+        resp = self.client.get("/api/admin/alas/configs")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertNotIn("WebSocket manager not available", data.get("error", ""))
+        self.assertIn("alas", data["runtime_configs"])
+        self.assertTrue(FakeStartedManager.instances[0].started)
+        self.assertEqual(FakeStartedManager.instances[0].base_url, "http://192.168.5.18:22267")
+
     def test_overlay_configs_requires_token(self):
         """Overlay 模式无 token 时 runtime_configs 为空。"""
         session = self._login_admin()

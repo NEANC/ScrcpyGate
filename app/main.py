@@ -2570,6 +2570,7 @@ async def admin_alas_configs(request: Request):
     if settings.get("enabled"):
         if mode == "websocket":
             # WebSocket 模式不要求 token，直接从 manager 读取 config 列表
+            await alas.ensure_manager()
             result = await asyncio.to_thread(alas.list_configs)
             error = server_error_message(result.get("error", ""))
             for raw in result.get("configs") or []:
