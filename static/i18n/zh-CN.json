@@ -97,6 +97,10 @@
       "unavailable": "不可达",
       "unbound": "未授权",
       "invalid_config": "配置无效",
+      "scanning": "扫描中",
+      "queued": "已排队",
+      "degraded": "降级运行",
+      "paused": "已暂停",
       "unknown": "未知"
     },
     "stream_mode": {

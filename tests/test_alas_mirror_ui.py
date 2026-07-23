@@ -392,6 +392,103 @@ class AlasMirrorUiContractTests(unittest.TestCase):
         )
         self.assertEqual(result["persisted"], ["B"])
 
+    def test_new_status_labels_exist_in_catalog(self):
+        for status in ("扫描中", "已排队", "降级运行", "已暂停"):
+            with self.subTest(status=status):
+                self.assertIn(status, self.catalog)
+
+    def test_new_status_labels_exist_in_script(self):
+        for key in (
+            "mirror.alas_status.scanning",
+            "mirror.alas_status.queued",
+            "mirror.alas_status.degraded",
+            "mirror.alas_status.paused",
+        ):
+            with self.subTest(key=key):
+                self.assertIn(key, self.script)
+
+    def test_alas_status_label_returns_new_i18n_keys(self):
+        prelude = """
+          const mirrorT = (key) => key;
+          const ALAS_STATUS_LABELS = {running:'mirror.alas_status.running', stopped:'mirror.alas_status.stopped', idle:'mirror.alas_status.idle', disabled:'mirror.alas_status.disabled', disconnected:'mirror.alas_status.disconnected', error:'mirror.alas_status.error', unavailable:'mirror.alas_status.unavailable', unbound:'mirror.alas_status.unbound', invalid_config:'mirror.alas_status.invalid_config', scanning:'mirror.alas_status.scanning', queued:'mirror.alas_status.queued', degraded:'mirror.alas_status.degraded', paused:'mirror.alas_status.paused', unknown:'mirror.alas_status.unknown'};
+        """
+        result = self.run_node(
+            ("labelFrom", "alasStatusLabel"),
+            """(() => ({
+              scanning: alasStatusLabel('scanning'),
+              queued: alasStatusLabel('queued'),
+              degraded: alasStatusLabel('degraded'),
+              paused: alasStatusLabel('paused'),
+              running: alasStatusLabel('running'),
+              unknown: alasStatusLabel('unknown_status'),
+              empty: alasStatusLabel(''),
+              none: alasStatusLabel(null),
+            }))()""",
+            prelude,
+        )
+        self.assertEqual(result["scanning"], "mirror.alas_status.scanning")
+        self.assertEqual(result["queued"], "mirror.alas_status.queued")
+        self.assertEqual(result["degraded"], "mirror.alas_status.degraded")
+        self.assertEqual(result["paused"], "mirror.alas_status.paused")
+        self.assertEqual(result["running"], "mirror.alas_status.running")
+        self.assertEqual(result["unknown"], "common.status.unknown")
+        self.assertEqual(result["empty"], "common.status.unknown")
+        self.assertEqual(result["none"], "common.status.unknown")
+
+    def test_alas_backend_mode_defaults_to_overlay(self):
+        prelude = """
+          const state = {alas: null};
+        """
+        result = self.run_node(
+            ("alasBackendMode",),
+            "alasBackendMode()",
+            prelude,
+        )
+        self.assertEqual(result, "overlay")
+
+    def test_alas_backend_mode_returns_websocket_when_configured(self):
+        prelude = """
+          const state = {
+            alas: {settings: {backend_mode: 'websocket', token_set: false}}
+          };
+        """
+        result = self.run_node(
+            ("alasBackendMode",),
+            "alasBackendMode()",
+            prelude,
+        )
+        self.assertEqual(result, "websocket")
+
+    def test_alas_backend_mode_returns_overlay_from_settings(self):
+        prelude = """
+          const state = {
+            alas: {settings: {backend_mode: 'overlay', token_set: true}}
+          };
+        """
+        result = self.run_node(
+            ("alasBackendMode",),
+            "alasBackendMode()",
+            prelude,
+        )
+        self.assertEqual(result, "overlay")
+
+    def test_alas_backend_mode_no_settings_defaults_to_overlay(self):
+        prelude = """
+          const state = {
+            alas: {settings: {}}
+          };
+        """
+        result = self.run_node(
+            ("alasBackendMode",),
+            "alasBackendMode()",
+            prelude,
+        )
+        self.assertEqual(result, "overlay")
+
+    def test_websocket_mode_does_not_require_token_check(self):
+        self.assertIn("backendMode === 'websocket' && !tokenSet", self.script)
+        self.assertIn("alasBackendMode()", self.script)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -212,7 +212,7 @@ const NORMAL_PROFILE_NAMES = ['smooth','balanced','sharp','low_latency'];
 const BUILTIN_PROFILE_LABELS = {smooth:'mirror.profile.smooth', balanced:'mirror.profile.balanced', sharp:'mirror.profile.sharp', low_latency:'mirror.profile.low_latency'};
 const ADB_STATE_LABELS = {online:'mirror.adb_state.online', offline:'mirror.adb_state.offline', unauthorized:'mirror.adb_state.unauthorized', reconnecting:'mirror.adb_state.reconnecting', unknown:'mirror.adb_state.unknown'};
 const STREAM_HEALTH_LABELS = {healthy:'mirror.stream_health.healthy', idle:'mirror.stream_health.idle', starting:'mirror.stream_health.starting', config:'mirror.stream_health.config', invalid_h264:'mirror.stream_health.invalid_h264', adb_failed:'mirror.stream_health.adb_failed', failed:'mirror.stream_health.failed', stopped:'mirror.stream_health.stopped', unknown:'mirror.stream_health.unknown'};
-const ALAS_STATUS_LABELS = {running:'mirror.alas_status.running', stopped:'mirror.alas_status.stopped', idle:'mirror.alas_status.idle', disabled:'mirror.alas_status.disabled', disconnected:'mirror.alas_status.disconnected', error:'mirror.alas_status.error', unavailable:'mirror.alas_status.unavailable', unbound:'mirror.alas_status.unbound', invalid_config:'mirror.alas_status.invalid_config', unknown:'mirror.alas_status.unknown'};
+const ALAS_STATUS_LABELS = {running:'mirror.alas_status.running', stopped:'mirror.alas_status.stopped', idle:'mirror.alas_status.idle', disabled:'mirror.alas_status.disabled', disconnected:'mirror.alas_status.disconnected', error:'mirror.alas_status.error', unavailable:'mirror.alas_status.unavailable', unbound:'mirror.alas_status.unbound', invalid_config:'mirror.alas_status.invalid_config', scanning:'mirror.alas_status.scanning', queued:'mirror.alas_status.queued', degraded:'mirror.alas_status.degraded', paused:'mirror.alas_status.paused', unknown:'mirror.alas_status.unknown'};
 function labelFrom(map, value, fallback){
   const key = String(value || '').trim();
   return mirrorT(map[key] || fallback || 'common.status.unknown');
@@ -223,6 +223,9 @@ function streamModeShortLabel(mode){ return mirrorT(({raw:'mirror.stream_mode.ra
 function maxSizeQualityLabel(value){ const size=Number(value); if(!Number.isFinite(size) || size<=0) return mirrorT('mirror.quality.raw_size'); const height=Math.round(size*9/16); const labels={854:'480p',960:'540p',1280:'720p',1600:'900p',1920:'1080p'}; return labels[size] ? mirrorT('mirror.quality.size_label',{size,height,quality:labels[size]}) : mirrorT('mirror.quality.size_label_custom',{size,height}); }
 function streamHealthLabel(value){ return labelFrom(STREAM_HEALTH_LABELS, value); }
 function alasStatusLabel(value){ return labelFrom(ALAS_STATUS_LABELS, value); }
+function alasBackendMode(){
+  return (state.alas && state.alas.settings && state.alas.settings.backend_mode) || 'overlay';
+}
 function qualitySummary(){
   const q = qualityPayload();
   const fps = q.max_fps > 0 ? q.max_fps : mirrorT('common.units.unlimited');
@@ -556,7 +559,7 @@ function renderStatus(){
   if (session && session.video) items.push(chip(mirrorT('mirror.status.stream',{value:`${maxSizeQualityLabel(session.video.max_size)} / ${session.video.max_fps || mirrorT('common.units.unlimited')}fps`})));
   if (session && session.stream_mode) items.push(chip(mirrorT('mirror.status.stream_mode',{mode:streamModeShortLabel(session.stream_mode),health:streamHealthLabel(session.stream_health)}), session.stream_health === 'healthy' ? 'ok' : 'warn'));
   if (device && device.adb_state) items.push(chip(mirrorT('mirror.status.adb',{value:adbStateLabel(device.adb_state)}), device.adb_state === 'online' ? 'ok' : 'warn'));
-  if (state.alas) items.push(chip(mirrorT('mirror.status.alas',{value:alasStatusLabel(state.alas.status)}), state.alas.status === 'running' ? 'ok' : state.alas.status === 'error' ? 'warn' : ''));
+  if (state.alas) items.push(chip(mirrorT('mirror.status.alas',{value:alasStatusLabel(state.alas.status)}), state.alas.status === 'running' || state.alas.status === 'scanning' || state.alas.status === 'queued' ? 'ok' : state.alas.status === 'error' || state.alas.status === 'degraded' || state.alas.status === 'paused' ? 'warn' : ''));
   if (topStatus) items.forEach(item=>topStatus.appendChild(item));
   const mirrorBusy=actionBusy('mirror');
   const startBtn=$('startBtn');
@@ -675,7 +678,7 @@ function renderAlasPanel(){
     box.appendChild(chip(mirrorT(binding.can_run ? 'mirror.alas_panel.can_run' : 'mirror.alas_panel.view_status_only'), binding.can_run ? 'ok' : 'warn'));
     box.appendChild(chip(mirrorT(binding.can_edit ? 'mirror.alas_panel.can_edit' : 'mirror.alas_panel.cannot_edit'), binding.can_edit ? 'ok' : ''));
   }
-  if (a.status) box.appendChild(chip(alasStatusLabel(a.status), a.status === 'running' ? 'ok' : a.status === 'error' ? 'danger' : ''));
+  if (a.status) box.appendChild(chip(alasStatusLabel(a.status), a.status === 'running' || a.status === 'scanning' || a.status === 'queued' ? 'ok' : a.status === 'error' ? 'danger' : a.status === 'degraded' || a.status === 'paused' ? 'warn' : ''));
 
   if (state.alasConfigsLoading && !state.alasConfigsLoaded) setAlasPanelMessage(runtimeState, mirrorT('mirror.alas_panel.loading_permissions'));
   else if (state.alasConfigsError) setAlasPanelMessage(runtimeState, mirrorT('mirror.alas_panel.config_list_failed',{error:state.alasConfigsError}), 'danger');
@@ -683,14 +686,22 @@ function renderAlasPanel(){
   else if (state.alasStatusRefreshPending) setAlasPanelMessage(runtimeState, mirrorT('mirror.alas_panel.refresh_pending',{config:state.selectedAlasConfig}));
   else if (state.alasStatusLoading) setAlasPanelMessage(runtimeState, mirrorT(state.alasSwitching ? 'mirror.alas_panel.switching' : 'mirror.alas_panel.loading_status',{config:state.selectedAlasConfig}));
   else if (state.alasStatusError) setAlasPanelMessage(runtimeState, mirrorT('mirror.alas_panel.runtime_unavailable',{error:state.alasStatusError}), 'danger');
-  else if (a.error) setAlasPanelMessage(runtimeState, mirrorT('mirror.alas_panel.runtime_error',{error:a.error}), 'danger');
+  else if (a.error) {
+    const backendMode = alasBackendMode();
+    const tokenSet = a.settings && a.settings.token_set;
+    if (backendMode === 'websocket' && !tokenSet) {
+      setAlasPanelMessage(runtimeState, mirrorT('mirror.alas_panel.status_synced',{config:state.selectedAlasConfig}), 'ok');
+    } else {
+      setAlasPanelMessage(runtimeState, mirrorT('mirror.alas_panel.runtime_error',{error:a.error}), 'danger');
+    }
+  }
   else if (binding && a.status) setAlasPanelMessage(runtimeState, mirrorT('mirror.alas_panel.status_synced',{config:state.selectedAlasConfig}), 'ok');
   else if (binding) setAlasPanelMessage(runtimeState, mirrorT('mirror.alas_panel.status_not_loaded'));
   else setAlasPanelMessage(runtimeState, '');
 
   const toggle=$('alasToggleRun');
   if (toggle) {
-    toggle.textContent = mirrorT(a.status === 'error' ? 'mirror.alas_panel.restart' : a.status === 'running' ? 'mirror.alas_panel.stop' : 'mirror.alas_panel.start');
+    toggle.textContent = mirrorT(a.status === 'error' ? 'mirror.alas_panel.restart' : a.status === 'running' || a.status === 'degraded' ? 'mirror.alas_panel.stop' : 'mirror.alas_panel.start');
     toggle.disabled = !binding || !binding.can_run || state.alasStatusLoading || actionBusy('alas');
     toggle.title = binding && !binding.can_run ? mirrorT('mirror.alas_panel.run_denied') : '';
   }
@@ -733,7 +744,7 @@ function renderImmersiveActions(device, session, stopDisabled){
   if (alas) {
     const binding=currentAlasBinding();
     const status=state.alas && state.alas.config === state.selectedAlasConfig ? state.alas.status : '';
-    const running=status === 'running';
+    const running=status === 'running' || status === 'degraded';
     const actionKey=status === 'error' ? 'restart' : running ? 'stop' : 'start';
     const loading=state.alasConfigsLoading || state.alasStatusLoading;
     const description=loading
