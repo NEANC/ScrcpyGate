@@ -3,7 +3,10 @@
 
 """测试 ScrcpyGate 内置 ALAS WebSocket 通讯模块。"""
 
+import asyncio
 import unittest
+
+from websockets.exceptions import ConnectionClosedOK
 
 from app.alas_websocket import AlasWebSocketPermission
 from app.alas_websocket import build_pywebio_websocket_url
@@ -221,6 +224,83 @@ class TestAlasWebSocketButtonAction(unittest.TestCase):
         self.assertEqual(result, ("cb-stop", "stop"))
 
 
+class FakeAsyncWebSocket:
+    """伪造的异步 WebSocket，支持预置消息队列、recv 超时、连接关闭和发送失败。"""
+
+    def __init__(self, message_queue=None, timeout_after: int = 0, close_after_recv: int = 0) -> None:
+        """初始化伪造 WebSocket。
+
+        Args:
+            message_queue: 预置消息队列，recv() 按顺序返回。
+            timeout_after: recv 连续超时次数，超过后 raise asyncio.TimeoutError。
+            close_after_recv: 收到 close_after_recv 条消息后自动关闭连接。
+        """
+        self._messages = list(message_queue) if message_queue else []
+        self._timeout_after = timeout_after
+        self._close_after_recv = close_after_recv
+        self._recv_count = 0
+        self._timeout_count = 0
+        self.send_history: list[str] = []
+        self.closed = False
+        self.close_code: int | None = None
+        self.send_should_fail: bool = False
+
+    async def recv(self) -> str:
+        """从消息队列中取出下一条消息，支持超时与自动关闭。"""
+        if self.closed:
+            raise ConnectionClosedOK(None, None)
+        if self._close_after_recv and self._recv_count >= self._close_after_recv:
+            self.closed = True
+            raise ConnectionClosedOK(None, None)
+        if not self._messages:
+            if self._timeout_after and self._timeout_count >= self._timeout_after:
+                self._timeout_count = 0
+                raise asyncio.TimeoutError()
+            self._timeout_count += 1
+            raise asyncio.TimeoutError()
+        self._recv_count += 1
+        self._timeout_count = 0
+        message = self._messages.pop(0)
+        if isinstance(message, str):
+            return message
+        return str(message)
+
+    async def send(self, message: str) -> None:
+        """发送消息，支持模拟发送失败。"""
+        if self.closed:
+            raise ConnectionClosedOK(None, None)
+        if self.send_should_fail:
+            raise ConnectionError("send failed")
+        self.send_history.append(message)
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        """关闭 WebSocket 连接。"""
+        self.closed = True
+        self.close_code = code
+
+
+class ConnectFactoryRecorder:
+    """记录 connect factory 被调用的 URL 并返回伪造 WebSocket。"""
+
+    def __init__(self, fake_ws: FakeAsyncWebSocket | None = None) -> None:
+        """初始化记录器。
+
+        Args:
+            fake_ws: 每次调用返回的伪造 WebSocket，None 则自动创建新的。
+        """
+        self._fake_ws = fake_ws
+        self.called_urls: list[str] = []
+
+    async def __call__(self, url: str, **kwargs) -> FakeAsyncWebSocket:
+        """记录 URL 并返回伪造 WebSocket。"""
+        self.called_urls.append(url)
+        if self._fake_ws is not None:
+            return self._fake_ws
+        ws = FakeAsyncWebSocket()
+        self.called_urls[-1] = (url, ws)
+        return ws
+
+
 from app.alas_websocket import ALAS_STATUS_QUEUED
 from app.alas_websocket import AlasWebSocketManager
 
@@ -258,6 +338,32 @@ class TestAlasWebSocketManager(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result)
         self.assertEqual(manager.statuses["alas"], ALAS_STATUS_QUEUED)
         self.assertEqual(snapshot["pending_controls"], [{"config_name": "alas", "action": "start"}])
+
+    async def test_connect_factory_is_used_to_establish_connection(self):
+        """manager 使用注入的 connect factory 建立连接，URL 来自 build_pywebio_websocket_url。"""
+        fake_ws = FakeAsyncWebSocket()
+        recorder = ConnectFactoryRecorder(fake_ws)
+        manager = AlasWebSocketManager("http://127.0.0.1:22267", connect_factory=recorder)
+
+        await manager._connect()
+
+        self.assertEqual(len(recorder.called_urls), 1)
+        self.assertEqual(recorder.called_urls[0], build_pywebio_websocket_url("http://127.0.0.1:22267"))
+        self.assertIs(manager._transport, fake_ws)
+        self.assertTrue(manager.transport_available)
+
+    async def test_stop_closes_fake_websocket(self):
+        """stop() 会关闭当前 fake WebSocket。"""
+        fake_ws = FakeAsyncWebSocket()
+        recorder = ConnectFactoryRecorder(fake_ws)
+        manager = AlasWebSocketManager("http://127.0.0.1:22267", connect_factory=recorder)
+        await manager._connect()
+
+        await manager.stop()
+
+        self.assertTrue(fake_ws.closed)
+        self.assertIsNone(manager._transport)
+        self.assertFalse(manager.transport_available)
 
 
 from app.alas_websocket import build_js_yield_event

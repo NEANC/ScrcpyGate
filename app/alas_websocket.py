@@ -4,8 +4,11 @@
 """ScrcpyGate 内置 ALAS PyWebIO WebSocket 通讯能力。"""
 
 import asyncio
+import functools
 from dataclasses import dataclass
 from typing import Any
+
+import websockets
 
 from app.alas_embed import websocket_target_url
 
@@ -319,10 +322,20 @@ CONNECTION_PAUSED = "paused"
 class AlasWebSocketManager:
     """管理 ALAS PyWebIO WebSocket 通讯、控制队列与状态快照。"""
 
-    def __init__(self, base_url: str, poll_interval: float = 3.0, poll_mode: str = "round_robin") -> None:
+    def __init__(
+        self,
+        base_url: str,
+        poll_interval: float = 3.0,
+        poll_mode: str = "round_robin",
+        connect_factory=None,
+    ) -> None:
         self.base_url = base_url
         self.poll_interval = poll_interval
         self.poll_mode = poll_mode
+        self._connect_factory = connect_factory or functools.partial(
+            websockets.connect, ping_interval=None, close_timeout=1
+        )
+        self._transport: Any = None
         self.configs: list[str] = []
         self.statuses: dict[str, str] = {}
         self.tasks: dict[str, str] = {}
@@ -384,7 +397,7 @@ class AlasWebSocketManager:
         return result
 
     async def stop(self) -> None:
-        """停止 manager 主任务并进入 stopped。"""
+        """停止 manager 主任务并关闭 transport。"""
         if self._main_task:
             self._main_task.cancel()
             try:
@@ -392,7 +405,7 @@ class AlasWebSocketManager:
             except asyncio.CancelledError:
                 pass
         self.connection_state = CONNECTION_STOPPED
-        self.transport_available = False
+        await self._close_transport()
 
     def _pending_controls_snapshot(self) -> list[dict[str, str]]:
         """返回控制队列快照。"""
@@ -400,6 +413,22 @@ class AlasWebSocketManager:
             {"config_name": command.config_name, "action": command.action}
             for command in list(self._control_queue._queue)
         ]
+
+    async def _connect(self) -> None:
+        """构造 WebSocket URL 并通过 connect factory 建立连接。"""
+        url = build_pywebio_websocket_url(self.base_url)
+        self._transport = await self._connect_factory(url)
+        self.transport_available = True
+
+    async def _close_transport(self) -> None:
+        """关闭当前 WebSocket transport，允许重复调用。"""
+        if self._transport is not None:
+            try:
+                await self._transport.close()
+            except Exception:
+                pass
+            self._transport = None
+        self.transport_available = False
 
     async def start(self) -> None:
         """启动 ALAS WebSocket manager 主循环。"""
