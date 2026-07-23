@@ -228,6 +228,14 @@ def _content_text(content: Any) -> str:
     return str(content or "")
 
 
+def _has_header_status_after(state: PyWebIOPageState, boundary: int) -> bool:
+    """检查 boundary 之后是否有 header_status scope 的输出。"""
+    for sequence, output in state.output_history:
+        if sequence > boundary and output.get("scope") == "header_status":
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class AlasControlCommand:
     """ALAS 控制命令。"""
@@ -324,6 +332,7 @@ CONNECTION_PAUSED = "paused"
 CONNECTION_CONNECTED = "connected"
 CONNECTION_DEGRADED = "degraded"
 BOOTSTRAP_DRAIN_TIMEOUT = 3.0
+SCAN_DRAIN_TIMEOUT = 5.0
 
 
 class AlasWebSocketManager:
@@ -536,6 +545,52 @@ class AlasWebSocketManager:
         self.ready = True
         self.bootstrapped = True
         self.connection_state = CONNECTION_CONNECTED
+
+    async def _scan_config(self, config_name: str) -> None:
+        """扫描单个配置：发送导航事件，drain 到状态输出或超时，更新状态。
+
+        Args:
+            config_name: 要扫描的配置名称。
+        """
+        boundary = self.page_state.output_sequence
+
+        nav = self.nav_callbacks.get(config_name)
+        if nav:
+            callback_id, value = nav
+            await self._send_event(build_buttons_callback_event(callback_id, value))
+        elif self.pin_nav_callback:
+            await self._send_event(build_pin_callback_event(self.pin_nav_callback, config_name))
+        else:
+            self.scan_errors[config_name] = "no_nav_callback"
+            return
+
+        def has_status(_msgs: list[dict[str, Any]]) -> bool:
+            return _has_header_status_after(self.page_state, boundary)
+
+        await self._drain_until(has_status, timeout=SCAN_DRAIN_TIMEOUT)
+
+        status = extract_config_status(self.page_state, boundary)
+        self.statuses[config_name] = status
+
+    async def _scan_next_config(self) -> None:
+        """按 configs 顺序轮转扫描下一个配置，更新 last_scan_config。"""
+        if not self.configs:
+            return
+
+        if not self.last_scan_config or self.last_scan_config not in self.configs:
+            self.last_scan_config = self.configs[0]
+        else:
+            idx = self.configs.index(self.last_scan_config)
+            next_idx = (idx + 1) % len(self.configs)
+            self.last_scan_config = self.configs[next_idx]
+
+        await self._scan_config(self.last_scan_config)
+
+    async def _full_scan(self) -> None:
+        """串行扫描所有配置，完成后设置 initial_scan_completed=True。"""
+        for config_name in self.configs:
+            await self._scan_config(config_name)
+        self.initial_scan_completed = True
 
     async def start(self) -> None:
         """启动 ALAS WebSocket manager 主循环。"""

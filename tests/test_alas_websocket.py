@@ -674,3 +674,130 @@ class TestBootstrap(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(manager.nav_callbacks, {})
         self.assertEqual(manager.pin_nav_callback, "pin-cb-fallback")
+
+
+FAKE_SCAN_HEADER_STATUS_RUNNING = json.dumps(
+    {"command": "output", "spec": {"scope": "header_status", "content": "Running"}}
+)
+FAKE_SCAN_HEADER_STATUS_IDLE = json.dumps(
+    {"command": "output", "spec": {"scope": "header_status", "content": "Idle"}}
+)
+
+
+class TestAlasWebSocketScan(unittest.IsolatedAsyncioTestCase):
+    """测试 _scan_config、_scan_next_config、_full_scan 扫描与轮询行为。"""
+
+    def _make_connected_manager(
+        self, fake_ws: FakeAsyncWebSocket
+    ) -> tuple[AlasWebSocketManager, FakeAsyncWebSocket]:
+        """创建已连接的 manager 并返回 (manager, fake_ws)。"""
+        recorder = ConnectFactoryRecorder(fake_ws)
+        manager = AlasWebSocketManager("http://127.0.0.1:22267", connect_factory=recorder)
+        return manager, fake_ws
+
+    async def test_scan_config_sends_buttons_nav_callback(self):
+        """_scan_config() 有 buttons callback 时发送 buttons callback 事件。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=[FAKE_SCAN_HEADER_STATUS_RUNNING])
+        manager, _ = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.nav_callbacks["alas"] = ("cb-nav-buttons", "alas")
+
+        await manager._scan_config("alas")
+
+        self.assertEqual(len(fake_ws.send_history), 1)
+        sent = json.loads(fake_ws.send_history[0])
+        self.assertEqual(sent["event"], "callback")
+        self.assertEqual(sent["task_id"], "cb-nav-buttons")
+        self.assertEqual(sent["data"], "alas")
+
+    async def test_scan_config_fallback_to_pin_callback(self):
+        """无 buttons callback 时降级使用 pin/onchange callback 导航。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=[FAKE_SCAN_HEADER_STATUS_IDLE])
+        manager, _ = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.pin_nav_callback = "pin-cb-fallback"
+        manager.nav_callbacks = {}
+
+        await manager._scan_config("maa")
+
+        self.assertEqual(len(fake_ws.send_history), 1)
+        sent = json.loads(fake_ws.send_history[0])
+        self.assertEqual(sent["event"], "callback")
+        self.assertEqual(sent["task_id"], "main")
+        self.assertEqual(sent["data"]["callback_id"], "pin-cb-fallback")
+        self.assertEqual(sent["data"]["value"], "maa")
+
+    async def test_scan_config_updates_status_after_navigation(self):
+        """导航后输出 header_status 时更新 statuses。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=[FAKE_SCAN_HEADER_STATUS_RUNNING])
+        manager, _ = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+
+        await manager._scan_config("alas")
+
+        self.assertEqual(manager.statuses.get("alas"), "running")
+
+    async def test_scan_config_status_boundary_isolation(self):
+        """状态只基于导航边界后的消息，导航前旧状态不能污染新配置。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=[FAKE_SCAN_HEADER_STATUS_RUNNING])
+        manager, _ = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        # 在导航前预置旧状态（sequence=1 时的 Idle）
+        manager.page_state.apply_message(
+            {"command": "output", "spec": {"scope": "header_status", "content": "Idle"}}
+        )
+        manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+
+        await manager._scan_config("alas")
+
+        # 应基于边界后的 Running，而非边界前的 Idle
+        self.assertEqual(manager.statuses.get("alas"), "running")
+
+    async def test_scan_next_config_round_robin_one_per_cycle(self):
+        """round_robin 模式每轮只扫描一个配置，按 configs 顺序轮转。"""
+        fake_ws = FakeAsyncWebSocket(
+            message_queue=[FAKE_SCAN_HEADER_STATUS_RUNNING, FAKE_SCAN_HEADER_STATUS_IDLE]
+        )
+        manager, _ = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.configs = ["alas", "maa"]
+        manager.nav_callbacks = {
+            "alas": ("cb-nav", "alas"),
+            "maa": ("cb-nav", "maa"),
+        }
+
+        await manager._scan_next_config()
+        self.assertEqual(manager.last_scan_config, "alas")
+        self.assertIn("alas", manager.statuses)
+
+        await manager._scan_next_config()
+        self.assertEqual(manager.last_scan_config, "maa")
+        self.assertIn("maa", manager.statuses)
+
+        await manager._scan_next_config()
+        self.assertEqual(manager.last_scan_config, "alas")
+
+    async def test_full_scan_scans_all_configs(self):
+        """full_scan 模式串行扫描所有配置，完成后设置 initial_scan_completed。"""
+        fake_ws = FakeAsyncWebSocket(
+            message_queue=[
+                FAKE_SCAN_HEADER_STATUS_RUNNING,
+                FAKE_SCAN_HEADER_STATUS_IDLE,
+            ]
+        )
+        manager, _ = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.configs = ["alas", "maa"]
+        manager.nav_callbacks = {
+            "alas": ("cb-nav", "alas"),
+            "maa": ("cb-nav", "maa"),
+        }
+
+        self.assertFalse(manager.initial_scan_completed)
+
+        await manager._full_scan()
+
+        self.assertTrue(manager.initial_scan_completed)
+        self.assertIn("alas", manager.statuses)
+        self.assertIn("maa", manager.statuses)
