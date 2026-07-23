@@ -678,6 +678,126 @@ class AlasMultiBindingRouteTests(unittest.TestCase):
 
         asyncio.run(exercise())
 
+    def test_websocket_ensure_manager_before_status_read(self):
+        """GET /api/admin/alas WebSocket 模式下会确保 manager 可用。"""
+        storage, main = self.storage, self.main
+
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://192.168.5.18:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        storage.set_setting("alas_token", "")
+
+        ensure_called = []
+
+        async def fake_ensure():
+            ensure_called.append(True)
+            fake = type('FakeMgr', (), {
+                'get_snapshot': lambda s=self: {"configs": ["alas"], "statuses": {"alas": "idle"}, "tasks": {}},
+                'stop': lambda s=self: None,
+            })()
+            main.alas._test_manager = fake
+            return fake
+
+        main.alas.ensure_manager = fake_ensure
+
+        headers = self.login("admin", "admin")
+        response = self.client.get("/api/admin/alas?config=alas", headers=headers)
+        self.assertEqual(200, response.status_code)
+        self.assertTrue(ensure_called, "ensure_manager should be called for websocket mode")
+        self.assertNotIn("WebSocket manager not available", response.text)
+
+    def test_websocket_api_alas_status_no_token_required(self):
+        """WebSocket 模式 GET /api/alas/status 不要求 Token，会确保 manager 可用。"""
+        storage, main = self.storage, self.main
+
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://192.168.5.18:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        storage.set_setting("alas_token", "")
+
+        # 用户绑定配置
+        storage.upsert_user("bob", "BobPassword123", "user")
+        storage.upsert_user_alas_binding("bob", "alas", True, False)
+
+        ensure_called = []
+
+        async def fake_ensure():
+            ensure_called.append(True)
+            fake = type('FakeMgr', (), {
+                'get_snapshot': lambda s=self: {"configs": ["alas"], "statuses": {"alas": "idle"}, "tasks": {}},
+                'stop': lambda s=self: None,
+            })()
+            main.alas._test_manager = fake
+            return fake
+
+        main.alas.ensure_manager = fake_ensure
+
+        headers = self.login("bob")
+        response = self.client.get("/api/alas/status?config=alas", headers=headers)
+        self.assertEqual(200, response.status_code)
+        self.assertTrue(ensure_called)
+        self.assertNotIn("ALAS API Token", response.text)
+
+    def test_websocket_admin_toggle_ensures_manager(self):
+        """WebSocket 模式管理员 toggle 会确保 manager 可用。"""
+        storage, main = self.storage, self.main
+
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://192.168.5.18:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        storage.set_setting("alas_token", "")
+
+        ensure_called = []
+
+        async def fake_ensure():
+            ensure_called.append(True)
+            fake = type('FakeMgr', (), {
+                'get_snapshot': lambda: {"configs": ["alas"], "statuses": {"alas": "idle"}, "tasks": {}},
+                'stop': lambda: None,
+            })()
+            main.alas._test_manager = fake
+            return fake
+
+        main.alas.ensure_manager = fake_ensure
+
+        captured = {}
+
+        def fake_control_for_config_with_permission(action, config_name, permission):
+            captured["action"] = action
+            captured["config_name"] = config_name
+            captured["permission"] = permission
+            return {"ok": True, "action": "start", "config": config_name,
+                    "alas": {"status": "running", "config": config_name}}
+
+        main.alas.control_for_config_with_permission = fake_control_for_config_with_permission
+
+        headers = self.login("admin", "admin")
+        response = self.client.post("/api/admin/alas/toggle", json={"config": "alas"}, headers=headers)
+        self.assertTrue(ensure_called)
+        self.assertNotIn("WebSocket manager not available", response.text)
+
+    def test_save_websocket_settings_call_ensure_manager(self):
+        """保存 WebSocket 设置后会调用 ensure_manager。"""
+        storage, main = self.storage, self.main
+
+        ensure_called = []
+
+        async def fake_ensure():
+            ensure_called.append(True)
+            return None
+
+        main.alas.ensure_manager = fake_ensure
+
+        headers = self.login("admin", "admin")
+        response = self.client.put("/api/admin/alas", json={
+            "enabled": True,
+            "backend_mode": "websocket",
+            "base_url": "http://192.168.5.18:22267",
+            "clear_token": True,
+        }, headers=headers)
+        self.assertEqual(200, response.status_code)
+        self.assertTrue(ensure_called)
+
 
 class FakeManager:
     """用于 admin_alas_overview WebSocket 测试的假 manager。"""

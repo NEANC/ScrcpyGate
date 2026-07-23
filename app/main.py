@@ -1775,6 +1775,8 @@ async def api_alas_status(request: Request):
         config_name = alas.sanitize_config_name(binding.get("config_name"))
     except ValueError:
         return {"ok": False, "configured": False, "status": "invalid_config", "config": "", "can_run": False, "can_edit": False}
+    if alas.backend_mode() == "websocket" and alas.configured():
+        await alas.ensure_manager()
     result = await asyncio.to_thread(alas.status_for_config, config_name, False)
     binding["config_name"] = config_name
     return public_alas_status(result, binding)
@@ -1803,6 +1805,8 @@ async def api_alas_toggle(request: Request):
         "can_edit": binding.get("can_edit", False),
         "is_admin": user.get("role") == "admin",
     }
+    if alas.backend_mode() == "websocket" and alas.configured():
+        await alas.ensure_manager()
     result = await asyncio.to_thread(alas.control_for_config_with_permission, "toggle", binding["config_name"], permission)
     if not result.get("ok"):
         audit_request(
@@ -2527,6 +2531,8 @@ async def admin_save_video_settings(request: Request):
 @app.get("/api/admin/alas")
 async def admin_alas(request: Request):
     security.require_admin(request)
+    if alas.backend_mode() == "websocket" and alas.configured():
+        await alas.ensure_manager()
     config_name = request.query_params.get("config")
     return await asyncio.to_thread(admin_alas_payload, config_name)
 
@@ -2551,6 +2557,8 @@ async def admin_save_alas(request: Request):
             "token_updated": bool(payload.get("token")),
         },
     )
+    if alas.backend_mode() == "websocket" and alas.configured():
+        await alas.ensure_manager()
     return {"ok": True, **await asyncio.to_thread(admin_alas_payload)}
 
 
@@ -2566,6 +2574,8 @@ async def admin_toggle_alas(request: Request):
         config_name = alas.sanitize_config_name(config_name)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=i18n.translate("server.error.invalid_alas_config_name")) from exc
+    if alas.backend_mode() == "websocket" and alas.configured():
+        await alas.ensure_manager()
     result = await asyncio.to_thread(alas.control_for_config_with_permission, "toggle", config_name, {
         "config_name": config_name,
         "can_run": True,
