@@ -4,6 +4,7 @@
 """测试 ScrcpyGate 内置 ALAS WebSocket 通讯模块。"""
 
 import asyncio
+import json
 import unittest
 
 from websockets.exceptions import ConnectionClosedOK
@@ -383,3 +384,135 @@ class TestAlasWebSocketProtocol(unittest.TestCase):
         message = {"command": "run_script", "task_id": "task-js", "spec": {"eval": False}}
 
         self.assertFalse(should_reply_js_yield(message))
+
+
+class TestAlasWebSocketProtocolLoop(unittest.IsolatedAsyncioTestCase):
+    """测试 _recv_message、_send_event、_drain_until 协议循环。"""
+
+    def _make_connected_manager(self, fake_ws: FakeAsyncWebSocket) -> tuple[AlasWebSocketManager, FakeAsyncWebSocket]:
+        """创建已连接的 manager 并返回 (manager, fake_ws)。"""
+        recorder = ConnectFactoryRecorder(fake_ws)
+        manager = AlasWebSocketManager("http://127.0.0.1:22267", connect_factory=recorder)
+        return manager, fake_ws
+
+    async def test_recv_message_applies_json_to_page_state(self):
+        """_recv_message() 接收 JSON 文本并应用到 PyWebIOPageState。"""
+        output_msg = json.dumps({"command": "output", "spec": {"scope": "header_status", "content": "Running"}})
+        fake_ws = FakeAsyncWebSocket(message_queue=[output_msg])
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+
+        result = await manager._recv_message(timeout=1.0)
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result["command"], "output")
+        self.assertEqual(len(manager.page_state.outputs), 1)
+        self.assertEqual(manager.page_state.outputs[0]["content"], "Running")
+
+    async def test_recv_message_non_json_records_error(self):
+        """非 JSON 消息记录 invalid_pywebio_message 到 last_transport_error，不破坏连接。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=["not valid json {{{"])
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+
+        result = await manager._recv_message(timeout=1.0)
+
+        self.assertIsNone(result)
+        self.assertEqual(manager.last_transport_error, "invalid_pywebio_message")
+        self.assertFalse(fake_ws.closed)
+
+    async def test_recv_message_non_dict_json_records_error(self):
+        """非 dict 的 JSON 值也记录 invalid_pywebio_message。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=[json.dumps(["list", "not", "dict"])])
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+
+        result = await manager._recv_message(timeout=1.0)
+
+        self.assertIsNone(result)
+        self.assertEqual(manager.last_transport_error, "invalid_pywebio_message")
+        self.assertFalse(fake_ws.closed)
+
+    async def test_run_script_eval_auto_sends_js_yield(self):
+        """run_script(eval=True) 自动发送 js_yield 到 fake WebSocket sent 列表。"""
+        run_script_msg = json.dumps({"command": "run_script", "task_id": "task-js", "spec": {"eval": True}})
+        fake_ws = FakeAsyncWebSocket(message_queue=[run_script_msg])
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+
+        await manager._recv_message(timeout=1.0)
+
+        self.assertEqual(len(fake_ws.send_history), 1)
+        sent = json.loads(fake_ws.send_history[0])
+        self.assertEqual(sent["event"], "js_yield")
+        self.assertEqual(sent["task_id"], "task-js")
+
+    async def test_session_id_change_clears_nav_callbacks(self):
+        """session id 变化后清空导航 callback 缓存。"""
+        set_session_msg = json.dumps({"command": "set_session_id", "spec": {"session_id": "new-session"}})
+        fake_ws = FakeAsyncWebSocket(message_queue=[set_session_msg])
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        # 预置导航缓存
+        manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+        manager.page_state.outputs.append({"content": "old"})
+
+        await manager._connect()
+        await manager._recv_message(timeout=1.0)
+
+        self.assertEqual(manager.nav_callbacks, {})
+        self.assertEqual(manager.page_state.outputs, [])
+        self.assertEqual(manager.page_state.session_id, "new-session")
+
+    async def test_drain_until_returns_last_message_on_predicate_match(self):
+        """_drain_until() 在 predicate 满足时返回最后一条消息。"""
+        msg1 = json.dumps({"command": "output", "spec": {"scope": "x", "content": "first"}})
+        msg2 = json.dumps({"command": "output", "spec": {"scope": "x", "content": "second"}})
+        fake_ws = FakeAsyncWebSocket(message_queue=[msg1, msg2])
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+
+        def has_two_messages(messages: list[dict]) -> bool:
+            return len(messages) >= 2
+
+        result = await manager._drain_until(has_two_messages, timeout=2.0)
+
+        self.assertIsNotNone(result)
+        self.assertEqual(result["spec"]["content"], "second")
+        self.assertEqual(len(manager.page_state.output_history), 2)
+
+    async def test_drain_until_times_out_when_predicate_never_matches(self):
+        """_drain_until() 超时时返回 None。"""
+        msg1 = json.dumps({"command": "output", "spec": {"scope": "x", "content": "only"}})
+        fake_ws = FakeAsyncWebSocket(message_queue=[msg1])
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+
+        def never_true(_messages: list[dict]) -> bool:
+            return False
+
+        result = await manager._drain_until(never_true, timeout=1.0)
+
+        self.assertIsNone(result)
+
+    async def test_send_event_serializes_and_sends_json(self):
+        """_send_event() JSON 序列化后发送到 transport。"""
+        fake_ws = FakeAsyncWebSocket()
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+
+        await manager._send_event({"event": "callback", "task_id": "cb-1", "data": "test"})
+
+        self.assertEqual(len(fake_ws.send_history), 1)
+        sent = json.loads(fake_ws.send_history[0])
+        self.assertEqual(sent["event"], "callback")
+        self.assertEqual(sent["task_id"], "cb-1")
+
+    async def test_recv_message_timeout_returns_none(self):
+        """_recv_message() 超时返回 None 而不抛异常。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=[], timeout_after=0)
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+
+        result = await manager._recv_message(timeout=0.1)
+
+        self.assertIsNone(result)
