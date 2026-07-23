@@ -1060,6 +1060,32 @@ class TestAlasWebSocketControlExecution(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(manager.control_errors.get("config_action_callback_not_found"), "alas")
 
+    async def test_execute_control_uses_current_page_without_nav_callback(self):
+        """无导航 callback 但当前页已有按钮时，控制命令应直接使用当前页面。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=[])
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.configs = ["挂机-云"]
+        manager.statuses["挂机-云"] = "running"
+        manager.page_state.apply_message({
+            "command": "output",
+            "spec": {
+                "scope": "scheduler_btn",
+                "content": {"callback_id": "cb-scheduler", "buttons": [{"label": "停止 ALAS", "value": "stop"}]},
+            },
+        })
+        permission = AlasWebSocketPermission(
+            config_name="挂机-云", can_run=True, can_edit=True, is_admin=True
+        )
+        command = AlasControlCommand(config_name="挂机-云", action="stop", permission=permission)
+
+        await manager._execute_control(command)
+
+        self.assertEqual(len(fake_ws.send_history), 1)
+        sent = json.loads(fake_ws.send_history[0])
+        self.assertEqual(sent, {"event": "callback", "task_id": "cb-scheduler", "data": "stop"})
+        self.assertNotIn("config_action_callback_not_found", manager.control_errors)
+
     async def test_execute_control_active_targets_tracking(self):
         """执行期间 active_control_targets 包含当前配置，执行后移除。"""
         fake_ws = FakeAsyncWebSocket(
@@ -1372,6 +1398,33 @@ class TestBootstrapManageCatalog(unittest.IsolatedAsyncioTestCase):
         await manager._bootstrap()
         self.assertEqual(["挂机-云"], manager.configs)
         self.assertEqual("manage", manager.catalog_source)
+
+    async def test_bootstrap_manage_catalog_uses_current_index_status(self):
+        """manage catalog 有配置且 index 首屏已有状态时，应同步当前配置状态。"""
+        import json
+        from app.alas_websocket import AlasWebSocketManager
+
+        index_ws = FakeAsyncWebSocket(message_queue=[json.dumps({
+            "command": "output",
+            "spec": {"scope": "header_status", "content": "运行中"},
+        })])
+        manage_ws = FakeAsyncWebSocket(message_queue=[json.dumps({
+            "command": "output",
+            "spec": {
+                "scope": "#pywebio-scope-config_table",
+                "type": "table",
+                "data": [["配置名称", "插件"], ["挂机-云", "alas"]],
+            },
+        })])
+        manager = AlasWebSocketManager(
+            "http://127.0.0.1:22267",
+            connect_factory=RoutingConnectFactory(index_ws, manage_ws),
+            bootstrap_drain_timeout=0.01,
+        )
+        await manager._connect()
+        await manager._bootstrap()
+
+        self.assertEqual("running", manager.statuses.get("挂机-云"))
 
     async def test_bootstrap_fallback_to_index_when_manage_empty(self):
         """manage catalog 为空时 fallback 到旧 alas-instance-* 配置。"""

@@ -495,6 +495,10 @@ class AlasWebSocketManager:
         """返回控制队列快照。"""
         return [{"config_name": c.config_name, "action": c.action} for c in self._pending_controls]
 
+    def _can_use_current_page_for_config(self, config_name: str) -> bool:
+        """判断当前 index 页面是否可归属到单一配置。"""
+        return len(self.configs) == 1 and self.configs[0] == config_name
+
     async def _connect(self) -> None:
         """构造 WebSocket URL 并通过 connect factory 建立连接。"""
         url = build_pywebio_websocket_url(self.base_url)
@@ -651,6 +655,10 @@ class AlasWebSocketManager:
         self.ready = True
         self.bootstrapped = True
         self.connection_state = CONNECTION_CONNECTED
+        if self._can_use_current_page_for_config(self.configs[0]):
+            status = extract_config_status(self.page_state, 0)
+            if status != "disconnected":
+                self.statuses[self.configs[0]] = status
 
     async def _scan_config(self, config_name: str) -> None:
         """扫描单个配置：发送导航事件，drain 到状态输出或超时，更新状态。
@@ -666,6 +674,11 @@ class AlasWebSocketManager:
             await self._send_event(build_buttons_callback_event(callback_id, value))
         elif self.pin_nav_callback:
             await self._send_event(build_pin_callback_event(self.pin_nav_callback, config_name))
+        elif self._can_use_current_page_for_config(config_name):
+            status = extract_config_status(self.page_state, 0)
+            if status != "disconnected":
+                self.statuses[config_name] = status
+            return
         else:
             self.scan_errors[config_name] = "no_nav_callback"
             return
@@ -709,13 +722,17 @@ class AlasWebSocketManager:
         try:
             self._remove_pending_control(command)
             boundary = self.page_state.output_sequence
-            try:
-                await self._scan_config(command.config_name)
-            except Exception:
-                self._put_control_front(command)
-                return
+            current_page_result = None
+            if self._can_use_current_page_for_config(command.config_name):
+                current_page_result = find_button_action(self.page_state, 0, command.action)
+            if current_page_result is None:
+                try:
+                    await self._scan_config(command.config_name)
+                except Exception:
+                    self._put_control_front(command)
+                    return
 
-            result = find_button_action(self.page_state, boundary, command.action)
+            result = current_page_result or find_button_action(self.page_state, boundary, command.action)
             if result is None:
                 self.control_errors["config_action_callback_not_found"] = command.config_name
                 self._remove_pending_control(command)
