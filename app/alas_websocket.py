@@ -5,6 +5,7 @@
 
 import asyncio
 import functools
+import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -351,6 +352,9 @@ class AlasWebSocketManager:
         self.consecutive_degraded_count = 0
         self.last_scan_config = ""
         self.initial_scan_completed = False
+        self.page_state = PyWebIOPageState()
+        self.nav_callbacks: dict[str, tuple[str, str]] = {}
+        self.pin_nav_callback = ""
         self._control_queue: asyncio.Queue[AlasControlCommand] = asyncio.Queue()
         self._active_control_targets: set[str] = set()
         self._main_task: asyncio.Task[None] | None = None
@@ -431,6 +435,73 @@ class AlasWebSocketManager:
                 pass
             self._transport = None
         self.transport_available = False
+
+    async def _recv_message(self, timeout: float | None = None) -> dict[str, Any] | None:
+        """唯一调用 transport recv() 的入口，解析 JSON 并应用页面状态。
+
+        Args:
+            timeout: 接收超时秒数，None 表示不设超时。
+
+        Returns:
+            解析后的消息 dict，超时或非 JSON 时返回 None。
+        """
+        try:
+            raw = await asyncio.wait_for(self._transport.recv(), timeout=timeout)
+        except asyncio.TimeoutError:
+            return None
+        if not isinstance(raw, str):
+            raw = str(raw)
+        try:
+            message = json.loads(raw)
+        except (json.JSONDecodeError, TypeError):
+            self.last_transport_error = "invalid_pywebio_message"
+            return None
+        if not isinstance(message, dict):
+            self.last_transport_error = "invalid_pywebio_message"
+            return None
+        session_changed = self.page_state.apply_message(message)
+        if session_changed:
+            self.nav_callbacks.clear()
+        if should_reply_js_yield(message):
+            await self._send_event(build_js_yield_event(message))
+        return message
+
+    async def _send_event(self, event: dict[str, Any]) -> None:
+        """JSON 序列化后发送到当前 transport。
+
+        Args:
+            event: 待发送的事件 dict。
+        """
+        raw = json.dumps(event)
+        await self._transport.send(raw)
+
+    async def _drain_until(
+        self, predicate, timeout: float
+    ) -> dict[str, Any] | None:
+        """在截止时间前循环调用 _recv_message()，直到 predicate 返回真或超时。
+
+        Args:
+            predicate: 接收消息列表（每条是解析后的 dict），返回 True 时停止。
+            timeout: 总超时秒数。
+
+        Returns:
+            predicate 满足时的最后一条消息，超时时返回 None。
+        """
+        loop = asyncio.get_event_loop()
+        deadline = loop.time() + timeout
+        messages: list[dict[str, Any]] = []
+        last_message: dict[str, Any] | None = None
+        while loop.time() < deadline:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            message = await self._recv_message(timeout=min(remaining, 0.5))
+            if message is not None:
+                messages.append(message)
+                last_message = message
+            if predicate(messages):
+                return last_message
+        return None
 
     async def start(self) -> None:
         """启动 ALAS WebSocket manager 主循环。"""
