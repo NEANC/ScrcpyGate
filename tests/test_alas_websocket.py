@@ -32,6 +32,18 @@ class TestAlasWebSocketUrl(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_pywebio_websocket_url("ws://127.0.0.1:22267")
 
+    def test_build_pywebio_websocket_url_with_manage_app(self):
+        """指定 app_name='manage' 时 URL 包含 app=manage。"""
+        result = build_pywebio_websocket_url("http://127.0.0.1:22267", app_name="manage")
+        self.assertIn("app=manage", result)
+        self.assertIn("session=NEW", result)
+
+    def test_build_pywebio_websocket_url_empty_app_name_raises(self):
+        """app_name 为空时抛出 ValueError。"""
+        with self.assertRaises(ValueError):
+            build_pywebio_websocket_url("http://127.0.0.1:22267", app_name="")
+
+
 
 class TestAlasWebSocketPermission(unittest.TestCase):
     """测试 ALAS WebSocket 权限上下文。"""
@@ -150,6 +162,60 @@ class TestAlasWebSocketExtraction(unittest.TestCase):
         result = extract_config_status(state, 0)
 
         self.assertEqual(result, "running")
+
+    def test_extract_manage_table_configs_parses_alas_rows(self):
+        """从真实 config_table 格式中提取 ALAS 插件配置名。"""
+        from app.alas_websocket import extract_manage_table_configs
+
+        state = PyWebIOPageState()
+        state.apply_message({
+            "command": "output",
+            "spec": {
+                "scope": "#pywebio-scope-config_table",
+                "type": "table",
+                "data": [
+                    ["配置名称", "插件", "操作"],
+                    ["挂机-云", "alas", {"type": "buttons", "callback_id": "cb"}],
+                    ["非ALAS", "other", {"type": "buttons", "callback_id": "cb2"}],
+                ],
+            },
+        })
+        self.assertEqual(extract_manage_table_configs(state), ["挂机-云"])
+
+    def test_extract_manage_table_configs_dedup_preserves_order(self):
+        """重复配置名去重并保持顺序。"""
+        from app.alas_websocket import extract_manage_table_configs
+
+        state = PyWebIOPageState()
+        state.apply_message({
+            "command": "output",
+            "spec": {
+                "scope": "config_table",
+                "type": "table",
+                "data": [
+                    ["配置名称", "插件", "操作"],
+                    ["alas", "ALAS", {}],
+                    ["alas.json", "alas", {}],
+                    ["挂机-云", " alas ", {}],
+                ],
+            },
+        })
+        self.assertEqual(extract_manage_table_configs(state), ["alas", "挂机-云"])
+
+    def test_extract_manage_table_configs_handles_edge_cases(self):
+        """空表、非list data、缺列行和非法配置名返回空列表不抛异常。"""
+        from app.alas_websocket import extract_manage_table_configs
+
+        state = PyWebIOPageState()
+        state.apply_message({
+            "command": "output",
+            "spec": {
+                "scope": "config_table",
+                "type": "table",
+                "data": [["配置名称", "插件"], ["bad/name", "alas"], ["only-name"]],
+            },
+        })
+        self.assertEqual(extract_manage_table_configs(state), [])
 
 
 from app.alas_websocket import AlasControlCommand
@@ -325,20 +391,40 @@ class ConnectFactoryRecorder:
         """初始化记录器。
 
         Args:
-            fake_ws: 每次调用返回的伪造 WebSocket，None 则自动创建新的。
+            fake_ws: index 连接返回的伪造 WebSocket，None 则自动创建新的。
         """
         self._fake_ws = fake_ws
         self.called_urls: list[str] = []
 
     async def __call__(self, url: str, **kwargs) -> FakeAsyncWebSocket:
-        """记录 URL 并返回伪造 WebSocket，重复调用时自动重置 closed 状态。"""
+        """记录 URL 并返回伪造 WebSocket。manage 连接返回空 ws，index 连接返回注入的 ws。"""
         self.called_urls.append(url)
+        if "app=manage" in url:
+            return FakeAsyncWebSocket()
         if self._fake_ws is not None:
             self._fake_ws.closed = False
             return self._fake_ws
         ws = FakeAsyncWebSocket()
         self.called_urls[-1] = (url, ws)
         return ws
+
+
+class RoutingConnectFactory:
+    """按 URL 中 app 参数路由到不同 FakeAsyncWebSocket。"""
+
+    def __init__(self, index_ws, manage_ws=None, manage_error=None):
+        self.index_ws = index_ws
+        self.manage_ws = manage_ws
+        self.manage_error = manage_error
+        self.urls = []
+
+    async def __call__(self, url, **kwargs):
+        self.urls.append(url)
+        if "app=manage" in url:
+            if self.manage_error:
+                raise self.manage_error
+            return self.manage_ws
+        return self.index_ws
 
 
 from app.alas_websocket import ALAS_STATUS_QUEUED
@@ -687,7 +773,7 @@ class TestBootstrap(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(manager.ready)
         self.assertTrue(manager.bootstrapped)
         self.assertEqual(manager.connection_state, "degraded")
-        self.assertEqual(manager.scan_errors.get("config_catalog_empty"), "no_alas_instance_scope_outputs")
+        self.assertEqual(manager.scan_errors.get("config_catalog_empty"), "no_alas_manage_or_instance_configs")
 
     async def test_bootstrap_nav_callbacks_from_buttons(self):
         """_bootstrap() 从 buttons click_callback_id 提取导航 callback。"""
@@ -1233,3 +1319,103 @@ class TestAlasWebSocketRunLoop(unittest.IsolatedAsyncioTestCase):
             f"unexpected task/coroutine warnings: {[str(w.message) for w in task_warnings]}",
         )
         self.assertGreaterEqual(manager.failure_count, 3)
+
+
+class TestBootstrapManageCatalog(unittest.IsolatedAsyncioTestCase):
+    """测试 _bootstrap() 从 manage 读取配置目录。"""
+
+    async def test_bootstrap_uses_manage_catalog_when_available(self):
+        """manage catalog 有配置时优先使用 manage configs。"""
+        import json
+        from app.alas_websocket import AlasWebSocketManager
+
+        index_ws = FakeAsyncWebSocket(message_queue=[])
+        manage_ws = FakeAsyncWebSocket(message_queue=[json.dumps({
+            "command": "output",
+            "spec": {
+                "scope": "#pywebio-scope-config_table",
+                "type": "table",
+                "data": [["配置名称", "插件"], ["挂机-云", "alas"]],
+            },
+        })])
+        manager = AlasWebSocketManager(
+            "http://127.0.0.1:22267",
+            connect_factory=RoutingConnectFactory(index_ws, manage_ws),
+            bootstrap_drain_timeout=0.01,
+        )
+        await manager._connect()
+        await manager._bootstrap()
+        self.assertEqual(["挂机-云"], manager.configs)
+        self.assertEqual("manage", manager.catalog_source)
+
+    async def test_bootstrap_fallback_to_index_when_manage_empty(self):
+        """manage catalog 为空时 fallback 到旧 alas-instance-* 配置。"""
+        import json
+        from app.alas_websocket import AlasWebSocketManager
+
+        index_ws = FakeAsyncWebSocket(message_queue=[json.dumps({
+            "command": "output",
+            "spec": {
+                "scope": "alas-instance-0",
+                "content": {"buttons": [{"label": "alas"}], "callback_id": "nav"},
+            },
+        })])
+        manage_ws = FakeAsyncWebSocket(message_queue=[])
+        manager = AlasWebSocketManager(
+            "http://127.0.0.1:22267",
+            connect_factory=RoutingConnectFactory(index_ws, manage_ws),
+            bootstrap_drain_timeout=0.01,
+        )
+        await manager._connect()
+        await manager._bootstrap()
+        self.assertEqual(["alas"], manager.configs)
+        self.assertEqual("index_fallback", manager.catalog_source)
+
+    async def test_bootstrap_manage_ws_closed_after_bootstrap(self):
+        """manage 临时 WebSocket 在 _bootstrap() 后被关闭，主 index 保持打开。"""
+        import json
+        from app.alas_websocket import AlasWebSocketManager
+
+        index_ws = FakeAsyncWebSocket(message_queue=[])
+        manage_ws = FakeAsyncWebSocket(message_queue=[json.dumps({
+            "command": "output",
+            "spec": {
+                "scope": "#pywebio-scope-config_table",
+                "type": "table",
+                "data": [["配置名称", "插件"], ["挂机-云", "alas"]],
+            },
+        })])
+        manager = AlasWebSocketManager(
+            "http://127.0.0.1:22267",
+            connect_factory=RoutingConnectFactory(index_ws, manage_ws),
+            bootstrap_drain_timeout=0.01,
+        )
+        await manager._connect()
+        await manager._bootstrap()
+        self.assertTrue(manage_ws.closed)
+        self.assertIs(manager._transport, index_ws)
+        self.assertFalse(index_ws.closed)
+
+    async def test_bootstrap_manage_error_fallback_and_records_error(self):
+        """manage 连接失败时不阻断 index fallback，并记录 manage_catalog_error。"""
+        import json
+        from app.alas_websocket import AlasWebSocketManager
+
+        index_ws = FakeAsyncWebSocket(message_queue=[json.dumps({
+            "command": "output",
+            "spec": {
+                "scope": "alas-instance-0",
+                "content": {"buttons": [{"label": "alas"}], "callback_id": "nav"},
+            },
+        })])
+        factory = RoutingConnectFactory(index_ws, manage_error=OSError("manage unavailable"))
+        manager = AlasWebSocketManager(
+            "http://127.0.0.1:22267",
+            connect_factory=factory,
+            bootstrap_drain_timeout=0.01,
+        )
+        await manager._connect()
+        await manager._bootstrap()
+        self.assertEqual(["alas"], manager.configs)
+        self.assertIn("manage_catalog_error", manager.scan_errors)
+        self.assertEqual("index_fallback", manager.catalog_source)

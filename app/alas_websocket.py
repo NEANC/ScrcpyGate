@@ -27,11 +27,14 @@ class AlasWebSocketPermission:
     is_admin: bool = False
 
 
-def build_pywebio_websocket_url(base_url: str) -> str:
-    """根据 ALAS Runtime HTTP(S) URL 构造 PyWebIO WebSocket URL。"""
+def build_pywebio_websocket_url(base_url: str, app_name: str = "index") -> str:
+    """根据 ALAS Runtime HTTP(S) URL 和 PyWebIO app 构造 WebSocket URL。"""
     if base_url.startswith(("ws://", "wss://")):
         raise ValueError("ALAS Runtime URL must use http or https")
-    return websocket_target_url(base_url, "", [("app", "index"), ("session", "NEW")])
+    app = str(app_name or "").strip()
+    if not app:
+        raise ValueError("PyWebIO app name is required")
+    return websocket_target_url(base_url, "", [("app", app), ("session", "NEW")])
 
 
 class PyWebIOPageState:
@@ -137,6 +140,35 @@ def extract_instance_names(state: PyWebIOPageState) -> list[str]:
         content = output.get("content")
         for button in _iter_buttons(content):
             name = str(button.get("label") or button.get("value") or "").strip()
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
+def extract_manage_table_configs(state: PyWebIOPageState) -> list[str]:
+    """从 manage 页 config_table 表格中提取 ALAS 插件配置名。"""
+    from app.alas import sanitize_config_name
+
+    names: list[str] = []
+    for _, output in state.output_history:
+        scope = str(output.get("scope") or "")
+        if "config_table" not in scope or output.get("type") != "table":
+            continue
+        data = output.get("data")
+        if not isinstance(data, list):
+            continue
+        for row in data:
+            if not isinstance(row, list) or len(row) < 2:
+                continue
+            raw_name, raw_plugin = row[0], row[1]
+            if str(raw_name).strip() in ("配置名称", "Config", "Name"):
+                continue
+            if str(raw_plugin or "").strip().lower() != "alas":
+                continue
+            try:
+                name = sanitize_config_name(raw_name)
+            except ValueError:
+                continue
             if name and name not in names:
                 names.append(name)
     return names
@@ -375,6 +407,8 @@ class AlasWebSocketManager:
         self.consecutive_degraded_count = 0
         self.last_scan_config = ""
         self.initial_scan_completed = False
+        self.catalog_source = "empty"
+        self.manage_catalog_error = ""
         self.page_state = PyWebIOPageState()
         self.nav_callbacks: dict[str, tuple[str, str]] = {}
         self.pin_nav_callback = ""
@@ -414,6 +448,8 @@ class AlasWebSocketManager:
             "poll_mode": self.poll_mode,
             "last_scan_config": self.last_scan_config,
             "initial_scan_completed": self.initial_scan_completed,
+            "catalog_source": self.catalog_source,
+            "manage_catalog_error": self.manage_catalog_error,
         }
 
     def get_status_all(self) -> dict[str, str]:
@@ -525,10 +561,44 @@ class AlasWebSocketManager:
                 return last_message
         return None
 
+    async def _load_manage_catalog(self) -> list[str]:
+        """临时连接 manage app 并读取 ALAS 配置目录。"""
+        transport = None
+        state = PyWebIOPageState()
+        try:
+            url = build_pywebio_websocket_url(self.base_url, app_name="manage")
+            transport = await self._connect_factory(url)
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + self.bootstrap_drain_timeout
+            while loop.time() < deadline:
+                try:
+                    raw = await asyncio.wait_for(transport.recv(), timeout=min(deadline - loop.time(), 0.5))
+                except asyncio.TimeoutError:
+                    break
+                message = json.loads(raw if isinstance(raw, str) else str(raw))
+                if not isinstance(message, dict):
+                    continue
+                state.apply_message(message)
+                if should_reply_js_yield(message):
+                    await transport.send(json.dumps(build_js_yield_event(message)))
+            return extract_manage_table_configs(state)
+        except Exception as exc:
+            self.manage_catalog_error = str(exc)
+            self.scan_errors["manage_catalog_error"] = self.manage_catalog_error
+            return []
+        finally:
+            if transport is not None:
+                try:
+                    await transport.close()
+                except Exception as exc:
+                    self.manage_catalog_error = self.manage_catalog_error or str(exc)
+                    self.scan_errors["manage_catalog_error"] = self.manage_catalog_error
+
     async def _bootstrap(self) -> None:
         """连接后从初始页面消息提取配置列表与导航 callback。
 
-        清空旧页面状态，drain 初始消息，提取 configs 和导航 callbacks。
+        优先从 app=manage 临时连接读取 ALAS 配置目录，
+        manage 获取失败或为空时 fallback 到 index 页面 alas-instance-* scope。
         配置列表为空时进入 degraded 状态。
         """
         self.page_state = PyWebIOPageState()
@@ -537,17 +607,20 @@ class AlasWebSocketManager:
         self.configs = []
         self.ready = False
 
+        manage_configs = await self._load_manage_catalog()
         await self._drain_until(lambda _msgs: False, timeout=self.bootstrap_drain_timeout)
-
-        self.configs = extract_instance_names(self.page_state)
+        index_configs = extract_instance_names(self.page_state)
         self.nav_callbacks = extract_instance_nav_callbacks(self.page_state)
 
         if self.page_state.pin_onchange_callbacks:
             self.pin_nav_callback = self.page_state.pin_onchange_callbacks[-1]
 
+        self.configs = manage_configs or index_configs
+        self.catalog_source = "manage" if manage_configs else "index_fallback" if index_configs else "empty"
+
         if not self.configs:
             self.connection_state = CONNECTION_DEGRADED
-            self.scan_errors["config_catalog_empty"] = "no_alas_instance_scope_outputs"
+            self.scan_errors["config_catalog_empty"] = "no_alas_manage_or_instance_configs"
             self.bootstrapped = True
             return
 
