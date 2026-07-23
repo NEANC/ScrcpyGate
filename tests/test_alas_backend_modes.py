@@ -8,6 +8,8 @@ import threading
 import unittest
 from pathlib import Path
 
+from fastapi.testclient import TestClient
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -260,6 +262,140 @@ class AlasBackendModesTests(unittest.TestCase):
         # control_for_config("toggle", ...) 会先查状态再决定 action
         # 这里 status_for_config 返回 "running"，所以 action 变为 "stop"
         self.assertIn(result["action"], ("stop", "restart"))
+
+
+def _reset_app_modules():
+    """重置 app 模块以避免跨测试污染。"""
+    for name in list(sys.modules):
+        if name.startswith("app."):
+            sys.modules.pop(name, None)
+
+
+class AlasAdminRouteTests(unittest.TestCase):
+    """ALAS 管理员路由 test_alas_backend_modes.py mixin - 测试 API 端点行为。"""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="scrcpygate-admin-route-"))
+        os.environ["WEB_SCRCPY_DATA_DIR"] = str(self.tmp)
+        os.environ["ALLOWED_HOSTS"] = "testserver"
+        os.environ["SESSION_COOKIE_SECURE"] = "false"
+        os.environ["EXPERIMENTAL_ALAS_WEBSOCKET_ENABLED"] = "true"
+        _reset_app_modules()
+
+        import app.storage as storage_mod
+        import app.security as security_mod
+        import app.alas as alas_mod
+
+        storage_mod.init_db()
+        storage_mod.upsert_user("admin", "AdminPass123", "admin")
+
+        # 模拟 resolve_base_url 避免真实网络请求
+        alas_mod.resolve_base_url = lambda raw, _probe=None: raw or "http://127.0.0.1:22267"
+
+        self.storage = storage_mod
+        self.security = security_mod
+        self.alas = alas_mod
+
+        import app.main as main_mod
+
+        self.main = main_mod
+        self.client = TestClient(self.main.app)
+
+    def tearDown(self):
+        os.environ.pop("WEB_SCRCPY_DATA_DIR", None)
+        os.environ.pop("ALLOWED_HOSTS", None)
+        os.environ.pop("SESSION_COOKIE_SECURE", None)
+        os.environ.pop("EXPERIMENTAL_ALAS_WEBSOCKET_ENABLED", None)
+        _reset_app_modules()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _login_admin(self):
+        """以 admin 身份登录并返回 session。"""
+        session = self.storage.create_session("admin")
+        self.client.cookies.set("wsid", session["sid"])
+        return session
+
+    def _admin_headers(self, csrf_token):
+        """返回带 CSRF token 的 headers。"""
+        return {"x-csrf-token": csrf_token}
+
+    def _setup_websocket_mode(self, session):
+        """配置 ALAS 为 WebSocket 模式。"""
+        payload = {"enabled": True, "base_url": "http://127.0.0.1:22267", "backend_mode": "websocket"}
+        return self.client.put(
+            "/api/admin/alas",
+            json=payload,
+            headers=self._admin_headers(session["csrf_token"]),
+        )
+
+    def test_admin_save_backend_mode(self):
+        """PUT /api/admin/alas 保存 backend_mode 应返回 200 且持久化。"""
+        session = self._login_admin()
+        resp = self.client.put(
+            "/api/admin/alas",
+            json={"enabled": True, "base_url": "http://127.0.0.1:22267", "backend_mode": "websocket"},
+            headers=self._admin_headers(session["csrf_token"]),
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["backend_mode"], "websocket")
+        self.assertEqual(data["settings"]["backend_mode"], "websocket")
+
+        saved = self.storage.get_setting("alas_backend_mode")
+        self.assertEqual(saved, "websocket")
+
+    def test_admin_save_invalid_backend_mode_returns_400(self):
+        """PUT /api/admin/alas 非法 backend_mode 应返回 400。"""
+        session = self._login_admin()
+        for bad_value in ("invalid", "overlay_websocket", ""):
+            resp = self.client.put(
+                "/api/admin/alas",
+                json={"enabled": True, "backend_mode": bad_value},
+                headers=self._admin_headers(session["csrf_token"]),
+            )
+            self.assertEqual(resp.status_code, 400, f"backend_mode={bad_value!r} should fail")
+
+    def test_websocket_configs_merges_runtime_and_bound(self):
+        """WebSocket 模式 GET /api/admin/alas/configs 合并 runtime 与 bound configs。"""
+        session = self._login_admin()
+        self._setup_websocket_mode(session)
+
+        resp = self.client.get("/api/admin/alas/configs")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertIn("configs", data)
+        self.assertIn("runtime_configs", data)
+        self.assertIn("bound_configs", data)
+        self.assertIsInstance(data["runtime_configs"], list)
+        self.assertIsInstance(data["bound_configs"], list)
+
+    def test_websocket_configs_no_token_required(self):
+        """WebSocket 模式不要求 token 即可读取 runtime configs。"""
+        session = self._login_admin()
+        self._setup_websocket_mode(session)
+        self.storage.set_setting("alas_token", "")
+
+        resp = self.client.get("/api/admin/alas/configs")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertIn("runtime_configs", data)
+        self.assertNotIn("ALAS API token", data.get("error", ""))
+
+    def test_overlay_configs_requires_token(self):
+        """Overlay 模式无 token 时 runtime_configs 为空。"""
+        session = self._login_admin()
+        self.client.put(
+            "/api/admin/alas",
+            json={"enabled": True, "base_url": "http://127.0.0.1:22267", "backend_mode": "overlay"},
+            headers=self._admin_headers(session["csrf_token"]),
+        )
+        self.storage.set_setting("alas_token", "")
+
+        resp = self.client.get("/api/admin/alas/configs")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["runtime_configs"], [])
 
 
 if __name__ == "__main__":

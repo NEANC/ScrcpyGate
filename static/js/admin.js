@@ -1380,6 +1380,7 @@ function createAlasChoice({title, meta, kind, badges, selected, tabStop=selected
 }
 function renderAlasSummary(){
   const settings=(state.alas && state.alas.settings) || {};
+  const backendMode=(state.alas && state.alas.backend_mode) || settings.backend_mode || 'overlay';
   const catalog=alasCatalog();
   const configs=uniqueAlasConfigs();
   const assignments=alasAssignments();
@@ -1392,7 +1393,7 @@ function renderAlasSummary(){
   if(detailsError){
     runtimeLabel=adminT('admin.alas_ui.data_error');
     runtimeMeta=detailsError;
-  } else if(settings.enabled && settings.token_set){
+  } else if(settings.enabled && (settings.token_set || backendMode==='websocket')){
     runtimeLabel=adminT(catalogError?'admin.alas_ui.connection_error':'admin.alas_ui.connected');
     runtimeMeta=catalogError || adminT('admin.alas_ui.runtime_config_count',{count:(catalog.runtime_configs || []).length});
   } else if(settings.enabled){
@@ -1400,7 +1401,8 @@ function renderAlasSummary(){
     runtimeMeta=adminT('admin.alas_ui.token_missing_detail');
   }
   $('alasRuntimeSummary').textContent=runtimeLabel;
-  $('alasRuntimeSummary').className=catalogError || !settings.enabled || !settings.token_set ? 'is-warning' : 'is-ok';
+  const isWarning = catalogError || !settings.enabled || (!settings.token_set && backendMode!=='websocket');
+  $('alasRuntimeSummary').className=isWarning ? 'is-warning' : 'is-ok';
   $('alasRuntimeMeta').textContent=runtimeMeta;
   $('alasConfigCount').textContent=String(configs.length);
   $('alasUserCount').textContent=String(authorizedUsers.size);
@@ -1541,7 +1543,7 @@ function renderAlasConfigDetail(){
   else if(config && ownership.owner) $('alasImpactNote').textContent=adminT('admin.alas_ui.impact_owner',{config,owner:ownership.owner});
   else if(config) $('alasImpactNote').textContent=adminT('admin.alas_ui.impact_unassigned',{config});
   else $('alasImpactNote').textContent=adminT('admin.alas_ui.impact_current');
-  $('toggleAlas').disabled=!config || !settings.enabled || !settings.token_set || loadingCurrent;
+  $('toggleAlas').disabled=!config || !settings.enabled || (!settings.token_set && (state.alas.backend_mode || settings.backend_mode || 'overlay')!=='websocket') || loadingCurrent;
   $('toggleAlas').textContent=adminT(statusMatches && status.status==='running'?'admin.alas_ui.stop':statusMatches && status.status==='error'?'admin.alas_ui.restart':'admin.alas_ui.start');
   $('openConfigEditor').disabled=!config;
   $('alasOpenCurrent').href=config?`/alas/embed/?config=${encodeURIComponent(config)}`:'/alas/embed/';
@@ -1755,9 +1757,19 @@ async function loadAlasStatusForConfig(configName){
 function openAlasConnectionDrawer(trigger=document.activeElement){
   const settings=(state.alas && state.alas.settings) || {};
   $('alasBaseUrl').value=settings.base_url || '';
+  const mode=(state.alas && state.alas.backend_mode) || settings.backend_mode || 'overlay';
+  $('alasBackendMode').value=mode;
+  syncAlasTokenOptional(mode);
   $('alasToken').value='';
   $('alasConnectionDrawerContext').textContent=settings.enabled ? adminT('admin.alas_ui.current_runtime',{url:settings.base_url || adminT('admin.alas_ui.address_missing')}) : adminT('admin.ui.drawers.alas_connection.context');
   openEditorDrawer('alasConnection',trigger);
+}
+function syncAlasTokenOptional(mode){
+  const hint=$('alasTokenOptional');
+  if(!hint) return;
+  hint.hidden=mode!=='websocket';
+  const tokenInput=$('alasToken');
+  if(tokenInput) tokenInput.placeholder=mode==='websocket' ? adminT('admin.ui.drawers.alas_connection.token_optional') : adminT('admin.ui.drawers.alas_connection.token_placeholder');
 }
 function openAlasAssignmentDrawer(binding=null,trigger=document.activeElement){
   const users=alasUsers();
@@ -3248,7 +3260,7 @@ async function savePermission(){
 function collectVideoPresets(){ const presets={}; document.querySelectorAll('[data-preset-profile]').forEach(input=>{ const name=input.dataset.presetProfile; const field=input.dataset.presetField; let value=input.value; if(field==='video_bit_rate') value=bitrateMbpsToBps(value); else if(field==='max_size' && value===CUSTOM_OUTPUT_SIZE){ const control=input.closest('.preset-size-control'); const width=control.querySelector('[data-custom-width]'); const height=control.querySelector('[data-custom-height]'); if(!width.checkValidity() || !height.checkValidity()){ const invalid=!width.checkValidity() ? width : height; invalid.reportValidity(); throw new Error(adminT('admin.video.custom_size_invalid')); } value=Math.max(Number(width.value),Number(height.value)); } else value=Number(value); presets[name]=presets[name] || {}; presets[name][field]=value; }); return presets; }
 function addCustomProfile(){ const id=($('customProfileId').value || '').trim(); if(!/^[a-zA-Z][a-zA-Z0-9_-]{1,31}$/.test(id)) return show(adminT('admin.video.invalid_profile_id')); if(NORMAL_PROFILE_NAMES.concat(['custom','auto']).includes(id) || id.startsWith('alas_')) return show(adminT('admin.video.reserved_profile_id')); const width=$('customProfileWidth'); const height=$('customProfileHeight'); if($('customProfileSizeSelect').value===CUSTOM_OUTPUT_SIZE && (!width.checkValidity() || !height.checkValidity())){ const invalid=!width.checkValidity() ? width : height; invalid.reportValidity(); return show(adminT('admin.video.custom_size_invalid')); } customProfiles[id]={label:($('customProfileLabel').value || id).trim(), video_bit_rate:bitrateMbpsToBps($('customProfileBitrate').value || 0.9), max_size:customProfileSizeValue(), max_fps:Number($('customProfileFps').value || 24)}; renderCustomProfiles(); refreshFullscreenProfilesFromForm(); show(adminT('admin.video.profile_added')); }
 async function saveVideo(){ const presets=collectVideoPresets(); const profile=$('videoProfile').value || 'balanced'; const selected=presets[profile] || customProfiles[profile] || presets.balanced || {}; const fullscreenProfile=$('videoFullscreenProfile').value || 'sharp'; const payload={profile, fullscreen_profile:fullscreenProfile, adaptive:false, scrcpy_stream_mode:$('videoStreamMode').value || 'raw', scrcpy_enabled_stream_modes:collectEnabledStreamModes(), auto_stop_minutes:Number($('videoAutoStop').value || 15), video_bit_rate:selected.video_bit_rate, max_size:selected.max_size, max_fps:selected.max_fps, presets, custom_profiles:customProfiles}; markResourceStale('video'); const result=await api('/api/admin/video',{method:'PUT', body:payload}); applyVideo(result); loadedResources.add('video'); show(adminT('admin.video.saved')); }
-async function saveAlas(){ await api('/api/admin/alas',{method:'PUT', body:{enabled:true, base_url:$('alasBaseUrl').value, api_token:$('alasToken').value}}); closeEditorDrawer('alasConnection'); show(adminT('admin.alas_ui.connection_saved')); await refreshDomains('overview','overviewAlas','alas'); }
+async function saveAlas(){ await api('/api/admin/alas',{method:'PUT', body:{enabled:true, base_url:$('alasBaseUrl').value, backend_mode:$('alasBackendMode').value, api_token:$('alasToken').value}}); closeEditorDrawer('alasConnection'); show(adminT('admin.alas_ui.connection_saved')); await refreshDomains('overview','overviewAlas','alas'); }
 async function reloadAlas(){
   const requests=[loadAlas({force:true})];
   if(activeAlasView==='configs') requests.push(loadAlasCatalog({force:true}));
@@ -3516,6 +3528,7 @@ function initializeAlasWorkspace(){
   $('openAlasAssignment').onclick=event=>openAlasAssignmentDrawer(null,event.currentTarget);
   $('openAlasAssignmentDetail').onclick=event=>openAlasAssignmentDrawer(null,event.currentTarget);
   $('openAlasConnection').onclick=event=>openAlasConnectionDrawer(event.currentTarget);
+  $('alasBackendMode').onchange=()=>syncAlasTokenOptional($('alasBackendMode').value);
   $('openConfigEditor').onclick=event=>openAlasConfigDrawer(event.currentTarget);
   $('alasOpenCurrent').onclick=event=>{
     if(selectedAlasConfig()) return;

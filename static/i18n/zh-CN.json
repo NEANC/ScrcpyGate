@@ -681,10 +681,14 @@
           "note": "编辑用户时留空密码即可保留原密码。"
         },
         "alas_connection": {
-          "context": "连接 Alas-Gyre Overlay Runtime",
+          "context": "连接 ALAS Runtime",
           "close": "关闭 ALAS 连接设置",
+          "backend_mode_label": "后端模式",
+          "backend_mode_overlay": "Overlay API（外部 ALAS-Gyre）",
+          "backend_mode_websocket": "内置 WebSocket",
           "token": "访问 Token",
           "token_placeholder": "留空则保留现有 Token",
+          "token_optional": "WebSocket 模式下不需要 Token",
           "note": "Runtime URL 可填写 IP、域名或完整 URL；未填写端口时会自动尝试 22267。Token 只保存在服务端，不会显示给普通用户。",
           "save": "保存 ALAS 设置"
         },
@@ -1301,6 +1305,8 @@
       "runtime_config_count": "{count} 个 Runtime 配置",
       "token_missing": "缺少 Token",
       "token_missing_detail": "Runtime 已启用，访问 Token 未配置",
+      "token_optional": "Token 可选",
+      "token_optional_detail": "内置 WebSocket 下不需要 Token",
       "user_account": "用户账号",
       "config_count": "{count} 个配置",
       "no_user_match": "没有符合筛选条件的用户。",

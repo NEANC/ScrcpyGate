@@ -465,7 +465,8 @@
   <div class="drawer-body">
     <div class="form-grid drawer-form">
       <div class="col-12"><label for="alasBaseUrl">Runtime URL</label><input id="alasBaseUrl" placeholder="http://127.0.0.1:22267" autocomplete="url"></div>
-      <div class="col-12"><label for="alasToken">{{ t('admin.ui.drawers.alas_connection.token') }}</label><input id="alasToken" type="password" placeholder="{{ t('admin.ui.drawers.alas_connection.token_placeholder') }}" autocomplete="new-password"></div>
+      <div class="col-12"><label for="alasBackendMode">{{ t('admin.ui.drawers.alas_connection.backend_mode_label') }}</label><select id="alasBackendMode"><option value="overlay">{{ t('admin.ui.drawers.alas_connection.backend_mode_overlay') }}</option><option value="websocket">{{ t('admin.ui.drawers.alas_connection.backend_mode_websocket') }}</option></select></div>
+      <div class="col-12"><label for="alasToken">{{ t('admin.ui.drawers.alas_connection.token') }}</label><input id="alasToken" type="password" placeholder="{{ t('admin.ui.drawers.alas_connection.token_placeholder') }}" autocomplete="new-password"><p id="alasTokenOptional" class="form-hint muted" style="margin-top:4px" hidden>{{ t('admin.ui.drawers.alas_connection.token_optional') }}</p></div>
     </div>
     <p class="muted drawer-note">{{ t('admin.ui.drawers.alas_connection.note') }}</p>
   </div>

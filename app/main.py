@@ -1140,6 +1140,7 @@ def admin_alas_payload(config_name: str | None = None) -> dict:
         "bindings": bindings,
         "assignments": assignments,
         "bound_configs": bound_alas_config_names(assignments),
+        "backend_mode": alas.backend_mode(),
     }
 
 
@@ -2558,12 +2559,14 @@ async def admin_alas_configs(request: Request):
     security.require_admin(request)
     bound_configs = await asyncio.to_thread(bound_alas_config_names)
     settings = alas.public_settings()
+    mode = alas.backend_mode()
     runtime_configs: list[str] = []
     error = ""
-    if settings.get("enabled") and settings.get("token_set"):
-        try:
+    if settings.get("enabled"):
+        if mode == "websocket":
+            # WebSocket 模式不要求 token，直接从 manager 读取 config 列表
             result = await asyncio.to_thread(alas.list_configs)
-            error = server_error_message(result.get("error"))
+            error = server_error_message(result.get("error", ""))
             for raw in result.get("configs") or []:
                 try:
                     name = alas.sanitize_config_name(raw)
@@ -2571,9 +2574,21 @@ async def admin_alas_configs(request: Request):
                     continue
                 if name not in runtime_configs:
                     runtime_configs.append(name)
-        except Exception as exc:
-            log.warning("ALAS_CONFIG_CATALOG_FAILED error=%s", exc)
-            error = server_error_message(exc)
+        elif settings.get("token_set"):
+            # Overlay 模式要求 token 后才能读取 Runtime catalog
+            try:
+                result = await asyncio.to_thread(alas.list_configs)
+                error = server_error_message(result.get("error"))
+                for raw in result.get("configs") or []:
+                    try:
+                        name = alas.sanitize_config_name(raw)
+                    except ValueError:
+                        continue
+                    if name not in runtime_configs:
+                        runtime_configs.append(name)
+            except Exception as exc:
+                log.warning("ALAS_CONFIG_CATALOG_FAILED error=%s", exc)
+                error = server_error_message(exc)
     configs = list(bound_configs)
     for name in runtime_configs:
         if name not in configs:

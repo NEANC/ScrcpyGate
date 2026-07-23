@@ -529,6 +529,33 @@ class AlasAdminUiContractTests(unittest.TestCase):
         self.assertIn("grid-template-columns: minmax(0, 1fr);", self.styles)
         self.assertIn("min-height: 44px", self.styles)
 
+    def test_backend_mode_selector_and_token_optional_hint(self):
+        """后台连接设置包含后端模式选择器和 Token 可选提示。"""
+        for token in (
+            'id="alasBackendMode"',
+            '<option value="overlay"',
+            '<option value="websocket"',
+            'id="alasTokenOptional"',
+        ):
+            self.assertIn(token, self.template)
+        for token in (
+            "syncAlasTokenOptional",
+            "$('alasBackendMode').onchange=",
+            "$('alasBackendMode').value",
+        ):
+            self.assertIn(token, self.script)
+        self.assertIn("WebSocket 模式下不需要 Token", self.catalog)
+
+    def test_backend_mode_render_summary_respects_websocket_mode(self):
+        """renderAlasSummary 在 WebSocket 模式下不强制要求 token_set。"""
+        summary_func = self.script.split("function renderAlasSummary(){", 1)[1].split("function renderAlasUserList", 1)[0]
+        self.assertIn("backendMode==='websocket'", summary_func)
+        self.assertIn("backendMode!=='websocket'", summary_func)
+
+    def test_backend_mode_toggle_button_respects_websocket_mode(self):
+        """toggleAlas 按钮在 WebSocket 模式下不要求 token_set。"""
+        self.assertIn("backend_mode || 'overlay')!=='websocket'", self.script)
+
 
 if __name__ == "__main__":
     unittest.main()
