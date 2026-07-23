@@ -1,7 +1,7 @@
 import asyncio
 import json
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, build_opener, ProxyHandler
 
 from . import storage
@@ -45,11 +45,14 @@ def configured() -> bool:
     if not settings.get("enabled"):
         return False
     if backend_mode() == "websocket":
-        try:
-            resolve_base_url(settings.get("base_url") or "")
-        except ValueError:
+        raw = (settings.get("base_url") or "").strip()
+        if not raw:
             return False
-        return True
+        try:
+            parsed = urlparse(raw)
+        except Exception:
+            return False
+        return parsed.scheme in ("http", "https") and bool(parsed.netloc)
     return bool(settings.get("token_set"))
 
 

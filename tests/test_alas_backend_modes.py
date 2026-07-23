@@ -110,7 +110,6 @@ class AlasBackendModesTests(unittest.TestCase):
         storage.set_setting("alas_backend_mode", "websocket")
         storage.set_setting("alas_token", "")
 
-        alas.resolve_base_url = lambda raw: raw or "http://127.0.0.1:22267"
         result = alas.status_for_config("test-config")
         self.assertTrue(result["configured"])
 
