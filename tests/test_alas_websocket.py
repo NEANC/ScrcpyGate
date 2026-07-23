@@ -6,7 +6,9 @@
 import asyncio
 import json
 import unittest
+import warnings
 
+from websockets.exceptions import ConnectionClosedError
 from websockets.exceptions import ConnectionClosedOK
 
 from app.alas_websocket import AlasWebSocketPermission
@@ -234,6 +236,9 @@ class FakeAsyncWebSocket:
         timeout_after: int = 0,
         close_after_recv: int = 0,
         send_success_before_fail: int = -1,
+        fail_recv_after: int = 0,
+        fail_recv_exception: Exception | None = None,
+        block_on_empty: bool = False,
     ) -> None:
         """初始化伪造 WebSocket。
 
@@ -242,6 +247,9 @@ class FakeAsyncWebSocket:
             timeout_after: recv 连续超时次数，超过后 raise asyncio.TimeoutError。
             close_after_recv: 收到 close_after_recv 条消息后自动关闭连接。
             send_success_before_fail: 成功发送 N 次后第 N+1 次发送失败，-1 表示永不失败。
+            fail_recv_after: 收到 fail_recv_after 条消息后抛出 fail_recv_exception，0 表示不触发。
+            fail_recv_exception: fail_recv_after 触发后抛出的异常。
+            block_on_empty: 消息队列为空时阻塞等待 unblock() 而不是抛出 TimeoutError。
         """
         self._messages = list(message_queue) if message_queue else []
         self._timeout_after = timeout_after
@@ -254,6 +262,10 @@ class FakeAsyncWebSocket:
         self.send_should_fail: bool = False
         self.send_success_before_fail = send_success_before_fail
         self._send_count = 0
+        self._fail_recv_after = fail_recv_after
+        self._fail_recv_exception = fail_recv_exception
+        self._block_on_empty = block_on_empty
+        self._block_event = asyncio.Event()
 
     async def recv(self) -> str:
         """从消息队列中取出下一条消息，支持超时与自动关闭。"""
@@ -262,7 +274,16 @@ class FakeAsyncWebSocket:
         if self._close_after_recv and self._recv_count >= self._close_after_recv:
             self.closed = True
             raise ConnectionClosedOK(None, None)
+        if self._fail_recv_after and self._recv_count >= self._fail_recv_after:
+            exc = self._fail_recv_exception or ConnectionClosedError(None, None)
+            raise exc
         if not self._messages:
+            if self._block_on_empty:
+                self._block_event.clear()
+                await self._block_event.wait()
+                if self.closed:
+                    raise ConnectionClosedOK(None, None)
+                raise asyncio.TimeoutError()
             if self._timeout_after and self._timeout_count >= self._timeout_after:
                 self._timeout_count = 0
                 raise asyncio.TimeoutError()
@@ -290,6 +311,11 @@ class FakeAsyncWebSocket:
         """关闭 WebSocket 连接。"""
         self.closed = True
         self.close_code = code
+        self._block_event.set()
+
+    def unblock(self) -> None:
+        """解除 recv 阻塞，让下一个阻塞的 recv 调用抛出 TimeoutError。"""
+        self._block_event.set()
 
 
 class ConnectFactoryRecorder:
@@ -305,9 +331,10 @@ class ConnectFactoryRecorder:
         self.called_urls: list[str] = []
 
     async def __call__(self, url: str, **kwargs) -> FakeAsyncWebSocket:
-        """记录 URL 并返回伪造 WebSocket。"""
+        """记录 URL 并返回伪造 WebSocket，重复调用时自动重置 closed 状态。"""
         self.called_urls.append(url)
         if self._fake_ws is not None:
+            self._fake_ws.closed = False
             return self._fake_ws
         ws = FakeAsyncWebSocket()
         self.called_urls[-1] = (url, ws)
@@ -998,3 +1025,212 @@ class TestAlasWebSocketControlExecution(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(len(fake_ws.send_history), 1)
         last_sent = json.loads(fake_ws.send_history[-1])
         self.assertEqual(last_sent["event"], "callback")
+
+
+class TestAlasWebSocketRunLoop(unittest.IsolatedAsyncioTestCase):
+    """测试主循环 _run_loop() 的连接、扫描、控制、暂停和恢复。"""
+
+    FAKE_BOOTSTRAP_AND_SCAN = (
+        FAKE_BOOTSTRAP_MESSAGES
+        + [FAKE_SCAN_HEADER_STATUS_RUNNING, FAKE_SCAN_HEADER_STATUS_IDLE]
+    )
+    FAKE_CYCLE_SCAN_ALAS = [FAKE_SCAN_HEADER_STATUS_RUNNING]
+    FAKE_CYCLE_SCAN_MAA = [FAKE_SCAN_HEADER_STATUS_IDLE]
+
+    def _make_manager(
+        self,
+        fake_ws: FakeAsyncWebSocket | None = None,
+        poll_interval: float = 0.01,
+        pause_duration: float = 0.01,
+        bootstrap_drain_timeout: float = 0.05,
+        scan_drain_timeout: float = 0.1,
+        **kwargs,
+    ) -> tuple[AlasWebSocketManager, FakeAsyncWebSocket]:
+        """创建 manager，注入 connect factory 并设置短轮询/暂停间隔。"""
+        ws = fake_ws or FakeAsyncWebSocket()
+        recorder = ConnectFactoryRecorder(ws)
+        manager = AlasWebSocketManager(
+            "http://127.0.0.1:22267",
+            poll_interval=poll_interval,
+            connect_factory=recorder,
+            pause_duration=pause_duration,
+            bootstrap_drain_timeout=bootstrap_drain_timeout,
+            scan_drain_timeout=scan_drain_timeout,
+            **kwargs,
+        )
+        return manager, ws
+
+    async def _wait_for_state(
+        self,
+        manager: AlasWebSocketManager,
+        condition,
+        timeout: float = 5.0,
+    ) -> bool:
+        """轮询等待 manager 满足条件，超时返回 False。
+
+        Args:
+            manager: 要检查的 manager。
+            condition: 可调用对象，接受 manager 返回 bool。
+            timeout: 最大等待秒数。
+        """
+        deadline = asyncio.get_running_loop().time() + timeout
+        while asyncio.get_running_loop().time() < deadline:
+            if condition(manager):
+                return True
+            await asyncio.sleep(0.01)
+        return False
+
+    async def test_start_completes_bootstrap_and_full_scan(self):
+        """start() 后主循环自动完成连接、bootstrap 与全扫描。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=list(self.FAKE_BOOTSTRAP_AND_SCAN))
+        manager, fake_ws = self._make_manager(fake_ws)
+
+        await manager.start()
+        await self._wait_for_state(
+            manager,
+            lambda m: m.bootstrapped and m.initial_scan_completed,
+            timeout=3.0,
+        )
+
+        self.assertTrue(manager.bootstrapped)
+        self.assertTrue(manager.initial_scan_completed)
+        self.assertEqual(manager.configs, ["alas", "maa"])
+        self.assertIn("alas", manager.statuses)
+        self.assertIn("maa", manager.statuses)
+        self.assertEqual(manager.connection_state, "connected")
+
+        await manager.stop()
+
+    async def test_loop_processes_pending_control(self):
+        """主循环优先执行控制队列中的命令。"""
+        bootstrap_and_control = list(self.FAKE_BOOTSTRAP_AND_SCAN)
+        fake_ws = FakeAsyncWebSocket(message_queue=bootstrap_and_control)
+        manager, fake_ws = self._make_manager(fake_ws, poll_interval=0.05)
+
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+
+        await manager.start()
+        await self._wait_for_state(
+            manager,
+            lambda m: m.bootstrapped and m.initial_scan_completed,
+            timeout=3.0,
+        )
+
+        await manager.post_action("alas", "start", permission)
+
+        await asyncio.sleep(0.3)
+
+        await manager.stop()
+
+        snapshot = manager.get_snapshot()
+        self.assertEqual(snapshot["pending_controls"], [])
+
+    async def test_failure_threshold_triggers_pause(self):
+        """传输失败达到 FAILURE_THRESHOLD 时进入 paused 状态。"""
+        fake_ws = FakeAsyncWebSocket(
+            message_queue=list(self.FAKE_BOOTSTRAP_AND_SCAN),
+            fail_recv_after=5,
+            fail_recv_exception=ConnectionClosedError(None, None),
+        )
+        manager, fake_ws = self._make_manager(fake_ws, poll_interval=0.01, pause_duration=0.2)
+
+        await manager.start()
+
+        await self._wait_for_state(
+            manager,
+            lambda m: m.connection_state == "paused",
+            timeout=3.0,
+        )
+
+        self.assertGreaterEqual(manager.failure_count, 1)
+        await manager.stop()
+
+    async def test_pause_then_reconnect_and_resume_scanning(self):
+        """暂停后重新连接、bootstrap、全扫描，然后恢复正常轮询。"""
+        first_ws = FakeAsyncWebSocket(
+            message_queue=list(self.FAKE_BOOTSTRAP_AND_SCAN),
+            fail_recv_after=5,
+            fail_recv_exception=ConnectionClosedError(None, None),
+        )
+        manager, first_ws = self._make_manager(
+            first_ws, poll_interval=0.01, pause_duration=0.3,
+            bootstrap_drain_timeout=0.02,
+        )
+
+        await manager.start()
+
+        await self._wait_for_state(
+            manager,
+            lambda m: m.connection_state == "paused",
+            timeout=3.0,
+        )
+
+        first_ws._messages.extend(FAKE_BOOTSTRAP_MESSAGES + self.FAKE_BOOTSTRAP_AND_SCAN + self.FAKE_CYCLE_SCAN_ALAS)
+        first_ws._fail_recv_after = 0
+        first_ws._fail_recv_exception = None
+
+        await self._wait_for_state(
+            manager,
+            lambda m: m.bootstrapped and m.initial_scan_completed and m.connection_state == "connected",
+            timeout=3.0,
+        )
+
+        self.assertTrue(manager.transport_available)
+        self.assertIn(manager.connection_state, ("connected", "degraded"))
+
+        await manager.stop()
+
+    async def test_stop_cancels_pending_recv(self):
+        """stop() 可取消等待中的 recv 并关闭 transport。"""
+        fake_ws = FakeAsyncWebSocket(
+            message_queue=list(self.FAKE_BOOTSTRAP_AND_SCAN),
+            block_on_empty=True,
+        )
+        manager, fake_ws = self._make_manager(fake_ws, poll_interval=0.01)
+
+        await manager.start()
+        await self._wait_for_state(
+            manager,
+            lambda m: m.bootstrapped and m.initial_scan_completed,
+            timeout=3.0,
+        )
+        await asyncio.sleep(0.05)
+
+        await manager.stop()
+
+        self.assertEqual(manager.connection_state, "stopped")
+        self.assertIsNone(manager._transport)
+        self.assertFalse(manager.transport_available)
+        self.assertTrue(manager._main_task is None or manager._main_task.done())
+
+    async def test_connection_exception_no_unhandled_task_error(self):
+        """连接异常在主循环内被捕获，不产生未处理 task exception。"""
+        fake_ws = FakeAsyncWebSocket(
+            message_queue=list(self.FAKE_BOOTSTRAP_AND_SCAN),
+            fail_recv_after=5,
+            fail_recv_exception=ConnectionClosedError(None, None),
+        )
+        manager, fake_ws = self._make_manager(fake_ws, poll_interval=0.01, pause_duration=0.01)
+
+        with warnings.catch_warnings(record=True) as captured_warnings:
+            warnings.simplefilter("always")
+            await manager.start()
+
+            await self._wait_for_state(
+                manager,
+                lambda m: m.failure_count >= 3,
+                timeout=3.0,
+            )
+
+            await manager.stop()
+
+        task_warnings = [
+            w for w in captured_warnings
+            if "coroutine" in str(w.message).lower() or "task" in str(w.message).lower()
+        ]
+        self.assertEqual(
+            len(task_warnings),
+            0,
+            f"unexpected task/coroutine warnings: {[str(w.message) for w in task_warnings]}",
+        )
+        self.assertGreaterEqual(manager.failure_count, 3)
