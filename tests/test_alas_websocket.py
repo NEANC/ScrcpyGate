@@ -970,21 +970,21 @@ class TestAlasWebSocketControlExecution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot["active_control_targets"], [])
 
     async def test_put_control_front_re_enqueues_command(self):
-        """_put_control_front 将命令放回队列头，下次 get 优先取出。"""
+        """_put_control_front 将命令放回队列头，下次 pop 优先取出。"""
         manager = AlasWebSocketManager("http://127.0.0.1:22267")
         permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
         cmd1 = AlasControlCommand(config_name="alas", action="start", permission=permission)
         cmd2 = AlasControlCommand(config_name="maa", action="stop", permission=permission)
 
-        await manager._control_queue.put(cmd1)
-        await manager._control_queue.put(cmd2)
+        manager._pending_controls.append(cmd1)
+        manager._pending_controls.append(cmd2)
 
-        first = manager._control_queue.get_nowait()
+        first = manager._pending_controls.pop(0)
         self.assertEqual(first.config_name, "alas")
 
         manager._put_control_front(first)
 
-        next_cmd = manager._control_queue.get_nowait()
+        next_cmd = manager._pending_controls.pop(0)
         self.assertEqual(next_cmd.config_name, "alas")
 
     async def test_execute_control_send_failure_preserves_pending(self):
@@ -999,7 +999,7 @@ class TestAlasWebSocketControlExecution(unittest.IsolatedAsyncioTestCase):
         manager.nav_callbacks["alas"] = ("cb-nav", "alas")
         permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
         command = AlasControlCommand(config_name="alas", action="start", permission=permission)
-        manager._pending_controls.append({"config_name": "alas", "action": "start"})
+        manager._pending_controls.append(command)
 
         await manager._execute_control(command)
 
@@ -1017,8 +1017,7 @@ class TestAlasWebSocketControlExecution(unittest.IsolatedAsyncioTestCase):
         manager.nav_callbacks["alas"] = ("cb-nav", "alas")
         permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
         command = AlasControlCommand(config_name="alas", action="start", permission=permission)
-        await manager._control_queue.put(command)
-        manager._pending_controls.append({"config_name": "alas", "action": "start"})
+        manager._pending_controls.append(command)
 
         await manager._process_one_cycle()
 
