@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import websockets
+from websockets.exceptions import ConnectionClosed
 
 from app.alas_embed import websocket_target_url
 
@@ -333,6 +334,8 @@ CONNECTION_CONNECTED = "connected"
 CONNECTION_DEGRADED = "degraded"
 BOOTSTRAP_DRAIN_TIMEOUT = 3.0
 SCAN_DRAIN_TIMEOUT = 5.0
+FAILURE_THRESHOLD = 3
+PAUSE_DURATION = 30.0
 
 
 class AlasWebSocketManager:
@@ -343,11 +346,17 @@ class AlasWebSocketManager:
         base_url: str,
         poll_interval: float = 3.0,
         poll_mode: str = "round_robin",
+        pause_duration: float = PAUSE_DURATION,
+        bootstrap_drain_timeout: float = BOOTSTRAP_DRAIN_TIMEOUT,
+        scan_drain_timeout: float = SCAN_DRAIN_TIMEOUT,
         connect_factory=None,
     ) -> None:
         self.base_url = base_url
         self.poll_interval = poll_interval
         self.poll_mode = poll_mode
+        self.pause_duration = pause_duration
+        self.bootstrap_drain_timeout = bootstrap_drain_timeout
+        self.scan_drain_timeout = scan_drain_timeout
         self._connect_factory = connect_factory or functools.partial(
             websockets.connect, ping_interval=None, close_timeout=1
         )
@@ -461,6 +470,7 @@ class AlasWebSocketManager:
         try:
             raw = await asyncio.wait_for(self._transport.recv(), timeout=timeout)
         except asyncio.TimeoutError:
+            await asyncio.sleep(0)
             return None
         if not isinstance(raw, str):
             raw = str(raw)
@@ -528,7 +538,7 @@ class AlasWebSocketManager:
         self.configs = []
         self.ready = False
 
-        await self._drain_until(lambda _msgs: False, timeout=BOOTSTRAP_DRAIN_TIMEOUT)
+        await self._drain_until(lambda _msgs: False, timeout=self.bootstrap_drain_timeout)
 
         self.configs = extract_instance_names(self.page_state)
         self.nav_callbacks = extract_instance_nav_callbacks(self.page_state)
@@ -567,7 +577,7 @@ class AlasWebSocketManager:
         def has_status(_msgs: list[dict[str, Any]]) -> bool:
             return _has_header_status_after(self.page_state, boundary)
 
-        await self._drain_until(has_status, timeout=SCAN_DRAIN_TIMEOUT)
+        await self._drain_until(has_status, timeout=self.scan_drain_timeout)
 
         status = extract_config_status(self.page_state, boundary)
         self.statuses[config_name] = status
@@ -666,14 +676,65 @@ class AlasWebSocketManager:
         self.connection_state = CONNECTION_CONNECTING
         self._main_task = asyncio.create_task(self._run_loop())
 
+    async def _pause_after_failure(self, error_code: str) -> None:
+        """关闭 transport，设置 paused 状态，等待恢复间隔后返回。
+
+        Args:
+            error_code: 触发暂停的错误描述。
+        """
+        await self._close_transport()
+        self.connection_state = CONNECTION_PAUSED
+        self.last_transport_error = error_code
+        await asyncio.sleep(self.pause_duration)
+
     async def _run_loop(self) -> None:
-        """串行执行连接、扫描、控制和恢复逻辑。"""
+        """串行执行连接、bootstrap、扫描、控制和恢复的主循环。
+
+        主循环不并发 recv：每个周期串行执行一次 _process_one_cycle()，
+        然后等待 poll_interval。连接异常在内部捕获处理，不产生未处理 task exception。
+        """
         try:
-            self.transport_available = False
-            await asyncio.sleep(0)
+            while True:
+                if not self.transport_available:
+                    if self.failure_count >= FAILURE_THRESHOLD:
+                        await self._pause_after_failure("failure_threshold")
+
+                    self.connection_state = CONNECTION_CONNECTING
+                    try:
+                        await self._connect()
+                        await self._bootstrap()
+                        await self._full_scan()
+                        self.failure_count = 0
+                    except (ConnectionClosed, OSError, TimeoutError, asyncio.TimeoutError) as e:
+                        self.failure_count += 1
+                        self.last_transport_error = str(e)
+                        self.transport_available = False
+                        await self._close_transport()
+                        continue
+                    except Exception as e:
+                        self.failure_count += 1
+                        self.last_transport_error = str(e)
+                        self.transport_available = False
+                        await self._close_transport()
+                        continue
+
+                try:
+                    await self._process_one_cycle()
+                    await asyncio.sleep(self.poll_interval)
+                except (ConnectionClosed, OSError, TimeoutError, asyncio.TimeoutError) as e:
+                    self.failure_count += 1
+                    self.last_transport_error = str(e)
+                    self.transport_available = False
+                    await self._close_transport()
+                except Exception as e:
+                    self.failure_count += 1
+                    self.last_transport_error = str(e)
+                    self.transport_available = False
+                    await self._close_transport()
         except asyncio.CancelledError:
             self.connection_state = CONNECTION_STOPPED
             self.transport_available = False
+            await self._close_transport()
             raise
 
 
