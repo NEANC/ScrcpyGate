@@ -317,6 +317,7 @@ ALAS_STATUS_QUEUED = "queued"
 CONNECTION_STOPPED = "stopped"
 CONNECTION_CONNECTING = "connecting"
 CONNECTION_PAUSED = "paused"
+CONNECTION_CONNECTED = "connected"
 
 
 class AlasWebSocketManager:
@@ -419,6 +420,7 @@ class AlasWebSocketManager:
         url = build_pywebio_websocket_url(self.base_url)
         self._transport = await self._connect_factory(url)
         self.transport_available = True
+        self.connection_state = CONNECTION_CONNECTED
 
     async def _close_transport(self) -> None:
         """关闭当前 WebSocket transport，允许重复调用。"""
