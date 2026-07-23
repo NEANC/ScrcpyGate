@@ -571,6 +571,24 @@ class AlasAdminUiContractTests(unittest.TestCase):
         self.assertIn("scanning", self.script)
         self.assertIn("alasRuntimeUrlConfigured", self.script)
 
+    def test_unique_alas_configs_merges_runtime_configs(self):
+        """uniqueAlasConfigs() 合并 catalog.runtime_configs。"""
+        self.assertIn("function uniqueAlasConfigs", self.script)
+        self.assertIn("catalog.runtime_configs", self.script)
+        self.assertIn("state.alas.bound_configs", self.script)
+        self.assertIn("alasAssignments().map", self.script)
+
+    def test_render_alas_assignment_config_options_uses_unique_alas_configs(self):
+        """renderAlasAssignmentConfigOptions() 使用 uniqueAlasConfigs() 生成选项。"""
+        start = self.script.index("function renderAlasAssignmentConfigOptions")
+        chunk = self.script[start:start + 1600]
+        self.assertIn("uniqueAlasConfigs()", chunk)
+
+    def test_websocket_token_missing_does_not_disable_assignment_save(self):
+        """WebSocket 模式 token 缺失不禁用分配保存按钮。"""
+        self.assertNotIn("backendMode==='websocket' && !settings.token_set", self.script)
+        self.assertNotIn("!settings.token_set && backendMode==='websocket'", self.script)
+
     def test_websocket_config_json_unsupported_ui(self):
         """配置 JSON 编辑存在 WebSocket unsupported 文案。"""
         self.assertIn("WebSocket 模式暂不支持", self.script)

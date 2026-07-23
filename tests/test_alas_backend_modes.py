@@ -203,6 +203,26 @@ class AlasBackendModesTests(unittest.TestCase):
         self.assertTrue(saved.get("unsupported"))
         self.assertNotIn("Token", saved.get("error", ""))
 
+    def test_websocket_list_configs_exposes_chinese_config_names_as_runtime(self):
+        """WebSocket 模式 list_configs() 将中文配置名通过 runtime_configs 暴露，不要求 token。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://127.0.0.1:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        storage.set_setting("alas_token", "")
+
+        fake = FakeManager()
+        fake._snapshot["configs"] = ["挂机-云"]
+        alas._test_manager = fake
+
+        result = alas.list_configs()
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(["挂机-云"], result["configs"])
+        self.assertEqual(["挂机-云"], result["runtime_configs"])
+        self.assertEqual("websocket", result["backend_mode"])
+        self.assertNotIn("Token", str(result))
+
     def test_save_settings_stops_old_manager_on_url_or_mode_change(self):
         """切换 base_url 或 backend_mode 会停止旧 manager。"""
         storage, alas = load_modules(self.tmp)
