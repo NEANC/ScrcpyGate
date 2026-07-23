@@ -650,10 +650,10 @@ class AlasWebSocketManager:
         Args:
             command: 已处理的控制命令。
         """
-        self._pending_controls = [
-            entry for entry in self._pending_controls
-            if not (entry.config_name == command.config_name and entry.action == command.action)
-        ]
+        try:
+            self._pending_controls.remove(command)
+        except ValueError:
+            pass
 
     async def _process_one_cycle(self) -> None:
         """处理一个主循环周期：优先执行控制命令，否则轮询。"""
