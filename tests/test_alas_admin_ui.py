@@ -549,12 +549,32 @@ class AlasAdminUiContractTests(unittest.TestCase):
     def test_backend_mode_render_summary_respects_websocket_mode(self):
         """renderAlasSummary 在 WebSocket 模式下不强制要求 token_set。"""
         summary_func = self.script.split("function renderAlasSummary(){", 1)[1].split("function renderAlasUserList", 1)[0]
-        self.assertIn("backendMode==='websocket'", summary_func)
-        self.assertIn("backendMode!=='websocket'", summary_func)
+        self.assertIn("alasConfigured(settings)", summary_func)
+        self.assertIn("alasBackendMode()==='overlay'", summary_func)
 
     def test_backend_mode_toggle_button_respects_websocket_mode(self):
         """toggleAlas 按钮在 WebSocket 模式下不要求 token_set。"""
-        self.assertIn("backend_mode || 'overlay')!=='websocket'", self.script)
+        self.assertIn("mode==='overlay' && !settings.token_set", self.script)
+        self.assertIn("mode==='websocket' && !alasRuntimeUrlConfigured(settings)", self.script)
+
+    def test_websocket_summary_does_not_require_token(self):
+        """WebSocket 模式 summary 不把 Token 缺失作为错误。"""
+        self.assertIn("mode==='websocket'", self.script)
+        self.assertIn("alasBackendMode", self.script)
+        self.assertIn("alasRuntimeUrlConfigured", self.script)
+        self.assertNotIn("!settings.token_set && backendMode==='websocket'", self.script)
+        self.assertNotIn("backendMode==='websocket' && !settings.token_set", self.script)
+
+    def test_websocket_scanning_disables_toggle(self):
+        """WebSocket 模式 scanning 状态禁用启动按钮。"""
+        self.assertIn("toggleAlas", self.script)
+        self.assertIn("scanning", self.script)
+        self.assertIn("alasRuntimeUrlConfigured", self.script)
+
+    def test_websocket_config_json_unsupported_ui(self):
+        """配置 JSON 编辑存在 WebSocket unsupported 文案。"""
+        self.assertIn("WebSocket 模式暂不支持", self.script)
+        self.assertIn("配置 JSON", self.script)
 
 
 if __name__ == "__main__":

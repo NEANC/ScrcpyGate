@@ -1378,9 +1378,24 @@ function createAlasChoice({title, meta, kind, badges, selected, tabStop=selected
   };
   return button;
 }
+function alasBackendMode(){
+  const settings=(state.alas && state.alas.settings) || {};
+  return (state.alas && state.alas.backend_mode) || settings.backend_mode || 'overlay';
+}
+function alasRuntimeUrlConfigured(settings){
+  try{
+    const url=new URL(String(settings.base_url || ''));
+    return url.protocol==='http:' || url.protocol==='https:';
+  }catch(_err){
+    return false;
+  }
+}
+function alasConfigured(settings){
+  const mode=alasBackendMode();
+  return !!(settings && settings.enabled) && (mode==='websocket' ? alasRuntimeUrlConfigured(settings) : !!settings.token_set);
+}
 function renderAlasSummary(){
   const settings=(state.alas && state.alas.settings) || {};
-  const backendMode=(state.alas && state.alas.backend_mode) || settings.backend_mode || 'overlay';
   const catalog=alasCatalog();
   const configs=uniqueAlasConfigs();
   const assignments=alasAssignments();
@@ -1393,15 +1408,18 @@ function renderAlasSummary(){
   if(detailsError){
     runtimeLabel=adminT('admin.alas_ui.data_error');
     runtimeMeta=detailsError;
-  } else if(settings.enabled && (settings.token_set || backendMode==='websocket')){
+  } else if(alasConfigured(settings)){
     runtimeLabel=adminT(catalogError?'admin.alas_ui.connection_error':'admin.alas_ui.connected');
     runtimeMeta=catalogError || adminT('admin.alas_ui.runtime_config_count',{count:(catalog.runtime_configs || []).length});
-  } else if(settings.enabled){
+  } else if(settings.enabled && alasBackendMode()==='overlay'){
     runtimeLabel=adminT('admin.alas_ui.token_missing');
     runtimeMeta=adminT('admin.alas_ui.token_missing_detail');
+  } else if(settings.enabled){
+    runtimeLabel=adminT('admin.alas_ui.not_configured');
+    runtimeMeta=adminT('admin.alas_ui.configure_runtime');
   }
   $('alasRuntimeSummary').textContent=runtimeLabel;
-  const isWarning = catalogError || !settings.enabled || (!settings.token_set && backendMode!=='websocket');
+  const isWarning = catalogError || !settings.enabled || (alasBackendMode()==='overlay' && !settings.token_set) || (alasBackendMode()==='websocket' && !alasRuntimeUrlConfigured(settings));
   $('alasRuntimeSummary').className=isWarning ? 'is-warning' : 'is-ok';
   $('alasRuntimeMeta').textContent=runtimeMeta;
   $('alasConfigCount').textContent=String(configs.length);
@@ -1543,7 +1561,9 @@ function renderAlasConfigDetail(){
   else if(config && ownership.owner) $('alasImpactNote').textContent=adminT('admin.alas_ui.impact_owner',{config,owner:ownership.owner});
   else if(config) $('alasImpactNote').textContent=adminT('admin.alas_ui.impact_unassigned',{config});
   else $('alasImpactNote').textContent=adminT('admin.alas_ui.impact_current');
-  $('toggleAlas').disabled=!config || !settings.enabled || (!settings.token_set && (state.alas.backend_mode || settings.backend_mode || 'overlay')!=='websocket') || loadingCurrent;
+  const mode=alasBackendMode();
+  const statusValue=String(status.status || '');
+  $('toggleAlas').disabled=!config || !settings.enabled || (mode==='overlay' && !settings.token_set) || (mode==='websocket' && !alasRuntimeUrlConfigured(settings)) || loadingCurrent || statusValue==='scanning';
   $('toggleAlas').textContent=adminT(statusMatches && status.status==='running'?'admin.alas_ui.stop':statusMatches && status.status==='error'?'admin.alas_ui.restart':'admin.alas_ui.start');
   $('openConfigEditor').disabled=!config;
   $('alasOpenCurrent').href=config?`/alas/embed/?config=${encodeURIComponent(config)}`:'/alas/embed/';
@@ -1872,6 +1892,10 @@ function alasConfigReadIsCurrent(request){
 function openAlasConfigDrawer(trigger=document.activeElement){
   const config=selectedAlasConfig();
   if(!config) return show(adminT('admin.alas_ui.select_from_library'));
+  if(alasBackendMode()==='websocket'){
+    show('WebSocket 模式暂不支持读取或编辑 ALAS 配置 JSON。请在 ALAS WebUI 中编辑，或切换 Overlay API 模式并配置 Token。');
+    return;
+  }
   const ownership=configOwnership(config);
   invalidateAlasConfigRead(false);
   alasConfigDrawerTarget=config;
