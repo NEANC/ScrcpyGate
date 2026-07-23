@@ -531,5 +531,33 @@ class AlasAdminRouteTests(unittest.TestCase):
         self.assertEqual(data["runtime_configs"], [])
 
 
+class AlasSaveSettingsTests(unittest.TestCase):
+    """ALAS save_settings 行为测试。"""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="scrcpygate-save-"))
+        os.environ["WEB_SCRCPY_DATA_DIR"] = str(self.tmp)
+        os.environ["SESSION_COOKIE_SECURE"] = "false"
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        os.environ.pop("WEB_SCRCPY_DATA_DIR", None)
+        os.environ.pop("SESSION_COOKIE_SECURE", None)
+
+    def test_websocket_save_settings_does_not_probe_runtime(self):
+        """WebSocket 模式保存 base_url 不进行同步网络探测。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_backend_mode", "websocket")
+
+        # 保存一个不可达的 URL，不应抛异常（因为不做探测）
+        alas.save_settings({"base_url": "http://10.255.255.1:22267"})
+        self.assertEqual("http://10.255.255.1:22267", storage.get_setting("alas_base_url"))
+
+        # 无效 URL 格式应抛出 ValueError
+        with self.assertRaises(ValueError):
+            alas.save_settings({"base_url": "ftp://invalid"})
+
+
 if __name__ == "__main__":
     unittest.main()

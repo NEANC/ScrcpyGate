@@ -941,7 +941,7 @@ def admin_alas_status_for_config(config_name: str | None = None, bindings: list[
             "settings": settings,
             "enabled": bool(settings.get("enabled")),
             "token_set": bool(settings.get("token_set")),
-            "configured": bool(settings.get("enabled") and settings.get("token_set")),
+            "configured": alas.configured(),
             "status": status,
             "task": "",
             "config": "",
@@ -1036,11 +1036,16 @@ async def admin_alas_overview(bindings: list[dict] | None = None) -> dict:
         return summary
 
     # WebSocket 模式确保 manager 可用
-    if alas.backend_mode() == "websocket":
-        await alas.ensure_manager()
-
     bound_configs = list(summary["configs"])
     owners = _alas_overview_owners(assignments)
+    catalog_error = ""  # WebSocket ensure_manager 异常或 catalog 加载错误
+
+    if alas.backend_mode() == "websocket":
+        try:
+            await alas.ensure_manager()
+        except Exception as exc:
+            log.warning("ALAS_ENSURE_MANAGER_FAILED error=%s", exc)
+            catalog_error = server_error_message(exc)
 
     async def load_catalog() -> dict:
         try:
@@ -1075,7 +1080,7 @@ async def admin_alas_overview(bindings: list[dict] | None = None) -> dict:
         catalog = await load_catalog()
         runtime_configs = runtime_config_names(catalog)
 
-    catalog_error = str(catalog.get("error") or "")
+    catalog_error = catalog_error or str(catalog.get("error") or "")
 
     if not catalog.get("ok") or not runtime_configs:
         if alas.backend_mode() == "websocket":

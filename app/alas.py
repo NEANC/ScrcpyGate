@@ -75,7 +75,13 @@ def save_settings(payload: dict) -> None:
         storage.set_setting("alas_enabled", "true" if payload.get("enabled") else "false")
     if payload.get("base_url") is not None:
         raw = str(payload.get("base_url") or "").strip().rstrip("/") or "http://127.0.0.1:22267"
-        storage.set_setting("alas_base_url", resolve_base_url(raw))
+        if backend_mode() == "websocket":
+            parsed = urlparse(raw)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                raise ValueError("invalid websocket base_url: must be http:// or https:// with host")
+            storage.set_setting("alas_base_url", raw)
+        else:
+            storage.set_setting("alas_base_url", resolve_base_url(raw))
     raw_default_config = payload.get("default_config", payload.get("current_config"))
     if raw_default_config is not None:
         config = sanitize_config_name(raw_default_config)

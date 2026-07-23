@@ -798,6 +798,29 @@ class AlasMultiBindingRouteTests(unittest.TestCase):
         self.assertEqual(200, response.status_code)
         self.assertTrue(ensure_called)
 
+    def test_websocket_overview_handles_ensure_manager_exception(self):
+        """WebSocket 模式 ensure_manager 抛异常时 overview 仍可渲染。"""
+        storage, main = self.storage, self.main
+
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://192.168.5.18:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        storage.set_setting("alas_token", "")
+
+        storage.upsert_user("alice", "AlicePassword123", "user")
+        storage.upsert_user_alas_binding("alice", "bound-only", True, False)
+
+        async def fake_ensure():
+            raise RuntimeError("connection refused")
+        main.alas.ensure_manager = fake_ensure
+
+        async def exercise():
+            result = await main.admin_alas_overview(None)
+            self.assertTrue(result["ok"])
+            self.assertIn("bound-only", result["configs"])
+            self.assertTrue(result.get("catalog_error", ""))
+        asyncio.run(exercise())
+
 
 class FakeManager:
     """用于 admin_alas_overview WebSocket 测试的假 manager。"""
