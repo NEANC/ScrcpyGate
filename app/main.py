@@ -974,13 +974,19 @@ def admin_alas_overview_local(bindings: list[dict] | None = None) -> dict:
     config_names = bound_alas_config_names(assignments)
     owners = _alas_overview_owners(assignments)
     enabled = bool(settings.get("enabled"))
-    token_set = bool(settings.get("token_set"))
-    configured = bool(enabled and token_set)
+    configured = alas.configured()
+    mode = alas.backend_mode()
     selected = config_names[0] if config_names else ""
     status = "unknown" if configured else "disabled" if not enabled else "error"
-    error = "" if configured else i18n.translate(
-        "server.status.alas_control_disabled" if not enabled else "server.status.alas_token_missing"
-    )
+    if not configured:
+        if not enabled:
+            error = i18n.translate("server.status.alas_control_disabled")
+        elif mode == "websocket":
+            error = i18n.translate("server.status.alas_control_disabled")
+        else:
+            error = i18n.translate("server.status.alas_token_missing")
+    else:
+        error = ""
     config_statuses = [
         {
             "config": name,
@@ -996,12 +1002,14 @@ def admin_alas_overview_local(bindings: list[dict] | None = None) -> dict:
         "ok": not enabled or configured,
         "settings": settings,
         "enabled": enabled,
-        "token_set": token_set,
+        "token_set": bool(settings.get("token_set")),
         "configured": configured,
         "status": status,
         "task": "",
         "config": selected,
         "configs": config_names,
+        "runtime_configs": [],
+        "bound_configs": config_names,
         "config_statuses": config_statuses,
         "config_count": len(config_names),
         "running_count": 0,
@@ -1026,6 +1034,10 @@ async def admin_alas_overview(bindings: list[dict] | None = None) -> dict:
     summary = await asyncio.to_thread(admin_alas_overview_local, assignments)
     if not summary["configured"]:
         return summary
+
+    # WebSocket 模式确保 manager 可用
+    if alas.backend_mode() == "websocket":
+        await alas.ensure_manager()
 
     bound_configs = list(summary["configs"])
     owners = _alas_overview_owners(assignments)
@@ -1062,8 +1074,30 @@ async def admin_alas_overview(bindings: list[dict] | None = None) -> dict:
     else:
         catalog = await load_catalog()
         runtime_configs = runtime_config_names(catalog)
-        catalog_error = str(catalog.get("error") or "")
-        if not catalog.get("ok") or not runtime_configs:
+
+    catalog_error = str(catalog.get("error") or "")
+
+    if not catalog.get("ok") or not runtime_configs:
+        if alas.backend_mode() == "websocket":
+            catalog_error = server_error_message(catalog.get("error"))
+            runtime_configs = []
+            if not bound_configs:
+                return {
+                    **summary,
+                    "ok": True,
+                    "status": "error",
+                    "configs": [],
+                    "runtime_configs": [],
+                    "bound_configs": [],
+                    "config_statuses": [],
+                    "config_count": 0,
+                    "running_count": 0,
+                    "error": catalog_error,
+                    "catalog_error": catalog_error,
+                }
+            selected = None
+            selected_status_pair = (None, {"ok": False, "status": "disconnected", "task": "", "config": ""})
+        elif not bound_configs:
             has_error = bool(catalog_error)
             return {
                 **summary,
@@ -1076,6 +1110,7 @@ async def admin_alas_overview(bindings: list[dict] | None = None) -> dict:
                 "error": server_error_message(catalog_error),
                 "catalog_error": server_error_message(catalog_error),
             }
+    elif not bound_configs:
         selected = runtime_configs[0]
         selected_status_pair = await load_status(selected)
 
@@ -1085,7 +1120,9 @@ async def admin_alas_overview(bindings: list[dict] | None = None) -> dict:
         if name and name not in config_names:
             config_names.append(name)
 
-    status_by_config: dict[str, dict] = {selected_name: selected_status}
+    status_by_config: dict[str, dict] = {}
+    if selected_name is not None:
+        status_by_config[selected_name] = selected_status
     pending = [name for name in config_names if name not in status_by_config]
     selected_error = str(selected_status.get("error") or "")
     if pending and _alas_runtime_unreachable(selected_error):
@@ -1121,18 +1158,21 @@ async def admin_alas_overview(bindings: list[dict] | None = None) -> dict:
     first_error = server_error_message(next((error for error in errors if error), ""))
     primary_name = bound_configs[0] if bound_configs else config_names[0] if config_names else ""
     primary_status = status_by_config.get(primary_name) or {}
+    is_websocket = alas.backend_mode() == "websocket"
     return {
         **summary,
-        "ok": not has_error,
+        "ok": True if is_websocket else not has_error,
         "status": overall_status,
         "task": str(primary_status.get("task") or ""),
         "config": primary_name,
         "configs": config_names,
+        "runtime_configs": runtime_configs,
+        "bound_configs": bound_configs,
         "config_statuses": config_statuses,
-        "config_count": len(config_statuses),
+        "config_count": len(config_names),
         "running_count": running_count,
         "error": first_error,
-        "catalog_error": server_error_message(catalog.get("error")),
+        "catalog_error": catalog_error or server_error_message(catalog.get("error")),
     }
 
 

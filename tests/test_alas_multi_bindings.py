@@ -575,5 +575,129 @@ class AlasMultiBindingRouteTests(unittest.TestCase):
         self.assertTrue(captured_permission["can_run"])
 
 
+    def test_websocket_overview_does_not_return_token_error(self):
+        """WebSocket 模式 admin_alas_overview() 不返回 Token 错误，从 fake manager 读取 runtime configs。"""
+        storage, main = self.storage, self.main
+
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://192.168.5.18:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        storage.set_setting("alas_token", "")
+
+        # 创建 fake manager 并注入
+        fake = FakeManager()
+        fake._snapshot["configs"] = ["alas", "归属 3"]
+        fake._snapshot["statuses"] = {"alas": "running", "归属 3": "idle"}
+        fake._snapshot["tasks"] = {"alas": "主线图"}
+
+        async def fake_ensure():
+            main.alas._test_manager = fake
+            return fake
+
+        main.alas.ensure_manager = fake_ensure
+
+        async def exercise():
+            result = await main.admin_alas_overview([])
+            self.assertTrue(result["configured"])
+            self.assertEqual("websocket", result["settings"]["backend_mode"])
+            # runtime_configs 来自 manager
+            self.assertIn("runtime_configs", result)
+            self.assertEqual(["alas", "归属 3"], result["runtime_configs"])
+            # 不包含 Token 相关错误
+            self.assertNotIn("Token", str(result))
+
+        asyncio.run(exercise())
+
+
+    def test_websocket_overview_merges_runtime_and_bound_configs(self):
+        """WebSocket overview 合并 runtime configs 与 bound configs，running_count 只统计 running。"""
+        storage, main = self.storage, self.main
+
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://192.168.5.18:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        storage.set_setting("alas_token", "")
+
+        # 绑定一个 Runtime 未返回的配置
+        storage.upsert_user("alice", "AlicePassword123", "user")
+        storage.upsert_user_alas_binding("alice", "bound-only", True, False)
+
+        fake = FakeManager()
+        fake._snapshot["configs"] = ["alas", "归属 3"]
+        fake._snapshot["statuses"] = {"alas": "running", "归属 3": "idle"}
+        fake._snapshot["tasks"] = {"alas": "主线图"}
+
+        async def fake_ensure():
+            main.alas._test_manager = fake
+            return fake
+
+        main.alas.ensure_manager = fake_ensure
+
+        async def exercise():
+            result = await main.admin_alas_overview(None)
+            # 合并：runtime + bound
+            self.assertIn("bound-only", result["configs"])
+            self.assertIn("alas", result["configs"])
+            self.assertIn("归属 3", result["configs"])
+            # 运行数只统计 running
+            running = sum(s["status"] == "running" for s in result["config_statuses"])
+            self.assertEqual(1, running)
+            self.assertEqual(running, result["running_count"])
+            self.assertEqual(3, result["config_count"])
+
+        asyncio.run(exercise())
+
+
+    def test_websocket_overview_handles_manager_failure(self):
+        """manager 失败时 overview 仍返回 ok=True、保留 bound configs，并通过 catalog_error 表示错误。"""
+        storage, main = self.storage, self.main
+
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://192.168.5.18:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        storage.set_setting("alas_token", "")
+
+        storage.upsert_user("alice", "AlicePassword123", "user")
+        storage.upsert_user_alas_binding("alice", "bound-only", True, False)
+
+        # 模拟 manager 启动失败
+        async def fake_ensure():
+            return None
+
+        main.alas.ensure_manager = fake_ensure
+
+        async def exercise():
+            result = await main.admin_alas_overview(None)
+            # manager 失败时仍可渲染
+            self.assertTrue(result["ok"])
+            self.assertIn("bound-only", result["configs"])
+            self.assertTrue(result.get("catalog_error", ""))
+            # 状态为 disconnected
+            has_disconnected = any(s.get("status") == "disconnected" for s in result.get("config_statuses", []))
+            self.assertTrue(has_disconnected)
+
+        asyncio.run(exercise())
+
+
+class FakeManager:
+    """用于 admin_alas_overview WebSocket 测试的假 manager。"""
+
+    def __init__(self, snapshot=None):
+        self._snapshot = snapshot or {
+            "configs": ["alas", "归属 3"],
+            "statuses": {"alas": "running", "归属 3": "idle"},
+            "tasks": {"alas": "主线图"},
+        }
+        self.stopped = False
+        self.stop_count = 0
+
+    def get_snapshot(self):
+        return dict(self._snapshot)
+
+    async def stop(self):
+        self.stopped = True
+        self.stop_count += 1
+
+
 if __name__ == "__main__":
     unittest.main()
