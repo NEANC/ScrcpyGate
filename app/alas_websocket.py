@@ -581,7 +581,10 @@ class AlasWebSocketManager:
                 state.apply_message(message)
                 if should_reply_js_yield(message):
                     await transport.send(json.dumps(build_js_yield_event(message)))
-            return extract_manage_table_configs(state)
+            result = extract_manage_table_configs(state)
+            self.manage_catalog_error = ""
+            self.scan_errors.pop("manage_catalog_error", None)
+            return result
         except Exception as exc:
             self.manage_catalog_error = str(exc)
             self.scan_errors["manage_catalog_error"] = self.manage_catalog_error
@@ -606,6 +609,7 @@ class AlasWebSocketManager:
         self.pin_nav_callback = ""
         self.configs = []
         self.ready = False
+        self.scan_errors.clear()
 
         manage_configs = await self._load_manage_catalog()
         await self._drain_until(lambda _msgs: False, timeout=self.bootstrap_drain_timeout)
