@@ -13,6 +13,7 @@ VALID_BACKEND_MODES = {"overlay", "websocket"}
 
 _manager: "AlasWebSocketManager | None" = None
 _test_manager: "AlasWebSocketManager | None" = None
+_manager_loop: "asyncio.AbstractEventLoop | None" = None
 
 
 def _settings(include_token: bool = False) -> dict:
@@ -100,6 +101,30 @@ def _get_manager() -> "AlasWebSocketManager | None":
     return _manager
 
 
+async def init_manager() -> None:
+    """由 lifespan startup 调用，根据当前设置创建并启动 WebSocket manager。"""
+    global _manager, _manager_loop
+    mode = backend_mode()
+    settings = _settings()
+    if mode != "websocket" or not settings.get("enabled"):
+        return
+    _manager_loop = asyncio.get_running_loop()
+    base_url = settings["base_url"]
+    _manager = AlasWebSocketManager(base_url=base_url)
+    await _manager.start()
+
+
+async def stop_manager() -> None:
+    """由 lifespan shutdown 调用，停止 WebSocket manager 并清理全局状态。"""
+    global _manager, _manager_loop, _test_manager
+    mgr = _get_manager()
+    if mgr is not None:
+        await mgr.stop()
+    _manager = None
+    _test_manager = None
+    _manager_loop = None
+
+
 def _should_stop_manager(old_url: str, old_mode: str, new_url: str, new_mode: str) -> bool:
     """判断是否需要停止旧的 WebSocket manager。"""
     mgr = _get_manager()
@@ -113,25 +138,40 @@ def _should_stop_manager(old_url: str, old_mode: str, new_url: str, new_mode: st
 
 
 def _stop_manager_sync() -> None:
-    """同步停止当前 WebSocket manager。"""
-    global _manager, _test_manager
+    """同步停止当前 WebSocket manager，等待 stop 完成后才清理全局引用。"""
+    global _manager, _test_manager, _manager_loop
     mgr = _get_manager()
     if mgr is None:
         return
-    try:
-        loop = asyncio.get_running_loop()
-        asyncio.run_coroutine_threadsafe(mgr.stop(), loop)
-    except RuntimeError:
+    loop = _manager_loop
+    if loop is not None and loop.is_running():
+        # 通过已知的主事件循环调度 stop 并等待完成
+        future = asyncio.run_coroutine_threadsafe(mgr.stop(), loop)
         try:
-            loop = asyncio.get_event_loop()
+            future.result(timeout=5)
+        except Exception:
+            pass
+    else:
+        # 降级：尝试在当前线程获取或创建事件循环
+        try:
+            loop = asyncio.get_running_loop()
+            # 在当前事件循环线程中，使用 run_coroutine_threadsafe 不合适，
+            # 改用 create_task + run_until_complete 的组合
+            future = asyncio.ensure_future(mgr.stop())
             if not loop.is_running():
-                loop.run_until_complete(mgr.stop())
+                loop.run_until_complete(future)
         except RuntimeError:
-            loop = asyncio.new_event_loop()
-            loop.run_until_complete(mgr.stop())
-            loop.close()
+            try:
+                loop = asyncio.get_event_loop()
+                if not loop.is_running():
+                    loop.run_until_complete(mgr.stop())
+            except RuntimeError:
+                loop = asyncio.new_event_loop()
+                loop.run_until_complete(mgr.stop())
+                loop.close()
     _manager = None
     _test_manager = None
+    _manager_loop = None
 
 
 def request_api(path: str, method: str = "GET", params: dict | None = None, body: object | None = None, timeout: float = 3.0):
@@ -303,12 +343,17 @@ def control_for_config_with_permission(action: str, config_name: str, permission
             can_edit=bool(permission.get("can_edit", False)),
             is_admin=bool(permission.get("is_admin", False)),
         )
-        try:
-            loop = asyncio.get_event_loop()
-        except RuntimeError:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-        future = asyncio.run_coroutine_threadsafe(mgr.post_action(current, action, ws_perm), loop)
+        loop = _manager_loop
+        if loop is not None and loop.is_running():
+            future = asyncio.run_coroutine_threadsafe(mgr.post_action(current, action, ws_perm), loop)
+        else:
+            # 降级：尝试在当前线程获取事件循环（测试或非标准调用路径）
+            try:
+                loop = asyncio.get_event_loop()
+            except RuntimeError:
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+            future = asyncio.run_coroutine_threadsafe(mgr.post_action(current, action, ws_perm), loop)
         try:
             success = future.result(timeout=5)
         except Exception:

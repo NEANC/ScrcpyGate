@@ -191,6 +191,7 @@ async def lifespan(_app: FastAPI):
     try:
         dispatcher.start()
         await adb_monitor.start()
+        await alas.init_manager()
         mirror_autostop_task = asyncio.create_task(mirror_autostop_loop())
         account_expiration_task = asyncio.create_task(
             account_expiration_monitor(_revoke_expired_access_with_audit)
@@ -225,6 +226,10 @@ async def lifespan(_app: FastAPI):
             await adb_monitor.stop()
         except BaseException as exc:
             note_cleanup_error("adb_monitor", exc)
+        try:
+            await alas.stop_manager()
+        except BaseException as exc:
+            note_cleanup_error("alas_manager", exc)
         audit_dispatcher = None
         try:
             stopped = await asyncio.to_thread(dispatcher.stop, 5.0)
