@@ -121,12 +121,21 @@ class PyWebIOPageState:
 STATUS_TEXT_MAP = {
     "running": "running",
     "run": "running",
+    "运行": "running",
+    "运行中": "running",
+    "正在运行": "running",
     "idle": "idle",
     "waiting": "idle",
+    "空闲": "idle",
+    "等待中": "idle",
     "error": "error",
     "failed": "error",
+    "错误": "error",
+    "异常": "error",
     "update": "update",
     "updating": "update",
+    "更新": "update",
+    "更新中": "update",
 }
 
 
@@ -208,10 +217,10 @@ def extract_config_status(state: PyWebIOPageState, boundary: int) -> str:
         if scope != "scheduler_btn":
             continue
         for button in _iter_buttons(output.get("content")):
-            label = str(button.get("label") or button.get("value") or "").strip().lower()
-            if label == "start" or label == "启动" or label == "啟動" or label == "実行":
+            label = str(button.get("label") or button.get("value") or "")
+            if _button_label_matches(label, START_BUTTON_LABELS):
                 return "idle"
-            if label == "stop" or label == "停止" or label == "中止":
+            if _button_label_matches(label, STOP_BUTTON_LABELS):
                 return "running"
     return "disconnected"
 
@@ -310,8 +319,8 @@ def validate_control_permission(command: AlasControlCommand) -> str:
     return ""
 
 
-START_BUTTON_LABELS = {"start", "启动", "啟動", "実行"}
-STOP_BUTTON_LABELS = {"stop", "停止", "中止"}
+START_BUTTON_LABELS = {"start", "启动", "啟動", "実行", "启动 alas", "啟動 alas", "start alas"}
+STOP_BUTTON_LABELS = {"stop", "停止", "中止", "停止 alas", "stop alas"}
 
 
 def find_button_action(state: PyWebIOPageState, boundary: int, action: str) -> tuple[str, str] | None:
@@ -325,8 +334,8 @@ def find_button_action(state: PyWebIOPageState, boundary: int, action: str) -> t
         content = output.get("content")
         group_callback_id = _extract_callback_id(content)
         for button in _iter_buttons(content):
-            label = str(button.get("label") or button.get("value") or "").strip().lower()
-            if label not in labels:
+            label = str(button.get("label") or button.get("value") or "")
+            if not _button_label_matches(label, labels):
                 continue
             callback_id = str(button.get("callback_id") or group_callback_id or "")
             value = str(button.get("value") or button.get("label") or action)
@@ -342,8 +351,8 @@ def _extract_direct_button_action(content: Any, labels: set[str], action: str) -
     """从直接 button content 中提取 callback id 与 value。"""
     if isinstance(content, dict):
         tag = str(content.get("tag") or "").lower()
-        label = str(content.get("label") or content.get("value") or content.get("content") or "").strip().lower()
-        if tag == "button" and label in labels:
+        label = str(content.get("label") or content.get("value") or content.get("content") or "")
+        if tag == "button" and _button_label_matches(label, labels):
             callback_id = _extract_callback_id(content)
             value = str(content.get("value") or content.get("label") or action)
             if callback_id:
@@ -356,6 +365,17 @@ def _extract_direct_button_action(content: Any, labels: set[str], action: str) -
             if result:
                 return result
     return None
+
+
+def _button_label_matches(label: str, labels: set[str]) -> bool:
+    """判断按钮标签是否匹配目标动作。"""
+    normalized = label.strip().lower()
+    if normalized in labels:
+        return True
+    if any(char in normalized for char in (" ", "-", "_")):
+        first_token = normalized.replace("-", " ").replace("_", " ").split()[0]
+        return first_token in labels
+    return False
 
 
 ALAS_STATUS_QUEUED = "queued"
