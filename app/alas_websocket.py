@@ -586,6 +586,73 @@ class AlasWebSocketManager:
 
         await self._scan_config(self.last_scan_config)
 
+    async def _execute_control(self, command: AlasControlCommand) -> None:
+        """执行控制命令：重新校验权限，扫描目标配置定位按钮，发送 callback。
+
+        Args:
+            command: 待执行的控制命令。
+        """
+        error = validate_control_permission(command)
+        if error:
+            self.control_errors[command.config_name] = error
+            self._remove_pending_control(command)
+            return
+
+        self._active_control_targets.add(command.config_name)
+
+        try:
+            boundary = self.page_state.output_sequence
+            await self._scan_config(command.config_name)
+
+            result = find_button_action(self.page_state, boundary, command.action)
+            if result is None:
+                self.control_errors["config_action_callback_not_found"] = command.config_name
+                self._remove_pending_control(command)
+                return
+
+            callback_id, value = result
+
+            try:
+                await self._send_event(build_buttons_callback_event(callback_id, value))
+            except Exception:
+                self._put_control_front(command)
+                return
+
+            self._remove_pending_control(command)
+        finally:
+            self._active_control_targets.discard(command.config_name)
+
+    def _put_control_front(self, command: AlasControlCommand) -> None:
+        """发送失败时把命令放回控制队列头。
+
+        Args:
+            command: 需要重新入队的控制命令。
+        """
+        self._control_queue._queue.appendleft(command)
+
+    def _remove_pending_control(self, command: AlasControlCommand) -> None:
+        """从 pending_controls 中移除已处理的命令。
+
+        Args:
+            command: 已处理的控制命令。
+        """
+        self._pending_controls = [
+            entry for entry in self._pending_controls
+            if not (entry["config_name"] == command.config_name and entry["action"] == command.action)
+        ]
+
+    async def _process_one_cycle(self) -> None:
+        """处理一个主循环周期：优先执行控制命令，否则轮询。"""
+        try:
+            command = self._control_queue.get_nowait()
+            await self._execute_control(command)
+            return
+        except asyncio.QueueEmpty:
+            pass
+
+        if self.poll_mode == "round_robin":
+            await self._scan_next_config()
+
     async def _full_scan(self) -> None:
         """串行扫描所有配置，完成后设置 initial_scan_completed=True。"""
         for config_name in self.configs:

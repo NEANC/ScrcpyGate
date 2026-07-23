@@ -228,13 +228,20 @@ class TestAlasWebSocketButtonAction(unittest.TestCase):
 class FakeAsyncWebSocket:
     """伪造的异步 WebSocket，支持预置消息队列、recv 超时、连接关闭和发送失败。"""
 
-    def __init__(self, message_queue=None, timeout_after: int = 0, close_after_recv: int = 0) -> None:
+    def __init__(
+        self,
+        message_queue=None,
+        timeout_after: int = 0,
+        close_after_recv: int = 0,
+        send_success_before_fail: int = -1,
+    ) -> None:
         """初始化伪造 WebSocket。
 
         Args:
             message_queue: 预置消息队列，recv() 按顺序返回。
             timeout_after: recv 连续超时次数，超过后 raise asyncio.TimeoutError。
             close_after_recv: 收到 close_after_recv 条消息后自动关闭连接。
+            send_success_before_fail: 成功发送 N 次后第 N+1 次发送失败，-1 表示永不失败。
         """
         self._messages = list(message_queue) if message_queue else []
         self._timeout_after = timeout_after
@@ -245,6 +252,8 @@ class FakeAsyncWebSocket:
         self.closed = False
         self.close_code: int | None = None
         self.send_should_fail: bool = False
+        self.send_success_before_fail = send_success_before_fail
+        self._send_count = 0
 
     async def recv(self) -> str:
         """从消息队列中取出下一条消息，支持超时与自动关闭。"""
@@ -272,6 +281,9 @@ class FakeAsyncWebSocket:
             raise ConnectionClosedOK(None, None)
         if self.send_should_fail:
             raise ConnectionError("send failed")
+        if self.send_success_before_fail >= 0 and self._send_count > self.send_success_before_fail:
+            raise ConnectionError("send failed after threshold")
+        self._send_count += 1
         self.send_history.append(message)
 
     async def close(self, code: int = 1000, reason: str = "") -> None:
@@ -801,3 +813,188 @@ class TestAlasWebSocketScan(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(manager.initial_scan_completed)
         self.assertIn("alas", manager.statuses)
         self.assertIn("maa", manager.statuses)
+
+
+FAKE_SCHEDULER_BTN_START = json.dumps(
+    {
+        "command": "output",
+        "spec": {
+            "scope": "scheduler_btn",
+            "content": {
+                "callback_id": "cb-scheduler",
+                "buttons": [{"label": "Start", "value": "start"}],
+            },
+        },
+    }
+)
+
+FAKE_SCHEDULER_BTN_STOP = json.dumps(
+    {
+        "command": "output",
+        "spec": {
+            "scope": "scheduler_btn",
+            "content": {
+                "callback_id": "cb-scheduler",
+                "buttons": [{"label": "Stop", "value": "stop"}],
+            },
+        },
+    }
+)
+
+
+class TestAlasWebSocketControlExecution(unittest.IsolatedAsyncioTestCase):
+    """测试控制命令真实执行：callback 发送、错误处理与队列回放。"""
+
+    def _make_connected_manager(
+        self, fake_ws: FakeAsyncWebSocket
+    ) -> tuple[AlasWebSocketManager, FakeAsyncWebSocket]:
+        """创建已连接的 manager 并返回 (manager, fake_ws)。"""
+        recorder = ConnectFactoryRecorder(fake_ws)
+        manager = AlasWebSocketManager("http://127.0.0.1:22267", connect_factory=recorder)
+        return manager, fake_ws
+
+    async def test_execute_control_start_sends_start_button_callback(self):
+        """_execute_control 执行 start 命令时发送开始按钮 callback。"""
+        fake_ws = FakeAsyncWebSocket(
+            message_queue=[FAKE_SCHEDULER_BTN_START, FAKE_SCAN_HEADER_STATUS_IDLE]
+        )
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.configs = ["alas"]
+        manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+        command = AlasControlCommand(config_name="alas", action="start", permission=permission)
+
+        await manager._execute_control(command)
+
+        self.assertGreaterEqual(len(fake_ws.send_history), 2)
+        button_sent = json.loads(fake_ws.send_history[-1])
+        self.assertEqual(button_sent["event"], "callback")
+        self.assertEqual(button_sent["task_id"], "cb-scheduler")
+        self.assertEqual(button_sent["data"], "start")
+
+    async def test_execute_control_stop_sends_stop_button_callback(self):
+        """_execute_control 执行 stop 命令时发送停止按钮 callback。"""
+        fake_ws = FakeAsyncWebSocket(
+            message_queue=[FAKE_SCHEDULER_BTN_STOP, FAKE_SCAN_HEADER_STATUS_RUNNING]
+        )
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.configs = ["alas"]
+        manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+        command = AlasControlCommand(config_name="alas", action="stop", permission=permission)
+
+        await manager._execute_control(command)
+
+        self.assertGreaterEqual(len(fake_ws.send_history), 2)
+        button_sent = json.loads(fake_ws.send_history[-1])
+        self.assertEqual(button_sent["event"], "callback")
+        self.assertEqual(button_sent["task_id"], "cb-scheduler")
+        self.assertEqual(button_sent["data"], "stop")
+
+    async def test_execute_control_permission_denied_no_callback(self):
+        """权限拒绝时不发送任何 callback，设置 control_errors。"""
+        fake_ws = FakeAsyncWebSocket()
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        permission = AlasWebSocketPermission(config_name="alas", can_run=False, can_edit=False)
+        command = AlasControlCommand(config_name="alas", action="start", permission=permission)
+
+        await manager._execute_control(command)
+
+        self.assertEqual(len(fake_ws.send_history), 0)
+        self.assertEqual(manager.control_errors.get("alas"), "permission_denied")
+
+    async def test_execute_control_button_not_found_sets_error(self):
+        """按钮缺失时设置 config_action_callback_not_found 错误。"""
+        fake_ws = FakeAsyncWebSocket(
+            message_queue=[FAKE_SCAN_HEADER_STATUS_IDLE]
+        )
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.configs = ["alas"]
+        manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+        command = AlasControlCommand(config_name="alas", action="start", permission=permission)
+
+        await manager._execute_control(command)
+
+        self.assertEqual(manager.control_errors.get("config_action_callback_not_found"), "alas")
+
+    async def test_execute_control_active_targets_tracking(self):
+        """执行期间 active_control_targets 包含当前配置，执行后移除。"""
+        fake_ws = FakeAsyncWebSocket(
+            message_queue=[FAKE_SCHEDULER_BTN_START, FAKE_SCAN_HEADER_STATUS_IDLE]
+        )
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.configs = ["alas"]
+        manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+        command = AlasControlCommand(config_name="alas", action="start", permission=permission)
+
+        self.assertEqual(manager._active_control_targets, set())
+
+        await manager._execute_control(command)
+
+        self.assertEqual(manager._active_control_targets, set())
+        snapshot = manager.get_snapshot()
+        self.assertEqual(snapshot["active_control_targets"], [])
+
+    async def test_put_control_front_re_enqueues_command(self):
+        """_put_control_front 将命令放回队列头，下次 get 优先取出。"""
+        manager = AlasWebSocketManager("http://127.0.0.1:22267")
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+        cmd1 = AlasControlCommand(config_name="alas", action="start", permission=permission)
+        cmd2 = AlasControlCommand(config_name="maa", action="stop", permission=permission)
+
+        await manager._control_queue.put(cmd1)
+        await manager._control_queue.put(cmd2)
+
+        first = manager._control_queue.get_nowait()
+        self.assertEqual(first.config_name, "alas")
+
+        manager._put_control_front(first)
+
+        next_cmd = manager._control_queue.get_nowait()
+        self.assertEqual(next_cmd.config_name, "alas")
+
+    async def test_execute_control_send_failure_preserves_pending(self):
+        """传输失败后 pending control 在快照中仍可读取。"""
+        fake_ws = FakeAsyncWebSocket(
+            message_queue=[FAKE_SCHEDULER_BTN_START, FAKE_SCAN_HEADER_STATUS_IDLE],
+            send_success_before_fail=0,
+        )
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.configs = ["alas"]
+        manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+        command = AlasControlCommand(config_name="alas", action="start", permission=permission)
+        manager._pending_controls.append({"config_name": "alas", "action": "start"})
+
+        await manager._execute_control(command)
+
+        snapshot = manager.get_snapshot()
+        self.assertEqual(snapshot["pending_controls"], [{"config_name": "alas", "action": "start"}])
+
+    async def test_control_queue_priority_over_polling(self):
+        """控制队列中的命令优先于轮询被执行。"""
+        fake_ws = FakeAsyncWebSocket(
+            message_queue=[FAKE_SCHEDULER_BTN_START, FAKE_SCAN_HEADER_STATUS_IDLE]
+        )
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.configs = ["alas", "maa"]
+        manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+        command = AlasControlCommand(config_name="alas", action="start", permission=permission)
+        await manager._control_queue.put(command)
+        manager._pending_controls.append({"config_name": "alas", "action": "start"})
+
+        await manager._process_one_cycle()
+
+        self.assertGreaterEqual(len(fake_ws.send_history), 1)
+        last_sent = json.loads(fake_ws.send_history[-1])
+        self.assertEqual(last_sent["event"], "callback")
