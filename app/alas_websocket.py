@@ -205,6 +205,9 @@ def _extract_callback_id(content: Any) -> str:
         callback_id = content.get("callback_id")
         if callback_id:
             return str(callback_id)
+        click_callback_id = content.get("click_callback_id")
+        if click_callback_id:
+            return str(click_callback_id)
         return _extract_callback_id(content.get("content"))
     if isinstance(content, list):
         for item in content:
@@ -319,6 +322,8 @@ CONNECTION_STOPPED = "stopped"
 CONNECTION_CONNECTING = "connecting"
 CONNECTION_PAUSED = "paused"
 CONNECTION_CONNECTED = "connected"
+CONNECTION_DEGRADED = "degraded"
+BOOTSTRAP_DRAIN_TIMEOUT = 3.0
 
 
 class AlasWebSocketManager:
@@ -501,6 +506,36 @@ class AlasWebSocketManager:
             if predicate(messages):
                 return last_message
         return None
+
+    async def _bootstrap(self) -> None:
+        """连接后从初始页面消息提取配置列表与导航 callback。
+
+        清空旧页面状态，drain 初始消息，提取 configs 和导航 callbacks。
+        配置列表为空时进入 degraded 状态。
+        """
+        self.page_state = PyWebIOPageState()
+        self.nav_callbacks.clear()
+        self.pin_nav_callback = ""
+        self.configs = []
+        self.ready = False
+
+        await self._drain_until(lambda _msgs: False, timeout=BOOTSTRAP_DRAIN_TIMEOUT)
+
+        self.configs = extract_instance_names(self.page_state)
+        self.nav_callbacks = extract_instance_nav_callbacks(self.page_state)
+
+        if self.page_state.pin_onchange_callbacks:
+            self.pin_nav_callback = self.page_state.pin_onchange_callbacks[-1]
+
+        if not self.configs:
+            self.connection_state = CONNECTION_DEGRADED
+            self.scan_errors["config_catalog_empty"] = "no_alas_instance_scope_outputs"
+            self.bootstrapped = True
+            return
+
+        self.ready = True
+        self.bootstrapped = True
+        self.connection_state = CONNECTION_CONNECTED
 
     async def start(self) -> None:
         """启动 ALAS WebSocket manager 主循环。"""

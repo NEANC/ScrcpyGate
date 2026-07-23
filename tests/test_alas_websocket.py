@@ -516,3 +516,161 @@ class TestAlasWebSocketProtocolLoop(unittest.IsolatedAsyncioTestCase):
         result = await manager._recv_message(timeout=0.1)
 
         self.assertIsNone(result)
+
+
+FAKE_BOOTSTRAP_MESSAGES = [
+    json.dumps({"command": "set_session_id", "spec": {"session_id": "bootstrap-session"}}),
+    json.dumps({
+        "command": "output",
+        "spec": {
+            "scope": "alas-instance-list",
+            "content": {
+                "click_callback_id": "cb-nav-buttons",
+                "buttons": [
+                    {"label": "alas", "value": "alas"},
+                    {"label": "maa", "value": "maa"},
+                ],
+            },
+        },
+    }),
+    json.dumps({"command": "pin_onchange", "task_id": "pin-cb-degraded", "spec": {}}),
+]
+
+FAKE_BOOTSTRAP_MESSAGES_NO_CONFIGS = [
+    json.dumps({"command": "set_session_id", "spec": {"session_id": "empty-session"}}),
+    json.dumps({"command": "pin_onchange", "task_id": "pin-empty", "spec": {}}),
+]
+
+FAKE_BOOTSTRAP_MESSAGES_PIN_ONLY = [
+    json.dumps({"command": "set_session_id", "spec": {"session_id": "pin-only-session"}}),
+    json.dumps({
+        "command": "output",
+        "spec": {
+            "scope": "alas-instance-list",
+            "content": {
+                "buttons": [
+                    {"label": "alas", "value": "alas"},
+                ],
+            },
+        },
+    }),
+    json.dumps({"command": "pin_onchange", "task_id": "pin-cb-fallback", "spec": {}}),
+]
+
+from app.alas_websocket import _extract_callback_id
+
+
+class TestExtractCallbackId(unittest.TestCase):
+    """测试 _extract_callback_id 识别多种 callback id 字段。"""
+
+    def test_extract_click_callback_id_from_dict(self):
+        content = {"click_callback_id": "cb-click", "buttons": []}
+
+        result = _extract_callback_id(content)
+
+        self.assertEqual(result, "cb-click")
+
+    def test_extract_click_callback_id_from_nested_dict(self):
+        content = {
+            "content": {
+                "click_callback_id": "cb-nested-click",
+                "buttons": [{"label": "a"}],
+            },
+        }
+
+        result = _extract_callback_id(content)
+
+        self.assertEqual(result, "cb-nested-click")
+
+    def test_extract_click_callback_id_from_list(self):
+        content = [
+            {"label": "not a callback"},
+            {"click_callback_id": "cb-list-click"},
+        ]
+
+        result = _extract_callback_id(content)
+
+        self.assertEqual(result, "cb-list-click")
+
+    def test_extract_prefers_callback_id_over_click_callback_id(self):
+        """验证 callback_id 与 click_callback_id 同时存在时优先 callback_id。"""
+        content = {
+            "callback_id": "cb-primary",
+            "click_callback_id": "cb-secondary",
+        }
+
+        result = _extract_callback_id(content)
+
+        self.assertEqual(result, "cb-primary")
+
+
+class TestBootstrap(unittest.IsolatedAsyncioTestCase):
+    """测试 _bootstrap() 初始扫描流程。"""
+
+    def _make_connected_manager(self, fake_ws: FakeAsyncWebSocket) -> tuple[AlasWebSocketManager, FakeAsyncWebSocket]:
+        """创建已连接的 manager 并返回 (manager, fake_ws)。"""
+        recorder = ConnectFactoryRecorder(fake_ws)
+        manager = AlasWebSocketManager("http://127.0.0.1:22267", connect_factory=recorder)
+        self._recorder = recorder
+        return manager, fake_ws
+
+    async def test_bootstrap_populates_configs(self):
+        """_bootstrap() 完成后 configs 包含从初始消息提取的配置名。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=list(FAKE_BOOTSTRAP_MESSAGES))
+        manager, _ = self._make_connected_manager(fake_ws)
+        await manager._connect()
+
+        await manager._bootstrap()
+
+        self.assertEqual(manager.configs, ["alas", "maa"])
+
+    async def test_bootstrap_sets_flags(self):
+        """_bootstrap() 成功后 bootstrapped/ready/transport_available/connection_state 正确更新。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=list(FAKE_BOOTSTRAP_MESSAGES))
+        manager, _ = self._make_connected_manager(fake_ws)
+        await manager._connect()
+
+        await manager._bootstrap()
+
+        self.assertTrue(manager.bootstrapped)
+        self.assertTrue(manager.ready)
+        self.assertTrue(manager.transport_available)
+        self.assertEqual(manager.connection_state, "connected")
+
+    async def test_bootstrap_empty_configs_degraded(self):
+        """配置列表为空时进入 degraded，ready=False 并记录 config_catalog_empty。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=list(FAKE_BOOTSTRAP_MESSAGES_NO_CONFIGS))
+        manager, _ = self._make_connected_manager(fake_ws)
+        await manager._connect()
+
+        await manager._bootstrap()
+
+        self.assertFalse(manager.ready)
+        self.assertTrue(manager.bootstrapped)
+        self.assertEqual(manager.connection_state, "degraded")
+        self.assertEqual(manager.scan_errors.get("config_catalog_empty"), "no_alas_instance_scope_outputs")
+
+    async def test_bootstrap_nav_callbacks_from_buttons(self):
+        """_bootstrap() 从 buttons click_callback_id 提取导航 callback。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=list(FAKE_BOOTSTRAP_MESSAGES))
+        manager, _ = self._make_connected_manager(fake_ws)
+        await manager._connect()
+
+        await manager._bootstrap()
+
+        self.assertEqual(manager.nav_callbacks, {
+            "alas": ("cb-nav-buttons", "alas"),
+            "maa": ("cb-nav-buttons", "maa"),
+        })
+        self.assertEqual(manager.pin_nav_callback, "pin-cb-degraded")
+
+    async def test_bootstrap_nav_fallback_to_pin_callback(self):
+        """无 buttons callback 时保留 pin/onchange callback 作为降级导航路径。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=list(FAKE_BOOTSTRAP_MESSAGES_PIN_ONLY))
+        manager, _ = self._make_connected_manager(fake_ws)
+        await manager._connect()
+
+        await manager._bootstrap()
+
+        self.assertEqual(manager.nav_callbacks, {})
+        self.assertEqual(manager.pin_nav_callback, "pin-cb-fallback")
