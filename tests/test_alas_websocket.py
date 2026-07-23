@@ -143,6 +143,15 @@ class TestAlasWebSocketExtraction(unittest.TestCase):
 
         self.assertEqual(result, "update")
 
+    def test_extract_config_status_from_chinese_running_text(self):
+        """中文运行状态文本应解析为 running。"""
+        state = PyWebIOPageState()
+        state.apply_message({"command": "output", "spec": {"scope": "header_status", "content": "运行中"}})
+
+        result = extract_config_status(state, 0)
+
+        self.assertEqual(result, "running")
+
     def test_not_running_does_not_match_running(self):
         state = PyWebIOPageState()
         state.apply_message({"command": "output", "spec": {"scope": "header_status", "content": "not running"}})
@@ -279,6 +288,7 @@ class TestAlasWebSocketButtonAction(unittest.TestCase):
         self.assertEqual(result, ("cb-scheduler", "start"))
 
     def test_find_stop_button_from_attributes(self):
+        """直接 button 属性中的 Stop 应可解析为 stop 控制动作。"""
         state = PyWebIOPageState()
         state.apply_message({
             "command": "output",
@@ -291,6 +301,21 @@ class TestAlasWebSocketButtonAction(unittest.TestCase):
         result = find_button_action(state, 0, "stop")
 
         self.assertEqual(result, ("cb-stop", "stop"))
+
+    def test_find_stop_button_from_chinese_full_label(self):
+        """中文完整停止按钮标签应可解析为 stop 控制动作。"""
+        state = PyWebIOPageState()
+        state.apply_message({
+            "command": "output",
+            "spec": {
+                "scope": "scheduler_btn",
+                "content": {"callback_id": "cb-scheduler", "buttons": [{"label": "停止 ALAS", "value": "stop"}]},
+            },
+        })
+
+        result = find_button_action(state, 0, "stop")
+
+        self.assertEqual(result, ("cb-scheduler", "stop"))
 
 
 class FakeAsyncWebSocket:
