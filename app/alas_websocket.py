@@ -356,6 +356,7 @@ class AlasWebSocketManager:
         self.nav_callbacks: dict[str, tuple[str, str]] = {}
         self.pin_nav_callback = ""
         self._control_queue: asyncio.Queue[AlasControlCommand] = asyncio.Queue()
+        self._pending_controls: list[dict[str, str]] = []
         self._active_control_targets: set[str] = set()
         self._main_task: asyncio.Task[None] | None = None
 
@@ -367,6 +368,7 @@ class AlasWebSocketManager:
             self.control_errors[config_name] = error
             return False
         await self._control_queue.put(command)
+        self._pending_controls.append({"config_name": config_name, "action": action})
         self.statuses[config_name] = ALAS_STATUS_QUEUED
         return True
 
@@ -414,10 +416,7 @@ class AlasWebSocketManager:
 
     def _pending_controls_snapshot(self) -> list[dict[str, str]]:
         """返回控制队列快照。"""
-        return [
-            {"config_name": command.config_name, "action": command.action}
-            for command in list(self._control_queue._queue)
-        ]
+        return list(self._pending_controls)
 
     async def _connect(self) -> None:
         """构造 WebSocket URL 并通过 connect factory 建立连接。"""
@@ -487,7 +486,7 @@ class AlasWebSocketManager:
         Returns:
             predicate 满足时的最后一条消息，超时时返回 None。
         """
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
         messages: list[dict[str, Any]] = []
         last_message: dict[str, Any] | None = None
