@@ -1128,7 +1128,7 @@ class TestAlasWebSocketControlExecution(unittest.IsolatedAsyncioTestCase):
         next_cmd = manager._pending_controls.pop(0)
         self.assertEqual(next_cmd.config_name, "alas")
 
-    async def test_execute_control_send_failure_preserves_pending(self):
+    async def test_execute_control_send_failure_records_error_and_clears_pending(self):
         """传输失败后写入 send_failed，不把命令放回队列。"""
         fake_ws = FakeAsyncWebSocket(
             message_queue=[FAKE_SCHEDULER_BTN_START, FAKE_SCAN_HEADER_STATUS_IDLE],
