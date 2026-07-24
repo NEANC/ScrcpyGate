@@ -513,6 +513,27 @@ class AlasWebSocketManager:
         """判断当前 index 页面是否可归属到单一配置。"""
         return len(self.configs) == 1 and self.configs[0] == config_name
 
+    def _clear_control_state(self, config_name: str) -> None:
+        """清理指定配置的 pending 控制状态。"""
+        self.control_states.pop(config_name, None)
+
+    def _set_control_error(self, config_name: str, error: str) -> None:
+        """记录配置级控制错误，并清理 pending 控制状态。"""
+        self.control_errors[config_name] = error
+        self._clear_control_state(config_name)
+
+    def _reconcile_control_state(self, config_name: str, status: str) -> None:
+        """根据轮询到的最终状态清理 pending 控制状态。"""
+        control_state = self.control_states.get(config_name)
+        if control_state == "starting" and status == "running":
+            self._clear_control_state(config_name)
+            return
+        if control_state == "stopping" and status == "idle":
+            self._clear_control_state(config_name)
+            return
+        if control_state and status == "error":
+            self._clear_control_state(config_name)
+
     async def _connect(self) -> None:
         """构造 WebSocket URL 并通过 connect factory 建立连接。"""
         url = build_pywebio_websocket_url(self.base_url)
@@ -692,6 +713,7 @@ class AlasWebSocketManager:
             status = extract_config_status(self.page_state, 0)
             if status != "disconnected":
                 self.statuses[config_name] = status
+                self._reconcile_control_state(config_name, status)
             return
         else:
             self.scan_errors[config_name] = "no_nav_callback"
@@ -704,6 +726,7 @@ class AlasWebSocketManager:
 
         status = extract_config_status(self.page_state, boundary)
         self.statuses[config_name] = status
+        self._reconcile_control_state(config_name, status)
 
     async def _scan_next_config(self) -> None:
         """按 configs 顺序轮转扫描下一个配置，更新 last_scan_config。"""
@@ -727,7 +750,7 @@ class AlasWebSocketManager:
         """
         error = validate_control_permission(command)
         if error:
-            self.control_errors[command.config_name] = error
+            self._set_control_error(command.config_name, error)
             self._remove_pending_control(command)
             return
 
@@ -743,12 +766,12 @@ class AlasWebSocketManager:
                 try:
                     await self._scan_config(command.config_name)
                 except Exception:
-                    self._put_control_front(command)
+                    self._set_control_error(command.config_name, "no_nav_callback")
                     return
 
             result = current_page_result or find_button_action(self.page_state, boundary, command.action)
             if result is None:
-                self.control_errors["config_action_callback_not_found"] = command.config_name
+                self._set_control_error(command.config_name, "button_not_found")
                 self._remove_pending_control(command)
                 return
 
@@ -757,7 +780,7 @@ class AlasWebSocketManager:
             try:
                 await self._send_event(build_buttons_callback_event(callback_id, value))
             except Exception:
-                self._put_control_front(command)
+                self._set_control_error(command.config_name, "send_failed")
                 return
 
             self._remove_pending_control(command)
