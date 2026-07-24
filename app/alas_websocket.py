@@ -418,6 +418,8 @@ class AlasWebSocketManager:
         self.tasks: dict[str, str] = {}
         self.scan_errors: dict[str, str] = {}
         self.control_errors: dict[str, str] = {}
+        self.control_states: dict[str, str] = {}
+        self.last_requested_actions: dict[str, str] = {}
         self.connection_state = CONNECTION_STOPPED
         self.ready = False
         self.bootstrapped = False
@@ -442,9 +444,19 @@ class AlasWebSocketManager:
         error = validate_control_permission(command)
         if error:
             self.control_errors[config_name] = error
+            self.control_states.pop(config_name, None)
             return False
+        if config_name in self.control_states:
+            return True
+        if config_name in self._active_control_targets:
+            return True
+        if any(item.config_name == config_name for item in self._pending_controls):
+            return True
+        pending_status = "starting" if action == "start" else "stopping"
+        self.control_states[config_name] = pending_status
+        self.last_requested_actions[config_name] = action
+        self.control_errors.pop(config_name, None)
         self._pending_controls.append(command)
-        self.statuses[config_name] = ALAS_STATUS_QUEUED
         return True
 
     def get_snapshot(self) -> dict[str, Any]:
@@ -455,6 +467,8 @@ class AlasWebSocketManager:
             "tasks": dict(self.tasks),
             "scan_errors": dict(self.scan_errors),
             "control_errors": dict(self.control_errors),
+            "control_states": dict(self.control_states),
+            "last_requested_actions": dict(self.last_requested_actions),
             "connection_state": self.connection_state,
             "ready": self.ready,
             "bootstrapped": self.bootstrapped,
