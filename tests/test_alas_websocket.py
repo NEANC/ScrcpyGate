@@ -1047,7 +1047,7 @@ class TestAlasWebSocketControlExecution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(manager.control_errors.get("alas"), "permission_denied")
 
     async def test_execute_control_button_not_found_sets_error(self):
-        """按钮缺失时设置 config_action_callback_not_found 错误。"""
+        """按钮缺失时写入配置级 button_not_found。"""
         fake_ws = FakeAsyncWebSocket(
             message_queue=[FAKE_SCAN_HEADER_STATUS_IDLE]
         )
@@ -1055,12 +1055,14 @@ class TestAlasWebSocketControlExecution(unittest.IsolatedAsyncioTestCase):
         await manager._connect()
         manager.configs = ["alas"]
         manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+        manager.control_states["alas"] = "starting"
         permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
         command = AlasControlCommand(config_name="alas", action="start", permission=permission)
 
         await manager._execute_control(command)
 
-        self.assertEqual(manager.control_errors.get("config_action_callback_not_found"), "alas")
+        self.assertEqual(manager.control_errors.get("alas"), "button_not_found")
+        self.assertNotIn("config_action_callback_not_found", manager.control_errors)
 
     async def test_execute_control_uses_current_page_without_nav_callback(self):
         """无导航 callback 但当前页已有按钮时，控制命令应直接使用当前页面。"""
@@ -1127,7 +1129,7 @@ class TestAlasWebSocketControlExecution(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(next_cmd.config_name, "alas")
 
     async def test_execute_control_send_failure_preserves_pending(self):
-        """传输失败后 pending control 在快照中仍可读取。"""
+        """传输失败后写入 send_failed，不把命令放回队列。"""
         fake_ws = FakeAsyncWebSocket(
             message_queue=[FAKE_SCHEDULER_BTN_START, FAKE_SCAN_HEADER_STATUS_IDLE],
             send_success_before_fail=0,
@@ -1136,14 +1138,17 @@ class TestAlasWebSocketControlExecution(unittest.IsolatedAsyncioTestCase):
         await manager._connect()
         manager.configs = ["alas"]
         manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+        manager.control_states["alas"] = "starting"
+        manager.last_requested_actions["alas"] = "start"
         permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
         command = AlasControlCommand(config_name="alas", action="start", permission=permission)
         manager._pending_controls.append(command)
 
         await manager._execute_control(command)
 
-        snapshot = manager.get_snapshot()
-        self.assertEqual(snapshot["pending_controls"], [{"config_name": "alas", "action": "start"}])
+        self.assertEqual(manager.control_errors.get("alas"), "send_failed")
+        self.assertNotIn("alas", manager.control_states)
+        self.assertEqual(manager.get_snapshot()["pending_controls"], [])
 
     async def test_control_queue_priority_over_polling(self):
         """控制队列中的命令优先于轮询被执行。"""
@@ -1163,6 +1168,88 @@ class TestAlasWebSocketControlExecution(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(len(fake_ws.send_history), 1)
         last_sent = json.loads(fake_ws.send_history[-1])
         self.assertEqual(last_sent["event"], "callback")
+
+    async def test_execute_control_button_not_found_sets_config_error_and_clears_pending(self):
+        """按钮缺失时写入配置级 button_not_found，并清理 pending 状态。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=[FAKE_SCAN_HEADER_STATUS_IDLE])
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.configs = ["alas"]
+        manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+        manager.control_states["alas"] = "starting"
+        manager.last_requested_actions["alas"] = "start"
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+        command = AlasControlCommand(config_name="alas", action="start", permission=permission)
+
+        await manager._execute_control(command)
+
+        self.assertEqual(manager.control_errors.get("alas"), "button_not_found")
+        self.assertNotIn("alas", manager.control_states)
+        self.assertNotIn("config_action_callback_not_found", manager.control_errors)
+        self.assertEqual(manager.get_snapshot()["active_control_targets"], [])
+
+    async def test_scan_config_reconciles_starting_when_running(self):
+        """扫描到 running 后清理 starting pending。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=[FAKE_SCAN_HEADER_STATUS_RUNNING])
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.configs = ["alas"]
+        manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+        manager.control_states["alas"] = "starting"
+        manager.last_requested_actions["alas"] = "start"
+
+        await manager._scan_config("alas")
+
+        self.assertEqual(manager.statuses["alas"], "running")
+        self.assertNotIn("alas", manager.control_states)
+
+    async def test_scan_config_reconciles_stopping_when_idle(self):
+        """扫描到 idle 后清理 stopping pending。"""
+        fake_ws = FakeAsyncWebSocket(message_queue=[FAKE_SCAN_HEADER_STATUS_IDLE])
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.configs = ["alas"]
+        manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+        manager.control_states["alas"] = "stopping"
+        manager.last_requested_actions["alas"] = "stop"
+
+        await manager._scan_config("alas")
+
+        self.assertEqual(manager.statuses["alas"], "idle")
+        self.assertNotIn("alas", manager.control_states)
+
+    async def test_execute_control_success_keeps_pending_until_scan_confirms(self):
+        """按钮 callback 发送成功后保留 pending，等待轮询确认。"""
+        fake_ws = FakeAsyncWebSocket(
+            message_queue=[FAKE_SCHEDULER_BTN_START, FAKE_SCAN_HEADER_STATUS_IDLE]
+        )
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.configs = ["alas"]
+        manager.nav_callbacks["alas"] = ("cb-nav", "alas")
+        manager.control_states["alas"] = "starting"
+        manager.last_requested_actions["alas"] = "start"
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+        command = AlasControlCommand(config_name="alas", action="start", permission=permission)
+
+        await manager._execute_control(command)
+
+        self.assertEqual(manager.control_states["alas"], "starting")
+        self.assertNotIn("alas", manager.control_errors)
+
+    async def test_execute_control_permission_denied_clears_control_state(self):
+        """权限拒绝时清除 control_states。"""
+        fake_ws = FakeAsyncWebSocket()
+        manager, fake_ws = self._make_connected_manager(fake_ws)
+        await manager._connect()
+        manager.control_states["alas"] = "starting"
+        permission = AlasWebSocketPermission(config_name="alas", can_run=False, can_edit=False)
+        command = AlasControlCommand(config_name="alas", action="start", permission=permission)
+
+        await manager._execute_control(command)
+
+        self.assertNotIn("alas", manager.control_states)
+        self.assertEqual(manager.control_errors.get("alas"), "permission_denied")
 
     async def test_post_action_start_sets_starting_without_queued_status(self):
         """post_action(start) 设置 starting，且不覆盖真实运行状态为 queued。"""
