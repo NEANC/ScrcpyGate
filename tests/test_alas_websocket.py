@@ -487,7 +487,9 @@ class TestAlasWebSocketManager(unittest.IsolatedAsyncioTestCase):
         snapshot = manager.get_snapshot()
 
         self.assertTrue(result)
-        self.assertEqual(manager.statuses["alas"], ALAS_STATUS_QUEUED)
+        self.assertEqual(manager.control_states["alas"], "starting")
+        self.assertEqual(manager.last_requested_actions["alas"], "start")
+        self.assertNotIn("alas", manager.statuses)
         self.assertEqual(snapshot["pending_controls"], [{"config_name": "alas", "action": "start"}])
 
     async def test_connect_factory_is_used_to_establish_connection(self):
@@ -1161,6 +1163,48 @@ class TestAlasWebSocketControlExecution(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(len(fake_ws.send_history), 1)
         last_sent = json.loads(fake_ws.send_history[-1])
         self.assertEqual(last_sent["event"], "callback")
+
+    async def test_post_action_start_sets_starting_without_queued_status(self):
+        """post_action(start) 设置 starting，且不覆盖真实运行状态为 queued。"""
+        manager = AlasWebSocketManager("http://127.0.0.1:22267")
+        manager.statuses["alas"] = "idle"
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+
+        result = await manager.post_action("alas", "start", permission)
+
+        self.assertTrue(result)
+        self.assertEqual(manager.control_states["alas"], "starting")
+        self.assertEqual(manager.last_requested_actions["alas"], "start")
+        self.assertEqual(manager.statuses["alas"], "idle")
+        self.assertEqual(manager.get_snapshot()["control_states"], {"alas": "starting"})
+        self.assertEqual(manager.get_snapshot()["last_requested_actions"], {"alas": "start"})
+
+    async def test_post_action_stop_sets_stopping_without_queued_status(self):
+        """post_action(stop) 设置 stopping，且不覆盖真实运行状态为 queued。"""
+        manager = AlasWebSocketManager("http://127.0.0.1:22267")
+        manager.statuses["alas"] = "running"
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+
+        result = await manager.post_action("alas", "stop", permission)
+
+        self.assertTrue(result)
+        self.assertEqual(manager.control_states["alas"], "stopping")
+        self.assertEqual(manager.last_requested_actions["alas"], "stop")
+        self.assertEqual(manager.statuses["alas"], "running")
+
+    async def test_post_action_duplicate_pending_does_not_enqueue_twice(self):
+        """同一配置已有 pending 时返回成功但不重复入队。"""
+        manager = AlasWebSocketManager("http://127.0.0.1:22267")
+        permission = AlasWebSocketPermission(config_name="alas", can_run=True, can_edit=False)
+
+        first = await manager.post_action("alas", "start", permission)
+        second = await manager.post_action("alas", "stop", permission)
+
+        self.assertTrue(first)
+        self.assertTrue(second)
+        self.assertEqual(manager.control_states["alas"], "starting")
+        self.assertEqual(manager.last_requested_actions["alas"], "start")
+        self.assertEqual(manager.get_snapshot()["pending_controls"], [{"config_name": "alas", "action": "start"}])
 
 
 class TestAlasWebSocketRunLoop(unittest.IsolatedAsyncioTestCase):
