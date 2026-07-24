@@ -34,10 +34,13 @@ class FakeManager:
             "configs": ["fake-a", "fake-b"],
             "statuses": {"fake-a": "running", "fake-b": "idle"},
             "tasks": {"fake-a": "task-1"},
+            "control_states": {},
+            "last_requested_actions": {},
+            "control_errors": {},
         }
         self.stopped = False
         self.stop_count = 0
-        self._pending_controls: list[tuple] = []
+        self.actions: list[tuple] = []
 
     def get_snapshot(self):
         return dict(self._snapshot)
@@ -47,9 +50,11 @@ class FakeManager:
         self.stop_count += 1
 
     async def post_action(self, config_name, action, permission):
-        """假 post_action：记录调用并更新 snapshot 状态为 queued。"""
-        self._pending_controls.append((config_name, action, permission))
-        self._snapshot["statuses"][config_name] = "queued"
+        self.actions.append((config_name, action, permission))
+        pending_status = "starting" if action == "start" else "stopping"
+        if config_name not in self._snapshot["control_states"]:
+            self._snapshot["control_states"][config_name] = pending_status
+            self._snapshot["last_requested_actions"][config_name] = action
         return True
 
 
@@ -72,6 +77,25 @@ class AlasBackendModesTests(unittest.TestCase):
             alas_mod._test_manager = None
         except Exception:
             pass
+
+    def _run_websocket_control(self, alas, action: str, config_name: str) -> dict:
+        """在线程事件循环中执行 WebSocket 控制调用。"""
+        loop = asyncio.new_event_loop()
+        original_get_event_loop = asyncio.get_event_loop
+        asyncio.get_event_loop = lambda: loop
+        thread = threading.Thread(target=loop.run_forever, daemon=True)
+        thread.start()
+        try:
+            return alas.control_for_config_with_permission(action, config_name, {
+                "config_name": config_name,
+                "can_run": True,
+                "can_edit": False,
+                "is_admin": False,
+            })
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(timeout=2)
+            asyncio.get_event_loop = original_get_event_loop
 
     def test_default_backend_mode_is_overlay(self):
         """默认 backend_mode 应为 overlay。"""
@@ -311,7 +335,8 @@ class AlasBackendModesTests(unittest.TestCase):
             })
             self.assertEqual(result["action"], "stop")
             self.assertTrue(result["ok"])
-            self.assertEqual(fake._snapshot["statuses"]["fake-a"], "queued")
+            self.assertEqual(fake._snapshot["control_states"]["fake-a"], "stopping")
+            self.assertIn("pending_status", result)
         finally:
             loop.call_soon_threadsafe(loop.stop)
             t.join(timeout=2)
@@ -340,11 +365,78 @@ class AlasBackendModesTests(unittest.TestCase):
             })
             self.assertEqual(result["action"], "start")
             self.assertTrue(result["ok"])
-            self.assertEqual(fake._snapshot["statuses"]["fake-b"], "queued")
+            self.assertEqual(fake._snapshot["control_states"]["fake-b"], "starting")
+            self.assertIn("pending_status", result)
         finally:
             loop.call_soon_threadsafe(loop.stop)
             t.join(timeout=2)
             asyncio.get_event_loop = original_get_event_loop
+
+    def test_websocket_status_prefers_control_state(self):
+        """WebSocket 状态合成优先返回 pending 控制状态。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://127.0.0.1:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        fake = FakeManager()
+        fake._snapshot["statuses"]["fake-a"] = "running"
+        fake._snapshot["control_states"]["fake-a"] = "stopping"
+        alas._test_manager = fake
+
+        result = alas.status_for_config("fake-a", False)
+
+        self.assertEqual(result["status"], "stopping")
+        self.assertEqual(result["error"], "")
+
+    def test_websocket_status_prefers_control_error(self):
+        """WebSocket 状态合成优先返回配置级控制错误。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://127.0.0.1:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        fake = FakeManager()
+        fake._snapshot["statuses"]["fake-a"] = "idle"
+        fake._snapshot["control_errors"]["fake-a"] = "button_not_found"
+        alas._test_manager = fake
+
+        result = alas.status_for_config("fake-a", False)
+
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["error"], "button_not_found")
+
+    def test_websocket_toggle_running_returns_stopping_contract(self):
+        """WebSocket toggle running -> stop，响应包含 stopping 合约。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://127.0.0.1:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        fake = FakeManager()
+        alas._test_manager = fake
+
+        result = self._run_websocket_control(alas, "toggle", "fake-a")
+
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["queued"])
+        self.assertEqual(result["action"], "stop")
+        self.assertEqual(result["pending_status"], "stopping")
+        self.assertEqual(result["alas"]["status"], "stopping")
+
+    def test_websocket_toggle_idle_returns_starting_contract(self):
+        """WebSocket toggle idle -> start，响应包含 starting 合约。"""
+        storage, alas = load_modules(self.tmp)
+        storage.set_setting("alas_enabled", "true")
+        storage.set_setting("alas_base_url", "http://127.0.0.1:22267")
+        storage.set_setting("alas_backend_mode", "websocket")
+        fake = FakeManager()
+        alas._test_manager = fake
+
+        result = self._run_websocket_control(alas, "toggle", "fake-b")
+
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["queued"])
+        self.assertEqual(result["action"], "start")
+        self.assertEqual(result["pending_status"], "starting")
+        self.assertEqual(result["alas"]["status"], "starting")
 
     def test_overlay_mode_toggle_uses_restart_semantics(self):
         """Overlay 模式 toggle 继续使用 restart 语义（不经过 post_action）。"""

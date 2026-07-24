@@ -326,8 +326,17 @@ def _websocket_status_for_config(result: dict, settings: dict, config_name: str,
     snapshot = mgr.get_snapshot()
     statuses = snapshot.get("statuses", {})
     tasks = snapshot.get("tasks", {})
+    control_errors = snapshot.get("control_errors", {})
+    control_states = snapshot.get("control_states", {})
     manager_configs = snapshot.get("configs", [])
-    result["status"] = statuses.get(config_name, "scanning")
+    error = str(control_errors.get(config_name) or "")
+    if error:
+        result.update({"status": "error", "error": error})
+    elif config_name in control_states:
+        result.update({"status": str(control_states.get(config_name) or "scanning"), "error": ""})
+    else:
+        result["status"] = statuses.get(config_name, "scanning")
+        result.setdefault("error", "")
     result["task"] = tasks.get(config_name, "")
     configs_list = list(manager_configs)
     if config_name not in configs_list:
@@ -394,7 +403,20 @@ def control_for_config_with_permission(action: str, config_name: str, permission
             success = future.result(timeout=5)
         except Exception:
             success = False
-        return {"ok": success, "action": action, "config": current, "queued": success}
+        snapshot = mgr.get_snapshot() if success else {}
+        control_states = snapshot.get("control_states", {}) if isinstance(snapshot, dict) else {}
+        last_actions = snapshot.get("last_requested_actions", {}) if isinstance(snapshot, dict) else {}
+        actual_action = str(last_actions.get(current) or action)
+        pending_status = str(control_states.get(current) or ("starting" if actual_action == "start" else "stopping"))
+        alas_status = status_for_config(current, False) if success else {"ok": False, "status": "error", "config": current}
+        return {
+            "ok": success,
+            "action": actual_action,
+            "config": current,
+            "queued": success,
+            "pending_status": pending_status if success else "",
+            "alas": alas_status,
+        }
     return control_for_config(action, config_name)
 
 
