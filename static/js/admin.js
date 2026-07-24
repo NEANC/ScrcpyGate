@@ -1555,7 +1555,7 @@ function renderAlasConfigDetail(){
   else {
     statusBox.appendChild(chip(statusLabel(status.status),status.status==='running'?'ok':status.status==='error'?'danger':''));
     if(status.task) statusBox.appendChild(chip(String(status.task)));
-    if(status.error) statusBox.appendChild(chip(String(status.error),'danger'));
+    if(status.error) statusBox.appendChild(chip(alasControlErrorText(status.error),'danger'));
   }
   if(config && ownership.conflict) $('alasImpactNote').textContent=adminT('admin.alas_ui.impact_conflict',{config,owners:ownership.owners.join(adminT('admin.alas_ui.list_separator'))});
   else if(config && ownership.owner) $('alasImpactNote').textContent=adminT('admin.alas_ui.impact_owner',{config,owner:ownership.owner});
@@ -1782,6 +1782,17 @@ async function loadAlasStatusForConfig(configName){
     }
   }
 }
+async function pollAlasPendingStatus(config, pendingStatus, sequence){
+  for(let attempt=0; attempt < 6 && sequence===alasToggleSequence; attempt+=1){
+    await new Promise(resolve=>setTimeout(resolve, attempt===0 ? 400 : 1000));
+    if(sequence!==alasToggleSequence) return;
+    await loadAlasStatusForConfig(config);
+    const currentStatus=String(((state.alas && state.alas.status) || {}).status || '');
+    const currentConfig=String(((state.alas && state.alas.status) || {}).config || '');
+    if(configKey(currentConfig)!==configKey(config)) continue;
+    if(currentStatus && currentStatus!==pendingStatus && currentStatus!=='scanning') return;
+  }
+}
 function openAlasConnectionDrawer(trigger=document.activeElement){
   const settings=(state.alas && state.alas.settings) || {};
   $('alasBaseUrl').value=settings.base_url || '';
@@ -1873,6 +1884,19 @@ function updateAlasAssignmentOwnerHint(){
   hint.dataset.state=stateName;
   const saveButton=$('saveAlasBinding');
   if(saveButton && !saveButton.classList.contains('busy')) saveButton.disabled=blocked || !username || !configName;
+}
+function alasControlErrorText(error){
+  const key=String(error || '').trim();
+  if(!key) return '';
+  const map={
+    permission_denied:'admin.alas_ui.control_error_permission_denied',
+    already_pending:'admin.alas_ui.control_error_already_pending',
+    button_not_found:'admin.alas_ui.control_error_button_not_found',
+    send_failed:'admin.alas_ui.control_error_send_failed',
+    no_nav_callback:'admin.alas_ui.control_error_no_nav_callback',
+    control_timeout:'admin.alas_ui.control_error_control_timeout'
+  };
+  return map[key] ? adminT(map[key]) : key;
 }
 function requireAlasSuccess(result, fallback=adminT('mirror.errors.alas_operation')){
   if(result && result.ok===false) throw new Error(result.error || result.detail || fallback);
@@ -3306,6 +3330,16 @@ async function toggleAlas(){
   const sequence=++alasToggleSequence;
   const result=requireAlasSuccess(await api('/api/admin/alas/toggle',{method:'POST', body:{config_name:config}}),adminT('admin.alas_ui.toggle_failed'));
   if(sequence!==alasToggleSequence) return;
+  const pendingStatus=String(result.pending_status || '');
+  if(result.queued && pendingStatus){
+    const currentStatus={...((state.alas && state.alas.status) || {}),...((result.alas) || {}),status:pendingStatus,config:result.config || config,error:''};
+    state.alas={...(state.alas || {}),status:currentStatus};
+    renderAlasSummary();
+    renderAlasConfigDetail();
+    show(adminT(result.action==='stop'?'admin.alas_ui.queued_stop':'admin.alas_ui.queued_start',{config}));
+    await Promise.allSettled([pollAlasPendingStatus(config,pendingStatus,sequence),refreshDomains('overview','overviewAlas')]);
+    return result;
+  }
   const current=selectedAlasConfig();
   show(configKey(current)===configKey(config) ? adminT('admin.alas_ui.status_updated',{config}) : adminT('admin.alas_ui.operation_completed',{config,current:current || adminT('admin.alas_ui.other_config')}));
   const statusRefresh=configKey(current)===configKey(config) ? loadAlasStatusForConfig(config) : Promise.resolve();

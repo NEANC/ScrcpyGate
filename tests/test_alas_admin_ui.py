@@ -615,6 +615,31 @@ class AlasAdminUiContractTests(unittest.TestCase):
         self.assertIn("statusValue==='stopping'", self.script)
         self.assertIn("statusValue==='disconnected'", self.script)
 
+    def test_toggle_alas_uses_queued_pending_response(self):
+        """toggleAlas 识别 queued pending 响应，不再显示状态已同步。"""
+        toggle_block = self.script.split("async function toggleAlas", 1)[1].split("async function loadConfig", 1)[0]
+        for token in (
+            "result.pending_status",
+            "state.alas={",
+            "admin.alas_ui.queued_start",
+            "admin.alas_ui.queued_stop",
+            "pollAlasPendingStatus",
+            "pendingStatus",
+        ):
+            self.assertIn(token, toggle_block)
+        # 确认 status_updated 不在 queued 分支中使用：queued 块不应包含 status_updated
+        queued_branch = toggle_block.split("if(result.queued && pendingStatus){", 1)[1].split("const current=selectedAlasConfig()", 1)[0]
+        self.assertNotIn("admin.alas_ui.status_updated", queued_branch)
+
+    def test_pending_polling_has_bounded_attempts_and_sequence_guard(self):
+        """pending 短周期刷新有次数上限，并使用 alasToggleSequence 防止旧结果覆盖新状态。"""
+        self.assertIn("async function pollAlasPendingStatus", self.script)
+        polling_block = self.script.split("async function pollAlasPendingStatus", 1)[1].split("async function toggleAlas", 1)[0]
+        self.assertIn("attempt < 6", polling_block)
+        self.assertIn("sequence===alasToggleSequence", polling_block)
+        self.assertIn("pendingStatus", polling_block)
+        self.assertIn("!=='scanning'", polling_block)
+
 
 if __name__ == "__main__":
     unittest.main()
