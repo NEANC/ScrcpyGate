@@ -642,6 +642,27 @@ class AlasAdminRouteTests(unittest.TestCase):
         data = resp.json()
         self.assertEqual(data["runtime_configs"], [])
 
+    def test_websocket_overview_includes_pending_without_running_count(self):
+        """后台 overview 包含 starting/stopping，但 running_count 只统计 running。"""
+        self.storage.set_setting("alas_enabled", "true")
+        self.storage.set_setting("alas_base_url", "http://127.0.0.1:22267")
+        self.storage.set_setting("alas_backend_mode", "websocket")
+        self.storage.upsert_user("alice", "AlicePass123", "user")
+        self.storage.set_user_alas_config("alice", "fake-a", True, True)
+
+        fake = FakeManager()
+        fake._snapshot["control_states"]["fake-a"] = "starting"
+        self.alas._test_manager = fake
+
+        async def exercise():
+            return await self.main.admin_alas_overview(self.storage.list_user_alas_bindings())
+
+        result = asyncio.run(exercise())
+
+        self.assertEqual(result["config_statuses"][0]["status"], "starting")
+        self.assertEqual(result["running_count"], 0)
+        self.assertEqual(result["config_count"], 2)
+
 
 class AlasSaveSettingsTests(unittest.TestCase):
     """ALAS save_settings 行为测试。"""
