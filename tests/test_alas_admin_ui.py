@@ -594,6 +594,27 @@ class AlasAdminUiContractTests(unittest.TestCase):
         self.assertIn("WebSocket 模式暂不支持", self.script)
         self.assertIn("配置 JSON", self.script)
 
+    def test_alas_pending_status_labels_and_buttons_are_declared(self):
+        """前端声明 WebSocket pending 状态文案、按钮和禁用条件。"""
+        combined = self.script + self.catalog
+        for token in (
+            "admin.status.starting",
+            "admin.status.stopping",
+            '"idle": "已停止"',
+            '"degraded": "状态受限"',
+            '"paused": "已暂停"',
+            '"starting": "启动中"',
+            '"stopping": "停止中"',
+            '"starting_alas": "启动中..."',
+            '"stopping_alas": "停止中..."',
+            '"reading_alas": "读取中..."',
+            '"retry_start": "重试启动 ALAS"',
+        ):
+            self.assertIn(token, combined)
+        self.assertIn("statusValue==='starting'", self.script)
+        self.assertIn("statusValue==='stopping'", self.script)
+        self.assertIn("statusValue==='disconnected'", self.script)
+
 
 if __name__ == "__main__":
     unittest.main()

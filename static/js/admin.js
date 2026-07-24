@@ -32,7 +32,7 @@ const USER_PAGE_SIZE = 20;
 const USER_EXPIRY_REFRESH_INTERVAL = 30000;
 const DEVICE_STATUS_POLL_INTERVAL = 5000;
 const OVERVIEW_REFRESH_INTERVAL = 60000;
-const STATUS_LABELS = {running:'admin.status.running', healthy:'admin.status.healthy', starting:'admin.status.starting', stopped:'admin.status.stopped', idle:'admin.status.idle', error:'admin.status.error', disabled:'admin.status.disabled', disconnected:'admin.status.disconnected', unknown:'admin.status.unknown', unbound:'admin.status.unbound'};
+const STATUS_LABELS = {running:'admin.status.running', healthy:'admin.status.healthy', starting:'admin.status.starting', stopping:'admin.status.stopping', stopped:'admin.status.stopped', idle:'admin.status.idle', error:'admin.status.error', disabled:'admin.status.disabled', disconnected:'admin.status.disconnected', unknown:'admin.status.unknown', unbound:'admin.status.unbound', degraded:'admin.status.degraded', paused:'admin.status.paused'};
 const ADB_STATUS_META = Object.freeze({
   online:{label:'admin.adb.online',tone:'ok'},
   offline:{label:'admin.adb.offline',tone:'danger'},
@@ -1563,8 +1563,16 @@ function renderAlasConfigDetail(){
   else $('alasImpactNote').textContent=adminT('admin.alas_ui.impact_current');
   const mode=alasBackendMode();
   const statusValue=String(status.status || '');
-  $('toggleAlas').disabled=!config || !settings.enabled || (mode==='overlay' && !settings.token_set) || (mode==='websocket' && !alasRuntimeUrlConfigured(settings)) || loadingCurrent || statusValue==='scanning';
-  $('toggleAlas').textContent=adminT(statusMatches && status.status==='running'?'admin.alas_ui.stop':statusMatches && status.status==='error'?'admin.alas_ui.restart':'admin.alas_ui.start');
+  const pendingStatus=statusValue==='starting' || statusValue==='stopping';
+  const unavailableStatus=statusValue==='scanning' || statusValue==='disconnected';
+  $('toggleAlas').disabled=!config || !settings.enabled || (mode==='overlay' && !settings.token_set) || (mode==='websocket' && !alasRuntimeUrlConfigured(settings)) || loadingCurrent || pendingStatus || unavailableStatus;
+  let toggleLabel='admin.alas_ui.start';
+  if(statusMatches && statusValue==='running') toggleLabel='admin.alas_ui.stop';
+  else if(statusMatches && statusValue==='error') toggleLabel='admin.alas_ui.retry_start';
+  else if(statusMatches && statusValue==='starting') toggleLabel='admin.alas_ui.starting_alas';
+  else if(statusMatches && statusValue==='stopping') toggleLabel='admin.alas_ui.stopping_alas';
+  else if(statusMatches && statusValue==='scanning') toggleLabel='admin.alas_ui.reading_alas';
+  $('toggleAlas').textContent=adminT(toggleLabel);
   $('openConfigEditor').disabled=!config;
   $('alasOpenCurrent').href=config?`/alas/embed/?config=${encodeURIComponent(config)}`:'/alas/embed/';
   $('alasOpenCurrent').setAttribute('aria-disabled',String(!config));
