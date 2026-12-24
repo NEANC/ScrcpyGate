@@ -13,6 +13,7 @@ import (
 )
 
 type Event struct {
+	Kind, Decision, Country                                                 string
 	flush                                                                   chan struct{}
 	User, Role, Action, Target, Reason, IP, Agent, Method, Route, RequestID string
 	Status                                                                  int
@@ -68,21 +69,35 @@ func (l *Log) append(e Event) error {
 		e.Role = "anonymous"
 	}
 	var access bool
-	if e.Route != "" {
+	if e.Route != "" || e.Kind != "" {
 		if err = tx.QueryRow("SELECT coalesce((SELECT value FROM settings WHERE key='access_log_enabled'),'true')!='false'").Scan(&access); err != nil {
 			return err
 		}
 	}
 	if access {
+		if e.Decision == "" {
+			e.Decision = "allow"
+		}
+		if e.Kind == "" {
+			e.Kind = "api"
+			if e.Method == "WS" {
+				e.Kind = "websocket"
+			}
+		}
+		identity := e.Role
+		if identity == "user" {
+			identity = "account"
+		}
 		version := 4
 		if strings.Contains(e.IP, ":") {
 			version = 6
 		}
-		if _, err = tx.Exec(`INSERT INTO access_records(ts,source_ip,ip_version,identity,account,method,route_template,status,duration_ms,request_id,user_agent) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, now, e.IP, version, e.Role, e.User, e.Method, e.Route, e.Status, e.Duration, e.RequestID, e.Agent); err != nil {
+		if _, err = tx.Exec(`INSERT INTO access_records(ts,source_ip,ip_version,identity,account,method,route_template,status,duration_ms,request_id,user_agent,decision,kind,country,path_sample) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, now, e.IP, version, identity, e.User, e.Method, e.Route, e.Status, e.Duration, e.RequestID, e.Agent, e.Decision, e.Kind, e.Country, e.Route); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(`INSERT INTO access_ip_summary(bucket_ts,source_ip,first_seen_ts,last_seen_ts,requests,errors_4xx,errors_5xx)
- VALUES(?,?,?,?,1,?,?) ON CONFLICT(bucket_ts,source_ip) DO UPDATE SET last_seen_ts=excluded.last_seen_ts, requests=requests+1,errors_4xx=errors_4xx+excluded.errors_4xx,errors_5xx=errors_5xx+excluded.errors_5xx`, now-now%3600, e.IP, now, now, e.Status/100 == 4, e.Status >= 500); err != nil {
+		if _, err = tx.Exec(`INSERT INTO access_ip_summary(bucket_ts,source_ip,first_seen_ts,last_seen_ts,requests,errors_4xx,errors_5xx,denied_ban,denied_geo,observe_geo,country)
+ VALUES(?,?,?,?,1,?,?,?,?,?,?) ON CONFLICT(bucket_ts,source_ip) DO UPDATE SET last_seen_ts=excluded.last_seen_ts, requests=requests+1,errors_4xx=errors_4xx+excluded.errors_4xx,errors_5xx=errors_5xx+excluded.errors_5xx,
+ denied_ban=denied_ban+excluded.denied_ban,denied_geo=denied_geo+excluded.denied_geo,observe_geo=observe_geo+excluded.observe_geo,country=excluded.country`, now-now%3600, e.IP, now, now, e.Status/100 == 4, e.Status >= 500, e.Decision == "deny_ban", e.Decision == "deny_geo", e.Decision == "observe_geo", e.Country); err != nil {
 			return err
 		}
 	}
@@ -140,6 +155,9 @@ func Maintain(s *storage.Store, now time.Time) error {
 		if _, e = tx.Exec("DELETE FROM access_records WHERE ts<?; DELETE FROM access_ip_summary WHERE last_seen_ts<?", cutoff, cutoff); e != nil {
 			return e
 		}
+	}
+	if _, e = tx.Exec("DELETE FROM access_records WHERE id<=(SELECT id FROM access_records ORDER BY id DESC LIMIT 1 OFFSET 200000)"); e != nil {
+		return e
 	}
 	if days > 0 {
 		var id int64

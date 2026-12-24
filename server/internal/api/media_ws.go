@@ -82,7 +82,7 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 	} else {
 		c.SetReadLimit(192 << 10)
 	}
-	p := &page{user: u.Name, hash: u.Hash, device: d.ID, control: control, notices: make(chan M, 16), revoked: make(chan struct{})}
+	p := &page{ip: u.ip, user: u.Name, hash: u.Hash, device: d.ID, control: control, notices: make(chan M, 16), revoked: make(chan struct{})}
 	if !s.live.register(p) {
 		return
 	}

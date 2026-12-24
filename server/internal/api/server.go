@@ -121,6 +121,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Use(s.authorize)
 		s.mirrorRoutes(r)
 		s.adminReports(r)
+		s.accessRoutes(r)
 		r.Post("/api/admin/alas/auto-bind", s.alasMatches)
 		r.Get("/api/admin/alas/config-matches", s.alasMatches)
 		r.Get("/api/alas/config-fields", s.configFields)
@@ -372,10 +373,12 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 			return
 		}
 		if banned {
+			s.deniedAccess(r, ip.String(), 403, "deny_ban")
 			fail(w, 403, "ip_banned")
 			return
 		}
 		if status := s.geo(ip); status != 0 {
+			s.deniedAccess(r, ip.String(), status, map[bool]string{true: "db_unavailable", false: "deny_geo"}[status == 503])
 			fail(w, status, "geo_access_denied")
 			return
 		}
@@ -413,7 +416,7 @@ func (s *Server) boundary(next http.Handler) http.Handler {
         AND EXISTS(SELECT 1 FROM users u WHERE u.username=sessions.username AND u.enabled=1)`, idle, idle, u.Hash)
 		}
 		if s.events != nil {
-			s.events.Write(audit.Event{User: u.Name, Role: u.Role, Action: u.action, Reason: u.reason, IP: u.ip, Agent: clip(r.UserAgent(), 256), Route: chi.RouteContext(r.Context()).RoutePattern(), Method: r.Method, Status: rw.Status(), Duration: time.Since(started).Milliseconds()})
+			s.events.Write(audit.Event{Kind: accessKind(r.URL.Path, r), User: u.Name, Role: u.Role, Action: u.action, Reason: u.reason, IP: u.ip, Agent: clip(r.UserAgent(), 256), Route: chi.RouteContext(r.Context()).RoutePattern(), Method: r.Method, Status: rw.Status(), Duration: time.Since(started).Milliseconds()})
 		}
 	})
 }

@@ -12,10 +12,10 @@ import (
 )
 
 type page struct {
-	user, hash, device string
-	control, panel     bool
-	notices            chan M
-	revoked            chan struct{}
+	user, hash, device, ip string
+	control, panel         bool
+	notices                chan M
+	revoked                chan struct{}
 }
 type hub struct {
 	mu       sync.Mutex
@@ -114,7 +114,7 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) {
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(4096)
-	p := &page{user: u.Name, hash: u.Hash, notices: make(chan M, 16), revoked: make(chan struct{})}
+	p := &page{ip: u.ip, user: u.Name, hash: u.Hash, notices: make(chan M, 16), revoked: make(chan struct{})}
 	if !s.live.register(p) {
 		return
 	}

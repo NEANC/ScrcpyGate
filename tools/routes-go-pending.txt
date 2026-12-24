@@ -8,15 +8,6 @@ OPTIONS /alas/embed/proxy
 PATCH /alas/embed/proxy
 POST /alas/embed/proxy
 PUT /alas/embed/proxy
-GET /api/admin/access/summary
-GET /api/admin/access/records
-POST /api/admin/access/export
-GET /api/admin/access/status
-GET /api/admin/access/hints
-GET /api/admin/ip-bans
-POST /api/admin/ip-bans
-DELETE /api/admin/ip-bans/{ip}
-GET /api/admin/ip-bans/{ip}/events
 GET /api/admin/geo/status
 PUT /api/admin/geo/credentials
 DELETE /api/admin/geo/credentials
