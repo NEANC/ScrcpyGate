@@ -1,0 +1,203 @@
+package mirror
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
+	"io"
+	"net"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Options struct {
+	Profile  string `json:"profile"`
+	Bitrate  int    `json:"video_bit_rate"`
+	Size     int    `json:"max_size"`
+	FPS      int    `json:"max_fps"`
+	Mode     string `json:"scrcpy_stream_mode"`
+	Adaptive bool   `json:"adaptive"`
+	Auto     bool   `json:"-"`
+}
+type Source struct {
+	Video, Control net.Conn
+	Version        string
+	Options        Options
+	Close          func()
+	writer         sync.Mutex
+}
+
+// Send keeps control messages and encoder rate commands on whole-message boundaries.
+func (s *Source) Send(payload []byte) error {
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	if e := s.Control.SetWriteDeadline(time.Now().Add(time.Second)); e != nil {
+		return e
+	}
+	_, e := s.Control.Write(ControlWire(payload, s.Version))
+	return e
+}
+
+// serverArgs builds only validated flags. Neither addresses nor user strings are embedded in Android shell code.
+func serverArgs(c *config.Config, version, jar, scid, encoder, mode, address string, o Options) []string {
+	interval := max(1, c.Int("SCRCPY_I_FRAME_INTERVAL", 1))
+	options := fmt.Sprintf("i-frame-interval=%d", interval)
+	if address != "" && address == c.String("SCRCPY_RK_SHORT_GOP_TARGET", "") && version == "5.1" && encoder == "OMX.rk.video_encoder.avc" && o.Mode == "raw" && o.FPS == 30 && interval == 1 {
+		options = "i-frame-interval:float=0.5,frame-rate=30"
+	}
+	switch mode {
+	case "cbr":
+		options += ",bitrate-mode=2"
+	case "vbr":
+		options += ",bitrate-mode=1"
+	}
+	if c.Bool("SCRCPY_LOW_LATENCY_ENCODER_HINTS", true) {
+		options += ",priority=0,latency=1"
+	}
+	level := strings.ToUpper(c.String("SCRCPY_SERVER_LOG_LEVEL", "VERBOSE"))
+	if !slices.Contains([]string{"VERBOSE", "DEBUG", "INFO", "WARN", "ERROR"}, level) {
+		level = "INFO"
+	}
+	args := []string{"shell", "CLASSPATH=" + jar, "app_process", "/", "com.genymobile.scrcpy.Server", version, "scid=" + scid, "tunnel_forward=true", "log_level=" + level, "video_bit_rate=" + strconv.Itoa(o.Bitrate), "video_codec=h264", "video_codec_options=" + options, "audio=false", "clipboard_autosync=false"}
+	if encoder != "" {
+		args = append(args, "video_encoder="+encoder)
+	}
+	if o.Mode != "protocol" {
+		args = append(args, "send_device_meta=false", "send_frame_meta="+strconv.FormatBool(o.Mode == "raw"))
+		if version == "5.1" {
+			args = append(args, "send_stream_meta=false")
+		} else {
+			args = append(args, "send_codec_meta=false")
+		}
+	}
+	if o.Size > 0 {
+		args = append(args, "max_size="+strconv.Itoa(o.Size))
+	}
+	if o.FPS > 0 {
+		args = append(args, "max_fps="+strconv.Itoa(o.FPS))
+	}
+	return args
+}
+
+// dialForward waits for scrcpy's first channel acknowledgement before opening the control channel.
+func dialForward(ctx context.Context, port int, video bool) (net.Conn, error) {
+	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	for ctx.Err() == nil {
+		conn, e := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", address)
+		if e == nil {
+			if !video {
+				return conn, nil
+			}
+			conn.SetReadDeadline(time.Now().Add(time.Second))
+			var b [1]byte
+			if _, e = io.ReadFull(conn, b[:]); e == nil && b[0] == 0 {
+				conn.SetReadDeadline(time.Time{})
+				return conn, nil
+			}
+			conn.Close()
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(40 * time.Millisecond):
+		}
+	}
+	return nil, ctx.Err()
+}
+
+// Open retries a failed vendor encoder once with Android's default encoder.
+func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d device.Device, codec *device.Codec, opts Options) (*Source, error) {
+	version := c.String("SCRCPY_SERVER_VERSION", "3.1")
+	if version != "3.1" && version != "5.1" || !device.Valid(d.Address, "") {
+		return nil, errors.New("invalid scrcpy target")
+	}
+	name, bitrate, mode := codec.Resolve(opts.Bitrate, c.String("SCRCPY_BITRATE_MODE", "auto"))
+	opts.Bitrate = bitrate
+	if opts.Auto {
+		opts.Bitrate = min(opts.Bitrate, max(100000, c.Int("SG_AUTO_UPLINK_MBPS", 10)*800000))
+	}
+	o := opts
+	if name != "" {
+		o.Size, o.FPS = codec.Limits(opts.Size, opts.FPS, false)
+	}
+	src, e := startADB(ctx, c, root, adb, d, version, name, mode, o)
+	if e != nil && name != "" && ctx.Err() == nil {
+		o.Size, o.FPS = codec.Limits(opts.Size, opts.FPS, true)
+		return startADB(ctx, c, root, adb, d, version, "", "auto", o)
+	}
+	return src, e
+}
+
+// startADB owns a unique remote JAR, abstract socket, forward and process for one capture.
+func startADB(parent context.Context, c *config.Config, root string, adb device.ADB, d device.Device, version, encoder, mode string, o Options) (*Source, error) {
+	var id [4]byte
+	rand.Read(id[:])
+	id[0] &= 0x7f
+	scid := hex.EncodeToString(id[:])
+	remote := "/data/local/tmp/scrcpygate-server-" + scid + ".jar"
+	file := "scrcpy-server"
+	if version == "5.1" {
+		file += "-v5.1"
+	}
+	if o.Auto {
+		file = "scrcpy-server-auto-" + version
+	}
+	ctx, cancel := context.WithCancel(parent)
+	var video, control net.Conn
+	var remove func()
+	var workers sync.WaitGroup
+	stop := sync.OnceFunc(func() {
+		cancel()
+		if video != nil {
+			video.Close()
+		}
+		if control != nil {
+			control.Close()
+		}
+		workers.Wait()
+		if remove != nil {
+			remove()
+		}
+		adb.Command(context.Background(), d.Address, 2*time.Second, "shell", "rm", "-f", remote)
+	})
+	ready := false
+	defer func() {
+		if !ready {
+			stop()
+		}
+	}()
+	if _, e := adb.Command(ctx, d.Address, 15*time.Second, "push", filepath.Join(root, file), remote); e != nil {
+		return nil, e
+	}
+	port, cleanup, e := adb.Forward(ctx, d.Address, "scrcpy_"+scid)
+	if e != nil {
+		return nil, e
+	}
+	remove = cleanup
+	args := append([]string{"-s", d.Address}, serverArgs(c, version, remote, scid, encoder, mode, d.Address, o)...)
+	workers.Go(func() { defer cancel(); adb.Run(ctx, args...) })
+	handshake, done := context.WithTimeout(ctx, time.Duration(max(1, c.Int("SCRCPY_SOCKET_READY_TIMEOUT", 8)))*time.Second)
+	defer done()
+	if video, e = dialForward(handshake, port, true); e != nil {
+		return nil, e
+	}
+	if control, e = dialForward(handshake, port, false); e != nil {
+		return nil, e
+	}
+	if e = ctx.Err(); e != nil {
+		return nil, e
+	}
+	workers.Go(func() { <-ctx.Done(); video.Close(); control.Close() })
+	// The control channel may reach EOF before the last buffered video frames.
+	workers.Go(func() { io.Copy(io.Discard, control) })
+	ready = true
+	return &Source{Video: video, Control: control, Version: version, Options: o, Close: stop}, nil
+}
