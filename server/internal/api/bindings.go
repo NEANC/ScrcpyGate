@@ -270,6 +270,15 @@ func (s *Server) permissions(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "permissions unavailable")
 		return
 	}
+	devices, e := s.deviceList(current(r), true)
+	if e != nil {
+		fail(w, 503, "devices unavailable")
+		return
+	}
+	data["devices"] = devices
+	if r.Method == "PUT" {
+		data["ok"] = true
+	}
 	data["permissions"] = items
 	reply(w, 200, data)
 }

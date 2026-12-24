@@ -9,6 +9,7 @@ import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/audit"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/auth"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/web"
 	"github.com/go-chi/chi/v5"
@@ -35,6 +36,7 @@ type Server struct {
 	guard     *auth.Guard
 	cookie    string
 	root      string
+	devices   *device.Manager
 	alasWrite sync.Mutex
 	live      hub
 }
@@ -59,6 +61,8 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		s.cookie = "__Host-wsid"
 	}
 	s.live.init()
+	s.devices = device.New(db, c, root)
+	s.devices.OnChange = s.deviceChange
 	s.Use(s.boundary)
 	for _, path := range []string{"/healthz", "/api/access-status", "/alas/access-status"} {
 		s.Get(path, func(w http.ResponseWriter, r *http.Request) { reply(w, 200, M{"ok": true}) })
@@ -111,6 +115,15 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Get("/api/admin/alas/permissions", s.alasPermissions)
 		r.Put("/api/admin/alas/permissions", s.alasPermissions)
 		r.Get("/api/admin/permissions", s.permissions)
+		r.Put("/api/admin/permissions", s.setPermission)
+		r.Get("/api/devices", s.listDevices)
+		r.Get("/api/admin/devices", s.listDevices)
+		r.Put("/api/admin/devices", s.saveDevice)
+		r.Delete("/api/admin/devices/{device_id}", s.removeDevice)
+		r.Get("/api/admin/adb/status", s.adbStatus)
+		r.Post("/api/admin/devices/{device_id}/adb/reconnect", s.adbStatus)
+		r.Post("/api/admin/devices/{device_id}/adb/test", s.adbStatus)
+		r.Get("/api/devices/{device_id}/metrics", s.metrics)
 		r.Get("/api/alas/configs", s.workbenchAlas)
 		r.Get("/api/alas/status", s.workbenchAlas)
 		r.Get("/api/alas/exit-guard", s.exitGuard)
