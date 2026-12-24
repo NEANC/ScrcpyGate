@@ -50,7 +50,7 @@ ROOT_FILES = (
     "rtc/media.go",
     "scrcpy.py",
 )
-ROOT_DIRECTORIES = ("app", "static", "adb/linux", "server")
+ROOT_DIRECTORIES = ("app", "static", "adb/linux", "server", "workers/onepush")
 SKIPPED_NAMES = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
 FORBIDDEN_NAMES = {
     ".geo-credentials.json",

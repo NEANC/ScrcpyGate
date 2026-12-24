@@ -10,6 +10,7 @@ import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/api"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/audit"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/notification"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"log/slog"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -182,6 +184,24 @@ func serve(s *storage.Store, c *config.Config) error {
 		return errors.New("invalid server port")
 	}
 	srv := &http.Server{Addr: net.JoinHostPort(c.String("WEB_SCRCPY_INTERNAL_BIND", c.String("WEB_SCRCPY_BIND", "127.0.0.1")), strconv.Itoa(port)), Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer stop()
+	q := notification.Queue{DB: s, Root: c.String("SCRCPYGATE_ROOT", ".")}
+	workers.Go(func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				if e := q.Tick(ctx, now.Unix()); e != nil && ctx.Err() == nil {
+					slog.Error("notification queue unavailable")
+				}
+			}
+		}
+	})
 	result := make(chan error, 1)
 	go func() { result <- srv.ListenAndServe() }()
 	ticker := time.NewTicker(time.Hour)

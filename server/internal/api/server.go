@@ -79,6 +79,10 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s.Group(func(r chi.Router) {
 		r.Use(s.authorize)
 		r.Get("/api/me", s.me)
+		r.Get("/api/admin/push", s.push)
+		r.Put("/api/admin/push", s.push)
+		r.Post("/api/admin/push/test", s.pushTest)
+		r.Get("/api/admin/push/deliveries", s.deliveries)
 		r.Post("/api/auth/logout", s.logout)
 		r.Post("/logout", s.logout)
 		r.Put("/api/account/password", s.password)

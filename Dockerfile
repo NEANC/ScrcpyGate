@@ -59,6 +59,7 @@ COPY --from=rtc-build /src/build/rtc/ /app/bin/
 COPY --from=rtc-build /src/alas-runtime.zip /app/build/alas-runtime.zip
 COPY --from=rtc-build /licenses/ /app/licenses/rtc/
 COPY app/ app/
+COPY workers/onepush/ workers/onepush/
 COPY static/ static/
 COPY LICENSE THIRD_PARTY.md VERSION ./
 COPY adb_manager.py scrcpy.py scrcpy-server scrcpy-server-v5.1 scrcpy-server-auto-3.1 scrcpy-server-auto-5.1 docker-entrypoint.sh ./
