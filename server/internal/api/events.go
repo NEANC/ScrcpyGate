@@ -13,7 +13,7 @@ import (
 
 type page struct {
 	user, hash, device string
-	control            bool
+	control, panel     bool
 	notices            chan M
 	revoked            chan struct{}
 }

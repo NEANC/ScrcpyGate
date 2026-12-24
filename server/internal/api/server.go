@@ -118,6 +118,12 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 			r.Put(route, s.panelCatalog)
 		}
 		r.Get("/api/me", s.me)
+		r.Get("/api/admin/users", s.users)
+		r.Put("/api/admin/users", s.users)
+		r.Delete("/api/admin/users/{username}", s.users)
+		r.Post("/api/admin/users/{username}/password-reminder", s.users)
+		r.Get("/api/notifications", s.inbox)
+		r.Post("/api/notifications/read", s.inbox)
 		r.Get("/api/security/sessions", s.loginSessions)
 		r.Delete("/api/security/sessions/{session_id}", s.loginSessions)
 		r.Post("/api/security/sessions/revoke-others", s.loginSessions)
@@ -147,6 +153,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Put("/api/admin/alas/permissions", s.alasPermissions)
 		r.Get("/api/admin/permissions", s.permissions)
 		r.Put("/api/admin/permissions", s.setPermission)
+		r.Put("/api/admin/users/{username}/permissions", s.permissionMatrix)
 		r.Get("/api/devices", s.listDevices)
 		r.Get("/api/workbench/snapshot", s.workbench)
 		r.Get("/api/video/preferences", s.quality)
@@ -445,7 +452,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			fail(w, 403, "password_change_required")
 			return
 		}
-		if strings.HasPrefix(path, "/api/admin/") && u.Role != "admin" {
+		if strings.HasPrefix(path, "/api/admin/") && (u.Role != "admin" || !u.Active()) {
 			fail(w, 403, "admin required")
 			return
 		}

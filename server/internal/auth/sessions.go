@@ -115,10 +115,22 @@ func (g *Guard) Login(c *config.Config, name, password, ip, agent, device, previ
 	return sid, age, tx.Commit()
 }
 
+// ValidPassword applies the same length and common-password rules to user and administrator writes.
+func ValidPassword(name, next string, minimum int) bool {
+	if minimum < 1 || minimum > 256 {
+		minimum = 12
+	}
+	switch strings.ToLower(next) {
+	case "admin", "admin123", "password", "password123", "123456", "12345678", "qwerty123":
+		return false
+	}
+	return len([]rune(next)) >= minimum && !strings.EqualFold(next, name)
+}
+
 // Change verifies the current password, revokes other sessions and rotates the active cookie.
-func (g *Guard) Change(u Session, current, next string) (string, int64, error) {
+func (g *Guard) Change(u Session, current, next string, minimum int) (string, int64, error) {
 	var old string
-	if len([]rune(next)) < 12 || strings.EqualFold(next, u.Name) || current == next {
+	if !ValidPassword(u.Name, next, minimum) || current == next {
 		return "", 0, errors.New("invalid new password")
 	}
 	if e := g.db.QueryRow("SELECT password_hash FROM users WHERE username=?", u.Name).Scan(&old); e != nil || !storage.CheckPassword(current, old) {

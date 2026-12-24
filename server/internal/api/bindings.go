@@ -249,6 +249,11 @@ func (s *Server) permissions(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "permissions unavailable")
 		return
 	}
+	s.permissionRows(w, r, data)
+}
+
+// permissionRows adds the effective device permissions to either management response.
+func (s *Server) permissionRows(w http.ResponseWriter, r *http.Request, data M) {
 	rows, e := s.db.Query(`SELECT u.username,d.id,p.username IS NOT NULL,coalesce(p.can_view,0),coalesce(p.can_control,0),d.enabled,
  (u.enabled=1 AND (u.expires_at IS NULL OR u.expires_at>?)) FROM users u CROSS JOIN devices d LEFT JOIN user_devices p ON p.username=u.username AND p.device_id=d.id
  WHERE u.role<>'admin' ORDER BY u.username,d.name`, time.Now().Unix())

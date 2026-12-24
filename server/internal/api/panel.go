@@ -262,7 +262,7 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 // panelSocket processes both directions on one event loop so callback registration precedes invocation.
 func (s *Server) panelSocket(w http.ResponseWriter, r *http.Request, p *alas.Panel, id string, client *http.Client, endpoint string, runtime runtimeSettings, valid func() bool) {
 	u := current(r)
-	reg := &page{user: u.Name, hash: u.Hash, device: id, revoked: make(chan struct{})}
+	reg := &page{panel: true, user: u.Name, hash: u.Hash, device: id, revoked: make(chan struct{})}
 	if id == "" {
 		reg.device = "@panel"
 	}

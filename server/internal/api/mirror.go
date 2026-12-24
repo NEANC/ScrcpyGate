@@ -85,12 +85,18 @@ func (h *hub) revokeMedia(device, user string, controlOnly bool) {
 
 // refreshMedia promptly revokes automatic grants that vanished on an ALAS reassignment.
 func (s *Server) refreshMedia(user string) {
+	s.gateway.revoke(user)
 	h := &s.live
 	h.mu.Lock()
 	devices := map[string]bool{}
 	for p, active := range h.pages {
 		if active && p.user == user && p.device != "" {
-			devices[p.device] = true
+			if p.panel {
+				h.pages[p] = false
+				close(p.revoked)
+			} else {
+				devices[p.device] = true
+			}
 		}
 	}
 	h.mu.Unlock()

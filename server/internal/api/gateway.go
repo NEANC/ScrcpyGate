@@ -96,6 +96,19 @@ func (g *gateway) lookup(secret string, ticket bool) (handoff, bool) {
 	return v, ok && time.Now().Before(v.expires)
 }
 
+// revoke invalidates tickets as well as previously exchanged per-tab credentials.
+func (g *gateway) revoke(user string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, m := range []map[string]handoff{g.tickets, g.logins} {
+		for k, v := range m {
+			if v.user == user {
+				delete(m, k)
+			}
+		}
+	}
+}
+
 // restoreGateway rechecks the source session and role on every gateway request.
 func (s *Server) restoreGateway(u *request, v handoff) bool {
 	login, e := s.guard.SessionHash(v.hash)

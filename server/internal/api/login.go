@@ -192,7 +192,7 @@ func (s *Server) password(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := current(r)
-	sid, n, e := s.guard.Change(u.Session, m["current_password"], m["new_password"])
+	sid, n, e := s.guard.Change(u.Session, m["current_password"], m["new_password"], s.cfg.Int("MIN_PASSWORD_LENGTH", 12))
 	if e != nil {
 		fail(w, 400, "password change failed")
 		return

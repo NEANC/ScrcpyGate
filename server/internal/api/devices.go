@@ -328,6 +328,9 @@ func (s *Server) setPermission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if role != "admin" && (!grant || !p.Control) {
+		if !grant {
+			s.gateway.revoke(p.User)
+		}
 		s.live.revokeMedia(id, p.User, grant)
 	}
 	current(r).action = "permission_set"
