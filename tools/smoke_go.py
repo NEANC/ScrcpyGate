@@ -48,11 +48,15 @@ def check(port, password):
     assert headers["X-CSRF-Token"].encode() in request("/admin")
     assert json.loads(request("/api/admin/dashboard/snapshot"))["user"]["is_admin"]
     assert json.loads(request("/api/admin/login-guard"))["pow_provider"] == "builtin"
+    assert "settings" in json.loads(request("/api/admin/settings"))
+    assert "database" in json.loads(request("/api/admin/geo/status"))
+    assert "entries" in json.loads(request("/api/admin/runtime-logs"))
+    assert "snapshot" in json.loads(request("/api/admin/logs/storage"))
     bundle = request("/api/admin/alas/runtime-package", {})
     with zipfile.ZipFile(io.BytesIO(bundle)) as z:
         assert z.testzip() is None and any(name.endswith("sitecustomize.py") for name in z.namelist())
     request("/api/auth/logout", {})
-    print("Go preview OK: health, login, admin, PoW, offline ALAS package, logout")
+    print("Go preview OK: health, login, admin, PoW, settings, GeoIP, logs, offline ALAS package, logout")
 
 
 def main():

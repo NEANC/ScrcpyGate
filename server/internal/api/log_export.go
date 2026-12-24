@@ -143,6 +143,9 @@ func (s *Server) logArchive(ctx context.Context, dest io.Writer, runtimeOnly boo
 
 // exportLogs completes the archive before streaming JSON so failed builds never return a partial ZIP.
 func (s *Server) exportLogs(w http.ResponseWriter, r *http.Request) {
+	if !downloadReady(w, r) {
+		return
+	}
 	only, _ := strconv.ParseBool(r.URL.Query().Get("runtime_only"))
 	if !s.logs.exporting.TryLock() {
 		fail(w, 409, "export_busy")

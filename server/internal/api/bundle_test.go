@@ -32,7 +32,13 @@ func TestPackage(t *testing.T) {
 	if w := call(s, "POST", path, "", sid, ""); w.Code != 400 {
 		t.Fatal("csrf", w.Code)
 	}
-	w := call(s, "POST", path, "", sid, u.CSRF)
+	w := call(s, "POST", path, "{}", sid, u.CSRF)
+	if w.Header().Get("Content-Length") != fmt.Sprint(w.Body.Len()) {
+		t.Fatal("missing ZIP length")
+	}
+	if extra := call(s, "POST", path, strings.Repeat(" ", 65537), sid, u.CSRF); extra.Code != 413 {
+		t.Fatal("excess input", extra.Code)
+	}
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
 	}
