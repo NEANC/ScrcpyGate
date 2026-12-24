@@ -26,6 +26,49 @@ COPY server/internal/alas/package.go internal/alas/
 COPY server/internal/alas/bundle/ internal/alas/bundle/
 RUN GOPROXY=off go run ./cmd/alas-package > /src/alas-runtime.zip
 
+FROM rtc-build AS go-build
+RUN go mod download && go mod verify
+COPY server/cmd/scrcpygate/ cmd/scrcpygate/
+COPY server/internal/ internal/
+RUN set -eu; \
+    export CGO_ENABLED=0 GOOS=linux GOARCH="$TARGETARCH"; \
+    go build -mod=readonly -trimpath -ldflags="-s -w" -o /src/scrcpygate ./cmd/scrcpygate; \
+    go list -mod=readonly -deps -f '{{with .Module}}{{if not .Main}}{{.Dir}}{{end}}{{end}}' ./cmd/scrcpygate > /tmp/go-modules; \
+    modcache=$(go env GOMODCACHE); \
+    mkdir /go-licenses; \
+    sort -u /tmp/go-modules | while read -r dir; do \
+      [ -n "$dir" ] || continue; \
+      name=$(echo "${dir#"$modcache"/}" | tr / _); \
+      mkdir "/go-licenses/$name"; \
+      cp "$dir"/LICENSE* "/go-licenses/$name/"; \
+    done
+
+FROM ${PYTHON_IMAGE} AS go-preview
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    WEB_SCRCPY_INTERNAL_BIND=0.0.0.0 \
+    WEB_SCRCPY_DATA_DIR=/app/data \
+    HOME=/app/data
+RUN apk add --no-cache android-tools libstdc++ curl && \
+    addgroup -S app && adduser -S -G app app && mkdir /app/data && chown app:app /app/data
+COPY workers/onepush/requirements.txt workers/onepush/
+RUN python -m pip install --no-cache-dir -r workers/onepush/requirements.txt
+COPY --from=go-build /src/scrcpygate /app/bin/scrcpygate
+COPY --from=go-build /go-licenses/ /app/licenses/server/
+COPY --from=rtc-build /src/build/rtc/ /app/bin/
+COPY --from=rtc-build /licenses/ /app/licenses/rtc/
+COPY --from=rtc-build /src/alas-runtime.zip /app/build/alas-runtime.zip
+COPY app/__init__.py app/alas_network.py app/alas_response.py app/
+COPY workers/onepush/ workers/onepush/
+COPY static/ static/
+COPY LICENSE THIRD_PARTY.md VERSION scrcpy-server scrcpy-server-v5.1 scrcpy-server-auto-3.1 scrcpy-server-auto-5.1 ./
+USER app
+EXPOSE 5000/tcp 5001/udp
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD curl -fsS "http://127.0.0.1:${WEB_SCRCPY_INTERNAL_PORT:-${WEB_SCRCPY_PORT:-5000}}/healthz" || exit 1
+ENTRYPOINT ["/app/bin/scrcpygate"]
+CMD ["serve"]
+
 FROM ${PYTHON_IMAGE}
 
 # Local builds use VERSION; CI supplies a validated release/development version.

@@ -1,0 +1,81 @@
+name: Go preview checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'server/**'
+      - 'rtc/**'
+      - 'workers/**'
+      - 'static/**'
+      - 'app/**'
+      - 'tools/**'
+      - 'Dockerfile'
+      - '.github/workflows/Go-preview.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  interoperability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: |
+            server/go.sum
+            rtc/go.sum
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test Go, Python and the existing browser contracts
+        env:
+          SG_PYTHON_INTEROP: '1'
+          SG_RTC_INTEROP: '1'
+          WEB_SCRCPY_DATA_DIR: ${{ runner.temp }}/sg-go-tests
+          SG_BUNDLE_ZIP: ${{ runner.temp }}/alas-runtime.zip
+        run: |
+          python -m pip install -r requirements-dev.txt
+          mkdir -p "$WEB_SCRCPY_DATA_DIR"
+          python -m tools.export_panel --check
+          python -m tools.export_runtime --check
+          go -C server run ./cmd/alas-package > "$SG_BUNDLE_ZIP"
+          python -m unittest discover -s tools -p 'check_*.py'
+          node --test tools/check_*.js
+          for module in server rtc; do
+            go -C "$module" mod download
+            go -C "$module" mod verify
+            go -C "$module" test -mod=readonly -race -count=1 -cover ./...
+            go -C "$module" vet -mod=readonly ./...
+          done
+  container:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and exercise the isolated preview
+        run: |
+          docker build --target go-preview -t sg-go-preview .
+          export PREVIEW_TEST_PASSWORD="$(openssl rand -hex 24)"
+          export INITIAL_ADMIN_PASSWORD="$PREVIEW_TEST_PASSWORD"
+          docker run -d --name preview --env INITIAL_ADMIN_PASSWORD -p 127.0.0.1:15000:5000 sg-go-preview
+          trap 'docker rm -f preview' EXIT
+          python3 -m tools.smoke_go --container-port 15000
+          docker exec preview python -c 'import os, onepush, workers.onepush.sender; assert os.geteuid() != 0'
+          docker exec preview test -x /app/bin/sg-bridge
+          docker exec preview test -s /app/build/alas-runtime.zip

@@ -22,6 +22,8 @@ ScrcpyGate is a self-hosted [scrcpy](https://github.com/Genymobile/scrcpy) gatew
 
 *Captured from a running ScrcpyGate instance with simulated devices and test video. The displayed performance figures are illustrative.*
 
+[Isolated Go preview and rollback](server/PREVIEW.md) · The default deployment remains unchanged.
+
 ## Quick start
 
 Use a Linux host that can reach your Android devices. Install Git, Docker Engine and Docker Compose plugin 2.24.0 or later, then run the installer.

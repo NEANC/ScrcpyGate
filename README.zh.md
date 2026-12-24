@@ -22,6 +22,8 @@ ScrcpyGate 是基于 [scrcpy](https://github.com/Genymobile/scrcpy) 的自托管
 
 *本页截图来自实际运行的 ScrcpyGate。设备和视频流均为模拟数据，画面中的性能数值仅供演示。*
 
+[Go 隔离预览及回退说明](server/PREVIEW.md) · 默认部署入口保持不变。
+
 ## 快速开始
 
 准备好 Git、Docker Engine 和 Docker Compose 插件 2.24.0 或更高版本。在能连接 Android 设备的 Linux 主机上运行以下命令。
