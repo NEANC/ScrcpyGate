@@ -146,6 +146,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "logout failed")
 		return
 	}
+	s.live.revoke(u.Name, u.Hash)
 	s.cookieValue(w, "", -1)
 	u.action = "logout"
 	if r.URL.Path == "/logout" {
@@ -199,6 +200,7 @@ func (s *Server) password(w http.ResponseWriter, r *http.Request) {
 	if u.Name == "admin" {
 		os.Remove(filepath.Join(s.db.Dir, "initial_admin_password.txt"))
 	}
+	s.live.revoke(u.Name, "")
 	s.cookieValue(w, sid, 0)
 	reply(w, 200, M{"ok": true, "other_sessions_removed": n})
 }

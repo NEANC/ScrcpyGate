@@ -179,11 +179,12 @@ func serve(s *storage.Store, c *config.Config) error {
 	if err != nil {
 		return err
 	}
+	defer mux.Close()
 	port := c.Int("WEB_SCRCPY_INTERNAL_PORT", c.Int("WEB_SCRCPY_PORT", 5000))
 	if port < 1 || port > 65535 {
 		return errors.New("invalid server port")
 	}
-	srv := &http.Server{Addr: net.JoinHostPort(c.String("WEB_SCRCPY_INTERNAL_BIND", c.String("WEB_SCRCPY_BIND", "127.0.0.1")), strconv.Itoa(port)), Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Addr: net.JoinHostPort(c.String("WEB_SCRCPY_INTERNAL_BIND", c.String("WEB_SCRCPY_BIND", "127.0.0.1")), strconv.Itoa(port)), Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	defer stop()
@@ -217,7 +218,11 @@ func serve(s *storage.Store, c *config.Config) error {
 		case <-ctx.Done():
 			timeout, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			return srv.Shutdown(timeout)
+			if e := srv.Shutdown(timeout); e != nil {
+				srv.Close()
+				return e
+			}
+			return nil
 		}
 	}
 }

@@ -36,6 +36,7 @@ type Server struct {
 	cookie    string
 	root      string
 	alasWrite sync.Mutex
+	live      hub
 }
 type requestKey struct{}
 type request struct {
@@ -57,6 +58,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	if c.Bool("SESSION_COOKIE_SECURE", false) || strings.HasPrefix(c.String("PUBLIC_BASE_URL", ""), "https://") {
 		s.cookie = "__Host-wsid"
 	}
+	s.live.init()
 	s.Use(s.boundary)
 	for _, path := range []string{"/healthz", "/api/access-status", "/alas/access-status"} {
 		s.Get(path, func(w http.ResponseWriter, r *http.Request) { reply(w, 200, M{"ok": true}) })
@@ -81,6 +83,12 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s.Group(func(r chi.Router) {
 		r.Use(s.authorize)
 		r.Get("/api/me", s.me)
+		r.Get("/api/security/sessions", s.loginSessions)
+		r.Delete("/api/security/sessions/{session_id}", s.loginSessions)
+		r.Post("/api/security/sessions/revoke-others", s.loginSessions)
+		r.Get("/api/admin/login-sessions", s.loginSessions)
+		r.Delete("/api/admin/login-sessions/{session_id}", s.loginSessions)
+		r.Get("/ws/events", s.eventStream)
 		r.Get("/api/admin/push", s.push)
 		r.Get("/api/admin/push/alas-template", s.pushTemplate)
 		r.Put("/api/admin/push/alas-template", s.pushTemplate)
@@ -201,6 +209,11 @@ func (s *Server) source(r *http.Request) (netip.Addr, bool) {
 // boundary applies the same host, origin, ban and geo checks to HTTP and WebSocket handshakes.
 func (s *Server) boundary(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.live.begin() {
+			fail(w, 503, "shutting down")
+			return
+		}
+		defer s.live.pending.Done()
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Cache-Control", "no-store")
@@ -277,6 +290,15 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 		rw := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 		started := time.Now()
 		next.ServeHTTP(rw, req)
+		if u.Hash != "" && rw.Status() >= 200 && rw.Status() < 400 && r.Method != "HEAD" && r.Method != "OPTIONS" && r.Header.Get("Upgrade") == "" && r.URL.Path != "/favicon.ico" {
+			// Only successful browser activity extends idle time, always capped by the absolute deadline.
+			idle := s.cfg.Int("SESSION_IDLE_HOURS", 12) * 3600
+			_, _ = s.db.Exec(`UPDATE sessions SET last_seen_at=unixepoch(),
+        idle_expires_at=min(absolute_expires_at,max(idle_expires_at,unixepoch()+?)),
+        expires_at=min(absolute_expires_at,max(idle_expires_at,unixepoch()+?))
+        WHERE sid=? AND min(expires_at,idle_expires_at,absolute_expires_at)>unixepoch()
+        AND EXISTS(SELECT 1 FROM users u WHERE u.username=sessions.username AND u.enabled=1)`, idle, idle, u.Hash)
+		}
 		if s.events != nil {
 			s.events.Write(audit.Event{User: u.Name, Role: u.Role, Action: u.action, Reason: u.reason, IP: u.ip, Agent: clip(r.UserAgent(), 256), Route: chi.RouteContext(r.Context()).RoutePattern(), Method: r.Method, Status: rw.Status(), Duration: time.Since(started).Milliseconds()})
 		}

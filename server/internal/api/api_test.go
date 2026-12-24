@@ -37,6 +37,7 @@ func fixture(t *testing.T) (*Server, *storage.Store) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	t.Cleanup(s.Close)
 	return s, db
 }
 
