@@ -42,10 +42,12 @@ type Server struct {
 	leaseMu   [64]sync.Mutex
 	alasWrite sync.Mutex
 	live      hub
+	gateway   gateway
 }
 type requestKey struct{}
 type request struct {
 	auth.Session
+	panel                   *handoff
 	ip, sid, action, reason string
 }
 
@@ -62,6 +64,9 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s := &Server{Mux: chi.NewRouter(), db: db, cfg: c, events: events, guard: g, root: root, cookie: "wsid"}
 	if c.Bool("SESSION_COOKIE_SECURE", false) || strings.HasPrefix(c.String("PUBLIC_BASE_URL", ""), "https://") {
 		s.cookie = "__Host-wsid"
+	}
+	if e := s.gateway.init(c.String("ALAS_EMBED_ORIGIN", ""), c.String("PUBLIC_BASE_URL", "")); e != nil {
+		return nil, e
 	}
 	s.live.init()
 	s.devices = device.New(db, c, root)
@@ -94,11 +99,24 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		s.Get(prefix+"*", s.asset)
 		s.Head(prefix+"*", s.asset)
 	}
+	s.Get("/alas/gateway", s.gatewayExchange)
+	s.Get("/alas/gateway/", s.gatewayExchange)
 	s.Get("/api/auth/challenge", s.challenge)
 	s.Post("/api/auth/login", s.login)
 	s.Group(func(r chi.Router) {
 		r.Use(s.authorize)
 		s.mirrorRoutes(r)
+		for _, route := range []string{"/alas/embed", "/alas/embed/"} {
+			r.Get(route, s.panelPage)
+		}
+		for _, route := range []string{"/alas/embed/proxy", "/alas/embed/proxy/*"} {
+			r.Get(route, s.panelProxy)
+			r.Head(route, s.panelProxy)
+		}
+		for _, route := range []string{"/api/admin/alas/features", "/api/admin/alas/visibility"} {
+			r.Get(route, s.panelCatalog)
+			r.Put(route, s.panelCatalog)
+		}
 		r.Get("/api/me", s.me)
 		r.Get("/api/security/sessions", s.loginSessions)
 		r.Delete("/api/security/sessions/{session_id}", s.loginSessions)
@@ -269,7 +287,13 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 			base = public.Host
 		}
 		host := strings.ToLower(strings.TrimSuffix((&url.URL{Host: r.Host}).Hostname(), "."))
-		allowed := false
+		scheme := "http"
+		if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+			scheme = "https"
+		}
+		requestOrigin := canonicalOrigin(scheme, r.Host)
+		isGateway := s.gateway.host != "" && strings.TrimPrefix(requestOrigin, scheme+"://") == s.gateway.host
+		allowed := isGateway
 		for _, v := range strings.Split("localhost,127.0.0.1,::1,scrcpygate,web-scrcpy,"+s.cfg.String("ALLOWED_HOSTS", "")+","+base, ",") {
 			v = strings.TrimSpace(v)
 			if v == host || strings.EqualFold((&url.URL{Host: v}).Hostname(), host) {
@@ -281,12 +305,22 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 			fail(w, 400, "invalid host")
 			return
 		}
-		scheme := "http"
-		if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-			scheme = "https"
+		proxy := r.URL.Path == "/alas/embed/proxy" || strings.HasPrefix(r.URL.Path, "/alas/embed/proxy/")
+		exchange := r.URL.Path == "/alas/gateway" || r.URL.Path == "/alas/gateway/"
+		if isGateway && (requestOrigin != s.gateway.origin || !proxy && !exchange && r.URL.Path != "/alas/access-status") || !isGateway && (exchange || proxy && s.gateway.origin != "") {
+			http.NotFound(w, r)
+			return
 		}
 		if origin := r.Header.Get("Origin"); origin != "" {
-			permitted := strings.EqualFold(origin, scheme+"://"+r.Host)
+			if !isGateway && strings.EqualFold(origin, s.gateway.origin) {
+				fail(w, 403, "invalid origin")
+				return
+			}
+			if isGateway && !strings.EqualFold(origin, s.gateway.origin) {
+				fail(w, 403, "invalid gateway origin")
+				return
+			}
+			permitted := strings.EqualFold(origin, requestOrigin) || strings.EqualFold(origin, scheme+"://"+r.Host)
 			for _, v := range strings.Split(s.cfg.String("ALLOWED_ORIGINS", "")+","+s.cfg.String("PUBLIC_BASE_URL", ""), ",") {
 				if strings.EqualFold(origin, strings.TrimRight(strings.TrimSpace(v), "/")) {
 					permitted = true
@@ -315,10 +349,17 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 			return
 		}
 		u := &request{ip: ip.String()}
-		if cookie, e := r.Cookie(s.cookie); e == nil {
-			u.sid = cookie.Value
+		if isGateway {
+			if proxy && !s.gatewayLogin(r, u) {
+				fail(w, 401, "invalid gateway context")
+				return
+			}
+		} else {
+			if cookie, e := r.Cookie(s.cookie); e == nil {
+				u.sid = cookie.Value
+			}
+			u.Session, e = s.guard.Session(u.sid)
 		}
-		u.Session, e = s.guard.Session(u.sid)
 		if e != nil {
 			fail(w, 503, "session unavailable")
 			return
@@ -327,7 +368,7 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 		rw := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 		started := time.Now()
 		next.ServeHTTP(rw, req)
-		if u.Hash != "" && rw.Status() >= 200 && rw.Status() < 400 && r.Method != "HEAD" && r.Method != "OPTIONS" && r.Header.Get("Upgrade") == "" && r.URL.Path != "/favicon.ico" {
+		if !isGateway && u.Hash != "" && rw.Status() >= 200 && rw.Status() < 400 && r.Method != "HEAD" && r.Method != "OPTIONS" && r.Header.Get("Upgrade") == "" && r.URL.Path != "/favicon.ico" {
 			// Only successful browser activity extends idle time, always capped by the absolute deadline.
 			idle := s.cfg.Int("SESSION_IDLE_HOURS", 12) * 3600
 			_, _ = s.db.Exec(`UPDATE sessions SET last_seen_at=unixepoch(),

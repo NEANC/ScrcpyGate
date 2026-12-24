@@ -32,7 +32,7 @@ type incoming struct {
 
 // sessionValid rechecks the account, login lifetime and password-change flag for long-lived requests.
 func (s *Server) sessionValid(u *request) bool {
-	session, e := s.guard.Session(u.sid)
+	session, e := s.guard.SessionHash(u.Hash)
 	return e == nil && session.Name == u.Name && session.Role == u.Role && session.Active() && !session.MustChange
 }
 

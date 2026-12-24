@@ -39,12 +39,20 @@ func (u Session) Public() map[string]any {
 
 // Session checks the user's current role and account state for each request.
 func (g *Guard) Session(sid string) (Session, error) {
+	if sid == "" {
+		return Session{}, nil
+	}
+	return g.SessionHash(storage.Digest(sid))
+}
+
+// SessionHash validates an already-hashed primary login held in a server-side panel context.
+func (g *Guard) SessionHash(sid string) (Session, error) {
 	var u Session
 	if sid == "" {
 		return u, nil
 	}
 	e := g.db.QueryRow(`SELECT u.username,u.role,u.must_change_password,u.password_reminder_pending,u.alas_visible,u.expires_at,u.last_login_at,coalesce(u.last_login_ip,''),s.csrf_token,s.sid
- FROM sessions s JOIN users u USING(username) WHERE s.sid=? AND u.enabled=1 AND min(s.expires_at,s.idle_expires_at,s.absolute_expires_at)>unixepoch()`, storage.Digest(sid)).Scan(&u.Name, &u.Role, &u.MustChange, &u.Reminder, &u.Visible, &u.Expires, &u.Login, &u.IP, &u.CSRF, &u.Hash)
+ FROM sessions s JOIN users u USING(username) WHERE s.sid=? AND u.enabled=1 AND min(s.expires_at,s.idle_expires_at,s.absolute_expires_at)>unixepoch()`, sid).Scan(&u.Name, &u.Role, &u.MustChange, &u.Reminder, &u.Visible, &u.Expires, &u.Login, &u.IP, &u.CSRF, &u.Hash)
 	if e == sql.ErrNoRows {
 		return Session{}, nil
 	}
