@@ -231,7 +231,7 @@ func (v runtimeSettings) control(ctx context.Context, action, name string, allow
 		if !allowed() {
 			return nil, 403
 		}
-		return v.activeClient().Do(ctx, op, name, "", nil)
+		return v.activeClient().Authorized(ctx, op, name, "", nil, allowed)
 	}
 	data, code := run(action)
 	if action == "restart" && code == 404 {

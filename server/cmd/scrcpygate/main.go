@@ -188,6 +188,7 @@ func serve(s *storage.Store, c *config.Config) error {
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	defer stop()
+	workers.Go(func() { mux.MonitorALAS(ctx) })
 	q := notification.Queue{DB: s, Root: c.String("SCRCPYGATE_ROOT", ".")}
 	workers.Go(func() {
 		ticker := time.NewTicker(time.Minute)

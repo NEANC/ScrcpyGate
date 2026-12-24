@@ -249,6 +249,11 @@ func (c Client) Probe(ctx context.Context, legacy bool) Payload {
 
 // Do restricts management operations to the known Runtime API.
 func (c Client) Do(ctx context.Context, op, name, target string, data any) (Payload, int) {
+	return c.Authorized(ctx, op, name, target, data, nil)
+}
+
+// Authorized rechecks delayed actions after DNS resolution and before writing to the Runtime.
+func (c Client) Authorized(ctx context.Context, op, name, target string, data any, allowed func() bool) (Payload, int) {
 	if c.token == "" {
 		return nil, 400
 	}
@@ -279,6 +284,9 @@ func (c Client) Do(ctx context.Context, op, name, target string, data any) (Payl
 	tr, e := c.Transport(ctx)
 	if e != nil {
 		return nil, 502
+	}
+	if allowed != nil && !allowed() {
+		return nil, 403
 	}
 	obj, status := c.request(ctx, tr, method, op, params, data)
 	if obj != nil && obj["ok"] == false {
