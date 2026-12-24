@@ -2,31 +2,32 @@
 package audit
 
 import (
-	"bytes"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 type Event struct {
+	flush                                                                   chan struct{}
 	User, Role, Action, Target, Reason, IP, Agent, Method, Route, RequestID string
 	Status                                                                  int
 	Duration                                                                int64
 }
 type Log struct {
-	s      *storage.Store
-	events chan Event
-	done   chan struct{}
+	s        *storage.Store
+	events   chan Event
+	done     chan struct{}
+	failures atomic.Uint64
 }
 
 // Start serializes audit writes and allows a graceful shutdown to drain pending events.
 func Start(s *storage.Store) *Log {
-	l := &Log{s, make(chan Event, 512), make(chan struct{})}
+	l := &Log{s: s, events: make(chan Event, 512), done: make(chan struct{})}
 	go l.run()
 	return l
 }
@@ -35,7 +36,12 @@ func Start(s *storage.Store) *Log {
 func (l *Log) run() {
 	defer close(l.done)
 	for e := range l.events {
+		if e.flush != nil {
+			close(e.flush)
+			continue
+		}
 		if err := l.append(e); err != nil {
+			l.failures.Add(1)
 			slog.Error("audit append", "error", err)
 		}
 	}
@@ -61,7 +67,13 @@ func (l *Log) append(e Event) error {
 	if e.Role == "" {
 		e.Role = "anonymous"
 	}
-	if e.Route != "" && l.s.Setting("access_log_enabled", "true") != "false" {
+	var access bool
+	if e.Route != "" {
+		if err = tx.QueryRow("SELECT coalesce((SELECT value FROM settings WHERE key='access_log_enabled'),'true')!='false'").Scan(&access); err != nil {
+			return err
+		}
+	}
+	if access {
 		version := 4
 		if strings.Contains(e.IP, ":") {
 			version = 6
@@ -87,13 +99,10 @@ func (l *Log) append(e Event) error {
 	}
 	id := storage.Token(18)
 	payload := map[string]any{"event_id": id, "ts": now, "username": e.User, "actor_role": e.Role, "action": e.Action, "target_type": "", "target_id": e.Target, "outcome": outcome, "reason": e.Reason, "severity": severity, "request_id": e.RequestID, "source_ip": e.IP, "user_agent": e.Agent, "detail": "", "metadata_json": "{}", "schema_version": 2, "dedupe_key": ""}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err = enc.Encode(payload); err != nil {
+	digest, err := eventHash(prev, payload)
+	if err != nil {
 		return err
 	}
-	digest := storage.Digest(prev + "\n" + strings.TrimSuffix(buf.String(), "\n"))
 	result, err := tx.Exec(`INSERT INTO audit_log(event_id,ts,username,actor_role,action,target_id,outcome,reason,severity,request_id,source_ip,user_agent,schema_version,prev_hash,event_hash)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,2,?,?)`, id, now, e.User, e.Role, e.Action, e.Target, outcome, e.Reason, severity, e.RequestID, e.IP, e.Agent, prev, digest)
 	if err != nil {

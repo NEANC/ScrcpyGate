@@ -172,7 +172,10 @@ func (s *Server) viewers(rows []M) []M {
 	for _, row := range rows {
 		id, _ := row["real_device_id"].(string)
 		if session := s.mirrors.Session(id); session != nil {
+			owner := s.lockInfo(id)
 			for _, v := range session.Watchers() {
+				user, client := session.Controller(v["client_id"].(string))
+				v["has_control"] = owner.user != "" && user == owner.user && client == owner.client
 				v["device_id"] = row["public_id"]
 				v["device_name"] = row["name"]
 				out = append(out, v)

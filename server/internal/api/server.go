@@ -119,6 +119,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s.Group(func(r chi.Router) {
 		r.Use(s.authorize)
 		s.mirrorRoutes(r)
+		s.adminReports(r)
 		for _, route := range []string{"/alas/embed", "/alas/embed/"} {
 			r.Get(route, s.panelPage)
 		}
