@@ -285,7 +285,7 @@
   function renderSummary() {
     var config = snapshot.config || {};
     var providerLabel = document.getElementById('security-pow-provider');
-    if (providerLabel) providerLabel.textContent = snapshot.pow_provider === 'builtin' ? translate('内置 PoW') : String(snapshot.pow_provider || '—');
+    if (providerLabel) providerLabel.textContent = translate('内置 PoW');
     document.getElementById('guard-current').textContent = policy(config);
     document.getElementById('guard-source').textContent = snapshot.overridden.length ? '后台自定义' :
       snapshot.deployment_configured ? '部署配置' : '系统默认';

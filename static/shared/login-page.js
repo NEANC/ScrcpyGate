@@ -157,14 +157,8 @@
         return response.json();
     }
     async function solveChallenge(challenge, signal) {
-        if (challenge.provider === 'builtin') return window.ScrcpyGatePow.solve(challenge, null, { signal: signal });
-        // No URL or script supplied in a challenge is executed. Only the one
-        // trusted adapter explicitly installed by the operator is reachable.
-        var adapter = await import('/static/pow-extension/client.js');
-        if (adapter.apiVersion !== 1 || adapter.provider !== challenge.provider || typeof adapter.solve !== 'function') {
-            throw new Error('验证组件加载失败，请刷新页面重试。');
-        }
-        return adapter.solve(challenge, { signal: signal, timeoutMs: 30000 });
+        if (challenge.provider !== 'builtin') throw new Error('验证组件加载失败，请刷新页面重试。');
+        return window.ScrcpyGatePow.solve(challenge, null, { signal: signal });
     }
     function encodeProof(value) {
         var bytes = new TextEncoder().encode(JSON.stringify(value));

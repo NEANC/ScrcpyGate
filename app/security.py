@@ -1163,10 +1163,9 @@ def login_guard_snapshot() -> dict:
         for key, entries in sorted(_LOGIN_FAILURES.items()):
             if key.startswith("ip:") and entries:
                 active.append({"key": key, "ip": key[len("ip:"):], "failures": len(entries)})
-    from .pow_provider import get_provider
 
     return {
-        "pow_provider": get_provider().name,
+        "pow_provider": "builtin",
         "locked": locked,
         "active": active,
         "config": login_guard_config(),

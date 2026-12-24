@@ -93,7 +93,6 @@ services:
       ALAS_TOKEN_ENCRYPTION_KEY_FILE: /app/data/.alas-token-encryption-key
       SCRCPYGATE_WS_MAX_SIZE: ${SCRCPYGATE_WS_MAX_SIZE:-65536}
       GEO_DATABASE_DIR: ${GEO_DATABASE_DIR:-/app/data/geoip}
-      LOGIN_POW_PROVIDER: ${LOGIN_POW_PROVIDER:-builtin}
       # 仅指定容器默认策略，运行参数由应用统一解析。
       SCRCPYGATE_COMPOSE_DEFAULTS: "true"
     volumes:

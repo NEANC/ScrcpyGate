@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import os
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -13,7 +15,6 @@ from .logging_config import setup_logging
 from .middleware import LocaleContextMiddleware, SelectiveGZipMiddleware, WebSocketAccessMiddleware, security_middleware
 from .runtime import install_runtime, lifespan
 from .version import get_version
-from .pow_provider import get_provider
 from .routers import (
     admin_access,
     admin_access_log,
@@ -51,17 +52,14 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     install_runtime(app)
-    provider = get_provider()
+    if os.environ.get("LOGIN_POW_PROVIDER", "").strip() not in {"", "builtin"}:
+        logging.getLogger(__name__).warning("LOGIN_POW_PROVIDER 已停用，登录验证统一使用内置 PoW")
     app.add_middleware(SelectiveGZipMiddleware, minimum_size=500)
     app.add_middleware(LocaleContextMiddleware)
     app.add_middleware(WebSocketAccessMiddleware)
     app.middleware("http")(security_middleware)
     # Resolve assets from the project, not the process working directory.
     # Uvicorn and test runners may be launched from a different directory.
-    if provider.static_dir is not None:
-        # Only a trusted, explicitly installed extension can supply assets.
-        # Mount before /static; retain the existing same-origin CSP.
-        app.mount("/static/pow-extension", StaticFiles(directory=provider.static_dir), name="pow-extension")
     app.mount("/static", StaticFiles(directory=STATIC_ROOT), name="static")
     app.mount("/shared", StaticFiles(directory=STATIC_ROOT / "shared"), name="shared")
     app.mount("/vendor", StaticFiles(directory=STATIC_ROOT / "vendor"), name="vendor")

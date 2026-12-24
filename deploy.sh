@@ -3663,6 +3663,10 @@ install_udp_mapping() {
 
 # 更新到已发布的 GHCR 镜像，按需迁移旧版共享媒体端口。
 update_service() {
+  case "${LOGIN_POW_PROVIDER:-$(dotenv_value LOGIN_POW_PROVIDER 2>/dev/null || true)}" in
+    ''|builtin) ;;
+    *) printf '%s\n' 'LOGIN_POW_PROVIDER 已停用，升级后使用内置 PoW，原登录保护策略保留。' >&2 ;;
+  esac
   up_started=$(date +%s)
   panel_top "ScrcpyGate  /  服务更新"
   update_step 1 "检查运行环境"

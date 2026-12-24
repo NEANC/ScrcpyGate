@@ -1,4 +1,4 @@
-"""Versioned PoW envelope; binding/replay protection stays outside adapters."""
+"""Signed built-in PoW envelopes bound to a user and source address."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import threading
 import time
 
 from . import storage
-from .pow_provider import get_provider
+from .pow_provider import BUILTIN
 from .security import login_guard_config
 
 log = logging.getLogger("webscrcpy.login_guard")
@@ -94,13 +94,12 @@ def issue_challenge(ip: str, username: str, failures: int) -> dict:
 
     bits = bits_for_failures(failures)
     expires = int(now + challenge_ttl_seconds())
-    provider = get_provider()
     challenge_id = secrets.token_hex(16)
     try:
-        parameters = provider.issue(challenge_id=challenge_id, bits=bits, expires_at=expires)
+        parameters = BUILTIN.issue(challenge_id=challenge_id, bits=bits, expires_at=expires)
         if not isinstance(parameters, dict):
             raise ValueError("parameters")
-        challenge = {"version": 1, "provider": provider.name, "purpose": "login", "id": challenge_id,
+        challenge = {"version": 1, "provider": BUILTIN.name, "purpose": "login", "id": challenge_id,
                      "expires_at": expires, "parameters": parameters}
         encoded = _canonical(challenge)
         if len(encoded) > MAX_CHALLENGE_BYTES:
@@ -111,7 +110,7 @@ def issue_challenge(ip: str, username: str, failures: int) -> dict:
     signature = hmac.new(storage.ensure_login_guard_hmac_key(), b"ScrcpyGate:pow:envelope:v1\x00" + encoded,
                          hashlib.sha256).hexdigest()
     challenge["signature"] = signature
-    if not storage.create_pow_challenge(challenge_id, provider.name, signature, expires, ip, username):
+    if not storage.create_pow_challenge(challenge_id, BUILTIN.name, signature, expires, ip, username):
         return {"error": "challenge_rate_limited", "retry_after_ms": 5000}
     return challenge
 
@@ -130,7 +129,7 @@ def _unique_object(pairs: list) -> dict:
 
 
 def verify_proof(proof: object, ip: str, username: str) -> dict:
-    """Authenticate the envelope before adapter work; consume only on success."""
+    """Authenticate the envelope before checking the solution; consume only on success."""
     if not isinstance(proof, str) or not proof or len(proof) > MAX_PAYLOAD_LENGTH:
         return {"ok": False, "reason": "proof_invalid"}
     try:
@@ -145,7 +144,7 @@ def verify_proof(proof: object, ip: str, username: str) -> dict:
             raise ValueError("parameters")
         if type(challenge["version"]) is not int or challenge["version"] != 1 or challenge["purpose"] != "login":
             raise ValueError("protocol")
-        if challenge["provider"] != get_provider().name:
+        if challenge["provider"] != BUILTIN.name:
             raise ValueError("provider")
         if not isinstance(challenge["id"], str) or not re.fullmatch(r"[0-9a-f]{32}", challenge["id"]):
             raise ValueError("id")
@@ -178,7 +177,7 @@ def verify_proof(proof: object, ip: str, username: str) -> dict:
     if not hmac.compare_digest(signature, row["fingerprint"]) or challenge["provider"] != row["provider"]:
         return {"ok": False, "reason": "signature_mismatch"}
     try:
-        valid = get_provider().verify(challenge_id=challenge["id"], parameters=challenge["parameters"], solution=solution)
+        valid = BUILTIN.verify(challenge_id=challenge["id"], parameters=challenge["parameters"], solution=solution)
     except Exception:
         log.warning("POW_PROVIDER_VERIFY_FAILED")
         return {"ok": False, "reason": "provider_unavailable"}

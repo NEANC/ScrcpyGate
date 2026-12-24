@@ -116,7 +116,7 @@ class MigrationContract(unittest.TestCase):
         self.assertTrue(CONTRACT.is_file(), "missing route inventory")
         with tempfile.TemporaryDirectory() as root:
             env = dict(os.environ, WEB_SCRCPY_DATA_DIR=root, INITIAL_ADMIN_PASSWORD="test-only-screen-2026",
-                       NOTIFICATION_ALLOWED_HOSTS="127.0.0.1", LOGIN_CAPTCHA_BITS_BASE="8", LOGIN_POW_PROVIDER="builtin")
+                       NOTIFICATION_ALLOWED_HOSTS="127.0.0.1", LOGIN_CAPTCHA_BITS_BASE="8", LOGIN_POW_PROVIDER="removed")
             subprocess.run([sys.executable, "-m", "tools.check_migration"], env=env, cwd=ROOT, check=True)
 
 
