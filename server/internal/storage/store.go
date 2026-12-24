@@ -2,6 +2,7 @@
 package storage
 
 import (
+	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -27,7 +28,8 @@ var schema string
 
 type Store struct {
 	*sql.DB
-	Dir string
+	Dir        string
+	deviceSalt string
 }
 
 // Open uses SQLite writer serialization, a busy timeout on each connection and WAL readers.
@@ -54,7 +56,7 @@ func Open(dir string) (*Store, error) {
 		return nil, e
 	}
 	db.SetMaxOpenConns(8)
-	s := &Store{db, dir}
+	s := &Store{DB: db, Dir: dir}
 	if e = s.setup(); e != nil {
 		db.Close()
 		return nil, e
@@ -85,7 +87,51 @@ func (s *Store) setup() error {
 	if _, e = tx.Exec(schema); e != nil {
 		return e
 	}
+	if _, e = tx.Exec("INSERT INTO settings(key,value) VALUES('device_public_salt',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE settings.value=''", Token(32)); e != nil {
+		return e
+	}
+	if e = tx.QueryRow("SELECT value FROM settings WHERE key='device_public_salt'").Scan(&s.deviceSalt); e != nil {
+		return e
+	}
 	return tx.Commit()
+}
+
+// PublicID uses the same per-database salt as the Python device catalog.
+func (s *Store) PublicID(id string) string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(s.deviceSalt))
+	mac.Write([]byte(id))
+	return "dev_" + hex.EncodeToString(mac.Sum(nil)[:9])
+}
+
+// ResolveDevice accepts existing legacy IDs and public references.
+func (s *Store) ResolveDevice(ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	var id string
+	e := s.QueryRow("SELECT id FROM devices WHERE id=?", ref).Scan(&id)
+	if !errors.Is(e, sql.ErrNoRows) || len(ref) != 22 || !strings.HasPrefix(ref, "dev_") {
+		return id, e
+	}
+	rows, e := s.Query("SELECT id FROM devices")
+	if e != nil {
+		return "", e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if e = rows.Scan(&id); e != nil {
+			return "", e
+		}
+		if s.PublicID(id) == ref {
+			return id, nil
+		}
+	}
+	if e = rows.Err(); e != nil {
+		return "", e
+	}
+	return "", sql.ErrNoRows
 }
 
 // Setting reads an optional setting. Security-critical reads use QueryRow directly.

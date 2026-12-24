@@ -32,7 +32,7 @@ func TokenStatus(dir string) error {
 	state := "empty"
 	if raw != "" {
 		state = "encrypted"
-		_, e = (&Store{db, dir}).Unseal("v1:", raw)
+		_, e = (&Store{DB: db, Dir: dir}).Unseal("v1:", raw)
 		if e != nil {
 			state = "unavailable"
 		}

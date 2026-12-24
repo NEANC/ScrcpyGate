@@ -349,7 +349,15 @@ func (s *Server) alasSettings(w http.ResponseWriter, r *http.Request) {
 	names, _ := v.activeClient().Catalog(r.Context())
 	status := v.runtimeStatus(r.Context(), n)
 	status["configs"] = names
-	reply(w, 200, M{"ok": true, "settings": v.public(), "status": status, "bound_configs": bound})
+	status["runtime_configs"] = names
+	all, e := s.assignments(nil, "")
+	if e != nil {
+		fail(w, 503, "ALAS unavailable")
+		return
+	}
+	status["config_statuses"] = s.configStatuses(r.Context(), v, status, bound, names)
+
+	reply(w, 200, M{"ok": true, "settings": v.public(), "status": status, "bound_configs": bound, "assignments": all, "bindings": primaryBindings(all)})
 }
 
 // alasConfig reads an administrator-selected file and rejects editing a running target.
