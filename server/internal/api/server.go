@@ -47,6 +47,7 @@ type Server struct {
 	live       hub
 	records    recordBook
 	logs       logFiles
+	geoMu      sync.Mutex
 	gateway    gateway
 	rtcHub     rtc.Hub
 }
@@ -131,6 +132,10 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		for _, op := range []string{"reset", "import", "maintenance", "restart"} {
 			r.Post("/api/admin/settings/"+op, s.siteSettings)
 		}
+		for _, op := range []string{"credentials", "schedule", "downloads"} {
+			r.Put("/api/admin/geo/"+op, s.geoManage)
+		}
+		r.Delete("/api/admin/geo/credentials", s.geoManage)
 		r.Get("/api/admin/geo/status", s.geoRequest)
 		r.Get("/api/admin/geo/simulate", s.geoRequest)
 		r.Post("/api/admin/geo/preview", s.geoRequest)

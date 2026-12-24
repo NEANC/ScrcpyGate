@@ -1,7 +1,3 @@
-PUT /api/admin/geo/credentials
-DELETE /api/admin/geo/credentials
-PUT /api/admin/geo/schedule
-PUT /api/admin/geo/downloads
 POST /api/admin/geo/check
 DELETE /api/admin/geo/databases/{edition}
 POST /api/admin/geo/upload

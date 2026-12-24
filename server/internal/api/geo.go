@@ -196,7 +196,8 @@ func (s *Server) geoSafe(w http.ResponseWriter, ip string, changes map[string]st
 
 // geoRequest serves metadata and policy simulations without exposing updater credentials.
 func (s *Server) geoRequest(w http.ResponseWriter, r *http.Request) {
-	present := os.Getenv("GEO_LICENSE_KEY") != "" || os.Getenv("GEO_LICENSE_KEY_FILE") != ""
+	_, status := s.geoCredentials()
+	present := status["license_key_present"]
 	if strings.HasSuffix(r.URL.Path, "/status") {
 		db, meta := s.openGeo()
 		if db != nil {
@@ -204,7 +205,9 @@ func (s *Server) geoRequest(w http.ResponseWriter, r *http.Request) {
 		}
 		policy := s.geoPolicy(nil)
 		pub := M{"mode": policy["geo_mode"], "unknown_action": policy["geo_unknown_action"], "forced_off": s.cfg.Bool("GEO_ENFORCE_DISABLED", false), "allowed_countries": strings.Fields(strings.ReplaceAll(policy["geo_allowed_countries"], ",", " ")), "allow_cidrs": strings.Fields(strings.ReplaceAll(policy["geo_allow_cidrs"], ",", " "))}
-		reply(w, 200, M{"database": meta, "policy": pub, "simulation_supported": true, "license_key_present": present, "max_allowed_countries": 250, "max_allow_cidrs": 64, "enabled": false, "can_update_now": false, "blocked_reason": "manual_database", "upload_max_bytes": maxGeoSize})
+		d, code := s.geoDownloadSettings()
+		maps.Copy(status, M{"interval_hours": s.geoHours(), "download_settings": d.summary(code, true), "database": meta, "policy": pub, "simulation_supported": true, "license_key_present": present, "max_allowed_countries": 250, "max_allow_cidrs": 64, "enabled": false, "can_update_now": false, "blocked_reason": "manual_database", "upload_max_bytes": maxGeoSize})
+		reply(w, 200, status)
 		return
 	}
 	data := M{}
