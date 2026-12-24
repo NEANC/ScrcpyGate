@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -125,13 +126,36 @@ func (c Client) Transport(ctx context.Context) (*http.Transport, error) {
 	if !allowed(u.Hostname(), ips) {
 		return nil, errTarget
 	}
-	ip := net.JoinHostPort(ips[0].String(), u.Port())
-	return &http.Transport{DisableKeepAlives: true, DisableCompression: true, ResponseHeaderTimeout: 8 * time.Second, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-		if address != u.Host {
+	return &http.Transport{DisableKeepAlives: true, DisableCompression: true, ResponseHeaderTimeout: 8 * time.Second, DialContext: pinnedDialer(u.Host, u.Port(), ips)}, nil
+}
+
+// pinnedDialer tries only validated DNS answers, then binds all subsequent requests to the first reachable IP.
+func pinnedDialer(host, port string, ips []netip.Addr) func(context.Context, string, string) (net.Conn, error) {
+	var mu sync.Mutex
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		if host != address {
 			return nil, errTarget
 		}
-		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, ip)
-	}}, nil
+		mu.Lock()
+		defer mu.Unlock()
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		deadline, _ := ctx.Deadline()
+		var err error
+		for i, ip := range ips {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			dialer := net.Dialer{Timeout: time.Until(deadline) / time.Duration(len(ips)-i)}
+			var conn net.Conn
+			conn, err = dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				ips = ips[i : i+1]
+				return conn, nil
+			}
+		}
+		return nil, err
+	}
 }
 
 // Name accepts ALAS filenames without allowing a path or a template.
