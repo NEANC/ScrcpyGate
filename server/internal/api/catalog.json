@@ -1,0 +1,786 @@
+{
+  "workbench": {
+    "ok": true,
+    "defaults": {
+      "admin": {
+        "status": true,
+        "status_device": true,
+        "status_viewers": true,
+        "status_control": true,
+        "status_alas": true,
+        "status_quality": true,
+        "notifications": true,
+        "watch": true,
+        "acquire": true,
+        "nav": true,
+        "keyboard": true,
+        "fullscreen": true,
+        "shot": true,
+        "alt_keyboard": true,
+        "auto_control": true,
+        "text_input": true,
+        "reset_view": true,
+        "volume_up": true,
+        "volume_down": true,
+        "notification_panel": false,
+        "settings_panel": false,
+        "collapse_panels": false,
+        "more": true,
+        "fullscreen_dock_lift": true
+      },
+      "user": {
+        "status": true,
+        "status_device": true,
+        "status_viewers": true,
+        "status_control": true,
+        "status_alas": true,
+        "status_quality": true,
+        "notifications": true,
+        "watch": true,
+        "acquire": true,
+        "nav": true,
+        "keyboard": true,
+        "fullscreen": true,
+        "shot": true,
+        "alt_keyboard": true,
+        "auto_control": true,
+        "text_input": true,
+        "reset_view": true,
+        "volume_up": true,
+        "volume_down": true,
+        "notification_panel": false,
+        "settings_panel": false,
+        "collapse_panels": false,
+        "more": true,
+        "fullscreen_dock_lift": true
+      }
+    },
+    "default_layout": {
+      "admin": {
+        "level1": [
+          "watch",
+          "acquire",
+          "@alas",
+          "nav",
+          "keyboard",
+          "fullscreen",
+          "rotate",
+          "more"
+        ],
+        "level2": [
+          "shot",
+          "alt_keyboard",
+          "auto_control",
+          "text_input",
+          "reset_view",
+          "volume_up",
+          "volume_down"
+        ]
+      },
+      "user": {
+        "level1": [
+          "watch",
+          "acquire",
+          "@alas",
+          "nav",
+          "keyboard",
+          "fullscreen",
+          "rotate",
+          "more"
+        ],
+        "level2": [
+          "shot",
+          "alt_keyboard",
+          "auto_control",
+          "text_input",
+          "reset_view",
+          "volume_up",
+          "volume_down"
+        ]
+      }
+    },
+    "roles": [
+      {
+        "id": "admin",
+        "label": "管理员"
+      },
+      {
+        "id": "user",
+        "label": "普通用户"
+      }
+    ],
+    "groups": [
+      {
+        "id": "topbar",
+        "label": "顶部状态条",
+        "hint": "按工作台里的分组控制：每一块可以单独关闭，关闭后整块（含分隔线）都不显示。",
+        "items": [
+          {
+            "id": "status",
+            "group": "topbar",
+            "label": "设备状态条",
+            "icon": "panel-top",
+            "hint": "整条状态条的总开关，关闭后下面各块都不显示"
+          },
+          {
+            "id": "status_device",
+            "group": "topbar",
+            "parent": "status",
+            "label": "设备连接",
+            "icon": "smartphone",
+            "hint": "设备名称、在线圆点与连接状态",
+            "preview": [
+              {
+                "text": "设备连接",
+                "kind": "label"
+              },
+              {
+                "text": "123",
+                "kind": "value"
+              },
+              {
+                "text": "在线",
+                "kind": "state"
+              }
+            ]
+          },
+          {
+            "id": "status_viewers",
+            "group": "topbar",
+            "parent": "status",
+            "label": "观看端",
+            "icon": "users",
+            "hint": "观看端小标题与当前人数",
+            "preview": [
+              {
+                "text": "观看端",
+                "kind": "label"
+              },
+              {
+                "text": "0",
+                "kind": "value"
+              }
+            ]
+          },
+          {
+            "id": "status_control",
+            "group": "topbar",
+            "parent": "status",
+            "label": "控制权",
+            "icon": "shield",
+            "hint": "当前持有控制权的用户（我 / 某个用户名 / 空闲）",
+            "preview": [
+              {
+                "text": "控制权",
+                "kind": "label"
+              },
+              {
+                "text": "我 · 控制中",
+                "kind": "state"
+              }
+            ]
+          },
+          {
+            "id": "status_alas",
+            "group": "topbar",
+            "parent": "status",
+            "label": "ALAS",
+            "icon": "bot",
+            "hint": "ALAS 小标题、圆点与运行状态（仅绑定后出现）",
+            "preview": [
+              {
+                "text": "ALAS",
+                "kind": "label"
+              },
+              {
+                "text": "运行中",
+                "kind": "state"
+              }
+            ]
+          },
+          {
+            "id": "status_quality",
+            "group": "topbar",
+            "parent": "status",
+            "label": "画质",
+            "icon": "sliders-horizontal",
+            "hint": "画质小标题、档位名称与分辨率/码率摘要",
+            "preview": [
+              {
+                "text": "画质",
+                "kind": "label"
+              },
+              {
+                "text": "均衡",
+                "kind": "value"
+              },
+              {
+                "text": "720p · 3.5 Mbps",
+                "kind": "sub"
+              }
+            ]
+          },
+          {
+            "id": "notifications",
+            "group": "topbar",
+            "label": "通知中心",
+            "icon": "bell",
+            "hint": "顶部右侧的通知铃铛与消息面板"
+          }
+        ]
+      },
+      {
+        "id": "dock",
+        "label": "底部控制栏",
+        "hint": "一级菜单显示在画面下方，二级菜单收在「更多」里；拖进对应块即启用，并可调整顺序。",
+        "items": [
+          {
+            "id": "watch",
+            "group": "dock",
+            "label": "开始投屏",
+            "hint": "开始 / 停止观看实时画面",
+            "icon": "play",
+            "dock_group": "session",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 1
+          },
+          {
+            "id": "acquire",
+            "group": "dock",
+            "label": "获取控制",
+            "hint": "申请或释放设备控制权",
+            "icon": "mouse-pointer-click",
+            "dock_group": "control",
+            "accent": "primary",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 1
+          },
+          {
+            "id": "@alas",
+            "group": "dock",
+            "label": "ALAS 入口",
+            "hint": "位置锚点，显隐由「ALAS 管理 → 工作台显示」控制",
+            "icon": "bot",
+            "dock_group": "alas",
+            "levels": [
+              1
+            ],
+            "level": 1,
+            "anchor": true
+          },
+          {
+            "id": "nav",
+            "group": "dock",
+            "label": "导航键",
+            "hint": "返回 / 主页 / 多任务三个按键，始终显示在一级控制栏",
+            "icon": "arrow-left",
+            "dock_group": "nav",
+            "levels": [
+              1
+            ],
+            "level": 1,
+            "parts": [
+              "返回",
+              "主页",
+              "多任务"
+            ]
+          },
+          {
+            "id": "keyboard",
+            "group": "dock",
+            "label": "键盘输入",
+            "hint": "把电脑键盘输入发送到设备（放到二级就是「键盘输入」菜单项）",
+            "icon": "keyboard",
+            "dock_group": "control",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 1
+          },
+          {
+            "id": "fullscreen",
+            "group": "dock",
+            "label": "全屏显示",
+            "hint": "进入全屏并自动横竖屏（按钮上带「窗口 / 全屏」小字）",
+            "icon": "maximize",
+            "dock_group": "view",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 1,
+            "small_sample": "窗口"
+          },
+          {
+            "id": "rotate",
+            "group": "dock",
+            "label": "旋转画面",
+            "hint": "位置锚点，始终显示（可调整顺序）：每次点击顺时针 90°，叠加在自动摆正之上",
+            "icon": "rotate-cw",
+            "dock_group": "view",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 1,
+            "anchor": true,
+            "small_sample": "0°"
+          },
+          {
+            "id": "shot",
+            "group": "dock",
+            "label": "截图",
+            "hint": "截取当前画面（二级菜单里带「复制」小字）",
+            "icon": "camera",
+            "dock_group": "more",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 2,
+            "small_sample": "复制"
+          },
+          {
+            "id": "alt_keyboard",
+            "group": "dock",
+            "label": "备用键盘",
+            "hint": "键盘失灵时的补救入口（放到一级就是一个普通按钮）",
+            "icon": "keyboard",
+            "dock_group": "more",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 2,
+            "small_sample": "备用"
+          },
+          {
+            "id": "auto_control",
+            "group": "dock",
+            "label": "全屏后默认获取控制",
+            "hint": "控制此入口及自动获取行为；开关偏好仍由各浏览器保存",
+            "icon": "shield-check",
+            "dock_group": "control",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 2
+          },
+          {
+            "id": "text_input",
+            "group": "dock",
+            "label": "文本输入",
+            "hint": "中文、表情及多行文本通过设备剪贴板粘贴；也可选择实体键盘输入方式",
+            "icon": "type",
+            "dock_group": "control",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 2
+          },
+          {
+            "id": "reset_view",
+            "group": "dock",
+            "label": "恢复自动方向",
+            "hint": "清除本地旋转偏移，恢复自动横竖屏，不旋转真实设备",
+            "icon": "scan",
+            "dock_group": "view",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 2
+          },
+          {
+            "id": "volume_up",
+            "group": "dock",
+            "label": "音量增加",
+            "hint": "发送设备音量增加按键，需要持有控制权",
+            "icon": "volume-2",
+            "dock_group": "device",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 2
+          },
+          {
+            "id": "volume_down",
+            "group": "dock",
+            "label": "音量降低",
+            "hint": "发送设备音量降低按键，需要持有控制权",
+            "icon": "volume-1",
+            "dock_group": "device",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 2
+          },
+          {
+            "id": "notification_panel",
+            "group": "dock",
+            "label": "安卓通知栏",
+            "hint": "展开安卓系统通知栏，需要持有控制权",
+            "icon": "bell-ring",
+            "dock_group": "device",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 2,
+            "default_enabled": false
+          },
+          {
+            "id": "settings_panel",
+            "group": "dock",
+            "label": "快捷设置",
+            "hint": "展开安卓系统快捷设置，需要持有控制权",
+            "icon": "sliders-horizontal",
+            "dock_group": "device",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 2,
+            "default_enabled": false
+          },
+          {
+            "id": "collapse_panels",
+            "group": "dock",
+            "label": "收起系统面板",
+            "hint": "收起安卓通知栏与快捷设置，需要持有控制权",
+            "icon": "chevrons-up",
+            "dock_group": "device",
+            "levels": [
+              1,
+              2
+            ],
+            "level": 2,
+            "default_enabled": false
+          },
+          {
+            "id": "more",
+            "group": "dock",
+            "label": "更多菜单",
+            "hint": "二级菜单的容器；二级里有功能时才会出现",
+            "icon": "ellipsis",
+            "dock_group": "more",
+            "levels": [
+              1
+            ],
+            "level": 1,
+            "container": true
+          }
+        ]
+      },
+      {
+        "id": "display",
+        "label": "投屏行为",
+        "hint": "画面与控制栏的相处方式；只影响观感，不参与任何权限判定",
+        "items": [
+          {
+            "id": "fullscreen_dock_lift",
+            "group": "display",
+            "label": "全屏打开控制栏时画面上移",
+            "icon": "move-vertical",
+            "hint": "全屏下展开底部控制栏时画面自动上移一小段（用顶部本就空着的留白换出底部空间），收起后归位"
+          }
+        ]
+      }
+    ],
+    "setting_key": "workbench_feature_switches",
+    "layout_key": "workbench_menu_layout",
+    "alas_anchor": "@alas"
+  },
+  "dock": [
+    "@alas",
+    "acquire",
+    "alt_keyboard",
+    "auto_control",
+    "collapse_panels",
+    "fullscreen",
+    "keyboard",
+    "more",
+    "nav",
+    "notification_panel",
+    "reset_view",
+    "rotate",
+    "settings_panel",
+    "shot",
+    "text_input",
+    "volume_down",
+    "volume_up",
+    "watch"
+  ],
+  "anchors": [
+    "@alas",
+    "rotate"
+  ],
+  "video": {
+    "resolution_cap_options": [
+      {
+        "value": 640,
+        "label": "360p",
+        "description": "640 x 360"
+      },
+      {
+        "value": 854,
+        "label": "480p",
+        "description": "854 x 480"
+      },
+      {
+        "value": 960,
+        "label": "540p",
+        "description": "960 x 540"
+      },
+      {
+        "value": 1280,
+        "label": "720p",
+        "description": "1280 x 720"
+      },
+      {
+        "value": 1600,
+        "label": "900p",
+        "description": "1600 x 900"
+      },
+      {
+        "value": 1920,
+        "label": "1080p",
+        "description": "1920 x 1080"
+      }
+    ],
+    "bandwidth_presets": [
+      {
+        "id": "h264:auto",
+        "key": "auto",
+        "codec": "h264",
+        "tier": "auto",
+        "max_mbps": null,
+        "label": "自动",
+        "description": "按观看人数、往返延迟和丢包动态调节，网络恢复后逐步提高清晰度。"
+      },
+      {
+        "id": "h264:2mbps",
+        "key": "2mbps",
+        "codec": "h264",
+        "tier": "2mbps",
+        "max_mbps": 1.3,
+        "label": "弱网 · 2 Mbps",
+        "description": "每路目标码率上限 1.3 Mbps"
+      },
+      {
+        "id": "h264:5mbps",
+        "key": "5mbps",
+        "codec": "h264",
+        "tier": "5mbps",
+        "max_mbps": 3.2,
+        "label": "标准 · 5 Mbps",
+        "description": "每路目标码率上限 3.2 Mbps"
+      },
+      {
+        "id": "h264:10mbps",
+        "key": "10mbps",
+        "codec": "h264",
+        "tier": "10mbps",
+        "max_mbps": 6.5,
+        "label": "高速 · 10 Mbps",
+        "description": "每路目标码率上限 6.5 Mbps"
+      },
+      {
+        "id": "h264:20mbps",
+        "key": "20mbps",
+        "codec": "h264",
+        "tier": "20mbps",
+        "max_mbps": 8.5,
+        "label": "宽裕 · 20 Mbps",
+        "description": "每路目标码率上限 8.5 Mbps"
+      }
+    ],
+    "emergency_preset": {
+      "id": "emergency",
+      "preset_id": "emergency",
+      "name": "应急兼容",
+      "display_name": "应急兼容",
+      "kind": "emergency",
+      "builtin": false,
+      "readonly": true,
+      "editable": false,
+      "enabled": true,
+      "fallback_only": true,
+      "immutable": true,
+      "codec": "h264",
+      "tier": "compatibility",
+      "fullscreen_only": false,
+      "projection_allowed": false,
+      "fullscreen_allowed": false,
+      "width": 640,
+      "height": 360,
+      "max_size": 640,
+      "max_fps": 15,
+      "video_bit_rate": 800000,
+      "fps": 15,
+      "bitrate_mbps": 0.8
+    },
+    "profile_names": [
+      "smooth",
+      "balanced",
+      "sharp",
+      "low_latency"
+    ],
+    "profile_fields": [
+      "video_bit_rate",
+      "max_size",
+      "max_fps"
+    ],
+    "bandwidth_recommendations": {
+      "2mbps": {
+        "smooth": {
+          "video_bit_rate": 800000,
+          "max_size": 854,
+          "max_fps": 20
+        },
+        "balanced": {
+          "video_bit_rate": 1000000,
+          "max_size": 960,
+          "max_fps": 24
+        },
+        "sharp": {
+          "video_bit_rate": 1300000,
+          "max_size": 1280,
+          "max_fps": 24
+        },
+        "low_latency": {
+          "video_bit_rate": 1000000,
+          "max_size": 854,
+          "max_fps": 30
+        }
+      },
+      "5mbps": {
+        "smooth": {
+          "video_bit_rate": 1200000,
+          "max_size": 960,
+          "max_fps": 24
+        },
+        "balanced": {
+          "video_bit_rate": 2400000,
+          "max_size": 1280,
+          "max_fps": 24
+        },
+        "sharp": {
+          "video_bit_rate": 3200000,
+          "max_size": 1280,
+          "max_fps": 30
+        },
+        "low_latency": {
+          "video_bit_rate": 1800000,
+          "max_size": 960,
+          "max_fps": 30
+        }
+      },
+      "10mbps": {
+        "smooth": {
+          "video_bit_rate": 2400000,
+          "max_size": 1280,
+          "max_fps": 24
+        },
+        "balanced": {
+          "video_bit_rate": 3500000,
+          "max_size": 1280,
+          "max_fps": 30
+        },
+        "sharp": {
+          "video_bit_rate": 6500000,
+          "max_size": 1920,
+          "max_fps": 30
+        },
+        "low_latency": {
+          "video_bit_rate": 3000000,
+          "max_size": 1280,
+          "max_fps": 30
+        }
+      },
+      "20mbps": {
+        "smooth": {
+          "video_bit_rate": 3000000,
+          "max_size": 1280,
+          "max_fps": 24
+        },
+        "balanced": {
+          "video_bit_rate": 5000000,
+          "max_size": 1600,
+          "max_fps": 30
+        },
+        "sharp": {
+          "video_bit_rate": 8500000,
+          "max_size": 1920,
+          "max_fps": 30
+        },
+        "low_latency": {
+          "video_bit_rate": 4000000,
+          "max_size": 1280,
+          "max_fps": 30
+        }
+      }
+    },
+    "profile_labels": {
+      "smooth": "流畅",
+      "balanced": "稳定",
+      "sharp": "高清",
+      "low_latency": "低延迟"
+    },
+    "profiles": {
+      "smooth": {
+        "video_bit_rate": 1000000,
+        "max_size": 854,
+        "max_fps": 20
+      },
+      "balanced": {
+        "video_bit_rate": 3000000,
+        "max_size": 1280,
+        "max_fps": 30
+      },
+      "sharp": {
+        "video_bit_rate": 6000000,
+        "max_size": 1920,
+        "max_fps": 30
+      },
+      "low_latency": {
+        "video_bit_rate": 2000000,
+        "max_size": 960,
+        "max_fps": 30
+      }
+    },
+    "limits": {
+      "video_bit_rate": [
+        100000,
+        10000000
+      ],
+      "max_size": [
+        640,
+        1920
+      ],
+      "max_fps": [
+        0,
+        240
+      ]
+    },
+    "stream_modes": [
+      "raw",
+      "protocol",
+      "legacy"
+    ],
+    "min_preset_max_size": 854,
+    "max_preset_max_size": 1920,
+    "fullscreen_min_max_size": 1280
+  }
+}
