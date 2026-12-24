@@ -32,12 +32,12 @@ type Store struct {
 	deviceSalt string
 }
 
-// Open uses SQLite writer serialization, a busy timeout on each connection and WAL readers.
-func Open(dir string) (*Store, error) {
+// openSQLite shares the file permissions and per-connection pragmas between both databases.
+func openSQLite(dir, name string) (*sql.DB, error) {
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return nil, e
 	}
-	path, e := filepath.Abs(filepath.Join(dir, "webscrcpy.db"))
+	path, e := filepath.Abs(filepath.Join(dir, name))
 	if e != nil {
 		return nil, e
 	}
@@ -56,6 +56,15 @@ func Open(dir string) (*Store, error) {
 		return nil, e
 	}
 	db.SetMaxOpenConns(8)
+	return db, nil
+}
+
+// Open uses SQLite writer serialization, a busy timeout on each connection and WAL readers.
+func Open(dir string) (*Store, error) {
+	db, e := openSQLite(dir, "webscrcpy.db")
+	if e != nil {
+		return nil, e
+	}
 	s := &Store{DB: db, Dir: dir}
 	if e = s.setup(); e != nil {
 		db.Close()
