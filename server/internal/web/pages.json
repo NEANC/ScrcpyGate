@@ -1,0 +1,723 @@
+{
+  "endpoints": {
+    "auth.login": {
+      "path": "/api/auth/login",
+      "method": "POST"
+    },
+    "auth.logout": {
+      "path": "/api/auth/logout",
+      "method": "POST"
+    },
+    "session.current": {
+      "path": "/api/me",
+      "method": "GET"
+    },
+    "account.password": {
+      "path": "/api/account/password",
+      "method": "PUT"
+    },
+    "account.password-reminder.dismiss": {
+      "path": "/api/account/password-reminder/dismiss",
+      "method": "POST"
+    },
+    "login.sessions": {
+      "path": "/api/admin/login-sessions",
+      "method": "GET"
+    },
+    "login.sessions.revoke": {
+      "path": "/api/admin/login-sessions/:sessionId",
+      "method": "DELETE"
+    },
+    "account.sessions": {
+      "path": "/api/security/sessions",
+      "method": "GET"
+    },
+    "account.sessions.revoke": {
+      "path": "/api/security/sessions/:sessionId",
+      "method": "DELETE"
+    },
+    "login.guard": {
+      "path": "/api/admin/login-guard",
+      "method": "GET"
+    },
+    "login.guard.update": {
+      "path": "/api/admin/login-guard",
+      "method": "PUT"
+    },
+    "login.guard.unlock": {
+      "path": "/api/admin/login-guard/unlock",
+      "method": "POST"
+    },
+    "users.permissions": {
+      "path": "/api/admin/permissions",
+      "method": "GET"
+    },
+    "users.permissions.update": {
+      "path": "/api/admin/users/:username/permissions",
+      "method": "PUT"
+    },
+    "notifications.list": {
+      "path": "/api/notifications",
+      "method": "GET"
+    },
+    "notifications.markRead": {
+      "path": "/api/notifications/read",
+      "method": "POST"
+    },
+    "account.policy": {
+      "path": "/api/admin/settings",
+      "method": "GET"
+    },
+    "account.policy.update": {
+      "path": "/api/admin/settings",
+      "method": "PUT"
+    },
+    "logs.retention": {
+      "path": "/api/admin/settings",
+      "method": "GET"
+    },
+    "logs.retention.update": {
+      "path": "/api/admin/settings",
+      "method": "PUT"
+    },
+    "devices.list": {
+      "path": "/api/devices",
+      "method": "GET"
+    },
+    "sessions.list": {
+      "path": "/api/devices",
+      "method": "GET"
+    },
+    "sessions.create": {
+      "path": "/api/devices/:deviceId/mirror/start",
+      "method": "POST"
+    },
+    "sessions.stop": {
+      "path": "/api/devices/:deviceId/mirror/stop",
+      "method": "POST"
+    },
+    "sessions.action": {
+      "path": "/api/devices/:deviceId/control/action",
+      "method": "POST"
+    },
+    "sessions.disconnect-all": {
+      "path": "/api/admin/sessions/disconnect-all",
+      "method": "POST"
+    },
+    "sessions.control.acquire": {
+      "path": "/api/devices/:deviceId/control/acquire",
+      "method": "POST"
+    },
+    "sessions.control.takeover": {
+      "path": "/api/devices/:deviceId/control/takeover",
+      "method": "POST"
+    },
+    "sessions.control.release": {
+      "path": "/api/devices/:deviceId/control/release",
+      "method": "POST"
+    },
+    "sessions.control.transfer": {
+      "path": "/api/admin/devices/:deviceId/control/transfer",
+      "method": "POST"
+    },
+    "workbench.snapshot": {
+      "path": "/api/workbench/snapshot",
+      "method": "GET"
+    },
+    "quality.config": {
+      "path": "/api/video/preferences",
+      "method": "GET"
+    },
+    "quality.update": {
+      "path": "/api/video/preferences",
+      "method": "PUT"
+    },
+    "mirror.fullscreen": {
+      "path": "/api/devices/:deviceId/mirror/settings",
+      "method": "PUT"
+    },
+    "quality.presets.list": {
+      "path": "/api/admin/video/presets",
+      "method": "GET"
+    },
+    "quality.presets.create": {
+      "path": "/api/admin/video/presets",
+      "method": "POST"
+    },
+    "quality.presets.update": {
+      "path": "/api/admin/video/presets/:presetId",
+      "method": "PUT"
+    },
+    "quality.presets.delete": {
+      "path": "/api/admin/video/presets/:presetId",
+      "method": "DELETE"
+    },
+    "quality.admin.config": {
+      "path": "/api/admin/video",
+      "method": "GET"
+    },
+    "quality.admin.update": {
+      "path": "/api/admin/video",
+      "method": "PUT"
+    },
+    "quality.status": {
+      "path": "/api/admin/video/status",
+      "method": "GET"
+    },
+    "quality.clients": {
+      "path": "/api/admin/video/status",
+      "method": "GET"
+    },
+    "quality.reset": {
+      "path": "/api/admin/video",
+      "method": "PUT"
+    },
+    "quality.restart": {
+      "path": "/api/admin/video/restart",
+      "method": "POST"
+    },
+    "workbench.features": {
+      "path": "/api/admin/workbench",
+      "method": "GET"
+    },
+    "workbench.features.update": {
+      "path": "/api/admin/workbench",
+      "method": "PUT"
+    },
+    "workbench.features.reset": {
+      "path": "/api/admin/workbench/reset",
+      "method": "POST"
+    },
+    "alas.configs": {
+      "path": "/api/alas/configs",
+      "method": "GET"
+    },
+    "devices.metrics": {
+      "path": "/api/devices/:deviceId/metrics",
+      "method": "GET"
+    },
+    "alas.status": {
+      "path": "/api/alas/status",
+      "method": "GET"
+    },
+    "alas.toggle": {
+      "path": "/api/alas/toggle",
+      "method": "POST"
+    },
+    "alas.exitGuard": {
+      "path": "/api/alas/exit-guard",
+      "method": "GET"
+    },
+    "alas.exitGuard.update": {
+      "path": "/api/alas/exit-guard",
+      "method": "PUT"
+    },
+    "dashboard.overview": {
+      "path": "/api/admin/dashboard/snapshot",
+      "method": "GET"
+    },
+    "dashboard.overview.alas": {
+      "path": "/api/admin/overview/alas",
+      "method": "GET"
+    },
+    "devices.check": {
+      "path": "/api/admin/devices/:id/adb/test",
+      "method": "POST"
+    },
+    "devices.create": {
+      "path": "/api/admin/devices",
+      "method": "PUT"
+    },
+    "devices.update": {
+      "path": "/api/admin/devices",
+      "method": "PUT"
+    },
+    "devices.delete": {
+      "path": "/api/admin/devices/:id",
+      "method": "DELETE"
+    },
+    "devices.permissions.update": {
+      "path": "/api/admin/permissions",
+      "method": "PUT"
+    },
+    "devices.alas.bind": {
+      "path": "/api/admin/alas/permissions",
+      "method": "PUT"
+    },
+    "permissions.catalog": {
+      "path": "/api/admin/permissions",
+      "method": "GET"
+    },
+    "users.list": {
+      "path": "/api/admin/users",
+      "method": "GET"
+    },
+    "users.create": {
+      "path": "/api/admin/users",
+      "method": "PUT"
+    },
+    "users.update": {
+      "path": "/api/admin/users",
+      "method": "PUT"
+    },
+    "users.delete": {
+      "path": "/api/admin/users/:id",
+      "method": "DELETE"
+    },
+    "users.reset-password": {
+      "path": "/api/admin/users",
+      "method": "PUT"
+    },
+    "users.password-reminder": {
+      "path": "/api/admin/users/:id/password-reminder",
+      "method": "POST"
+    },
+    "push.config": {
+      "path": "/api/admin/push",
+      "method": "GET"
+    },
+    "push.save": {
+      "path": "/api/admin/push",
+      "method": "PUT"
+    },
+    "push.test": {
+      "path": "/api/admin/push/test",
+      "method": "POST"
+    },
+    "push.alasTemplate": {
+      "path": "/api/admin/push/alas-template",
+      "method": "GET"
+    },
+    "push.alasTemplate.save": {
+      "path": "/api/admin/push/alas-template",
+      "method": "PUT"
+    },
+    "push.alasConfigs": {
+      "path": "/api/admin/alas/configs",
+      "method": "GET"
+    },
+    "push.deliveries": {
+      "path": "/api/admin/push/deliveries",
+      "method": "GET"
+    },
+    "logs.list": {
+      "path": "/api/admin/runtime-logs",
+      "method": "GET"
+    },
+    "logs.audit": {
+      "path": "/api/admin/logs",
+      "method": "GET"
+    },
+    "access.summary": {
+      "path": "/api/admin/access/summary",
+      "method": "GET"
+    },
+    "access.records": {
+      "path": "/api/admin/access/records",
+      "method": "GET"
+    },
+    "access.hints": {
+      "path": "/api/admin/access/hints",
+      "method": "GET"
+    },
+    "access.status": {
+      "path": "/api/admin/access/status",
+      "method": "GET"
+    },
+    "ban.list": {
+      "path": "/api/admin/ip-bans",
+      "method": "GET"
+    },
+    "ban.create": {
+      "path": "/api/admin/ip-bans",
+      "method": "POST"
+    },
+    "ban.lift": {
+      "path": "/api/admin/ip-bans/:ip",
+      "method": "DELETE"
+    },
+    "ban.events": {
+      "path": "/api/admin/ip-bans/:ip/events",
+      "method": "GET"
+    },
+    "geo.status": {
+      "path": "/api/admin/geo/status",
+      "method": "GET"
+    },
+    "geo.database.delete": {
+      "path": "/api/admin/geo/databases/:edition",
+      "method": "DELETE"
+    },
+    "geo.check": {
+      "path": "/api/admin/geo/check",
+      "method": "POST"
+    },
+    "geo.simulate": {
+      "path": "/api/admin/geo/simulate",
+      "method": "GET"
+    },
+    "geo.preview": {
+      "path": "/api/admin/geo/preview",
+      "method": "POST"
+    },
+    "access.export": {
+      "path": "/api/admin/access/export",
+      "method": "POST"
+    },
+    "logs.audit.detail": {
+      "path": "/api/admin/logs/:id",
+      "method": "GET"
+    },
+    "alerts.list": {
+      "path": "/api/admin/alerts",
+      "method": "GET"
+    },
+    "alerts.resolve": {
+      "path": "/api/admin/alerts/:id/resolve",
+      "method": "POST"
+    },
+    "admin.dashboard.snapshot": {
+      "path": "/api/admin/dashboard/snapshot",
+      "method": "GET"
+    },
+    "logs.export": {
+      "path": "/api/admin/logs/export",
+      "method": "POST"
+    },
+    "logs.integrity": {
+      "path": "/api/admin/logs/integrity-check",
+      "method": "POST"
+    },
+    "alas.overview": {
+      "path": "/api/admin/alas/permissions",
+      "method": "GET"
+    },
+    "alas.permissions.catalog": {
+      "path": "/api/admin/alas/permissions",
+      "method": "GET"
+    },
+    "alas.catalog": {
+      "path": "/api/admin/alas/configs",
+      "method": "GET"
+    },
+    "alas.settings.update": {
+      "path": "/api/admin/alas",
+      "method": "PUT"
+    },
+    "alas.config.action": {
+      "path": "/api/admin/alas/toggle",
+      "method": "POST"
+    },
+    "alas.relations.update": {
+      "path": "/api/admin/alas/permissions",
+      "method": "PUT"
+    },
+    "alas.relations.create": {
+      "path": "/api/admin/alas/permissions",
+      "method": "PUT"
+    },
+    "alas.relations.delete": {
+      "path": "/api/admin/alas/permissions",
+      "method": "PUT"
+    },
+    "alas.relations.bulkUpdate": {
+      "path": "/api/admin/alas/permissions",
+      "method": "PUT"
+    },
+    "alas.connection.check": {
+      "path": "/api/admin/alas/check",
+      "method": "POST"
+    },
+    "alas.features": {
+      "path": "/api/admin/alas/features",
+      "method": "GET"
+    },
+    "alas.features.update": {
+      "path": "/api/admin/alas/features",
+      "method": "PUT"
+    },
+    "alas.visibility": {
+      "path": "/api/admin/alas/visibility",
+      "method": "GET"
+    },
+    "alas.visibility.update": {
+      "path": "/api/admin/alas/visibility",
+      "method": "PUT"
+    },
+    "alas.config.status": {
+      "path": "/api/admin/alas",
+      "method": "GET"
+    },
+    "alas.grid.status": {
+      "path": "/api/admin/overview/alas",
+      "method": "GET"
+    }
+  },
+  "scripts": {
+    "mirror.html": [
+      "<script src=\"/static/shared/presence.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/expiry-notice.css\">",
+      "<script src=\"/static/shared/expiry-notice.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/page-runtime.css\">",
+      "<script src=\"/static/shared/page-runtime.js\"></script>",
+      "<script src=\"/static/shared/access-status.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/switch.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/segmented.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/mirror-page.css\">",
+      "<script defer src=\"/static/shared/workbench-dock.js\"></script>",
+      "<script src=\"/static/vendor/jmuxer.min.js\"></script>",
+      "<script src=\"/static/shared/input.js\"></script>",
+      "<script src=\"/static/shared/mirror-notifications.js\"></script>",
+      "<script src=\"/static/shared/mirror-devices.js\"></script>",
+      "<script src=\"/static/shared/mirror-controls.js\"></script>",
+      "<script src=\"/static/shared/display-control.js\"></script>",
+      "<script src=\"/static/shared/raw-v2.js\"></script>",
+      "<script src=\"/static/shared/rtc-viewer.js\"></script>",
+      "<script src=\"/static/shared/video-transition.js\"></script>",
+      "<script defer src=\"/static/shared/admin-dashboard.js\"></script>",
+      "<script src=\"/static/shared/audit-mapping.js\"></script>",
+      "<script src=\"/static/shared/dashboard-state.js\"></script>",
+      "<script src=\"/static/shared/viewer-policy.js\"></script>",
+      "<script src=\"/static/shared/record-cadence.js\"></script>",
+      "<script src=\"/static/shared/v2-adapter.js\"></script>",
+      "<script src=\"/static/shared/mirror-grid.js\"></script>",
+      "<script defer src=\"/static/shared/mirror-page.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",
+      "<script defer src=\"/static/shared/ui-hints.js\"></script>"
+    ],
+    "admin.html": [
+      "<script src=\"/static/shared/presence.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/expiry-notice.css\">",
+      "<script src=\"/static/shared/expiry-notice.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/page-runtime.css\">",
+      "<script src=\"/static/shared/page-runtime.js\"></script>",
+      "<script src=\"/static/shared/access-status.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/switch.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/segmented.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-dashboard.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-page.css\">",
+      "<script defer src=\"/static/shared/admin-shell.js\"></script>",
+      "<script defer src=\"/static/shared/admin-dashboard.js\"></script>",
+      "<script src=\"/static/shared/audit-mapping.js\"></script>",
+      "<script src=\"/static/shared/dashboard-state.js\"></script>",
+      "<script src=\"/static/shared/v2-adapter.js\"></script>",
+      "<script defer src=\"/static/shared/admin-page.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-workspace.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",
+      "<script defer src=\"/static/shared/ui-hints.js\"></script>"
+    ],
+    "devices.html": [
+      "<script src=\"/static/shared/presence.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/expiry-notice.css\">",
+      "<script src=\"/static/shared/expiry-notice.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/page-runtime.css\">",
+      "<script src=\"/static/shared/page-runtime.js\"></script>",
+      "<script src=\"/static/shared/access-status.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/switch.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/segmented.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/devices-page.css\">",
+      "<script defer src=\"/static/shared/admin-dashboard.js\"></script>",
+      "<script src=\"/static/shared/audit-mapping.js\"></script>",
+      "<script src=\"/static/shared/dashboard-state.js\"></script>",
+      "<script src=\"/static/shared/v2-adapter.js\"></script>",
+      "<script defer src=\"/static/shared/admin-shell.js\"></script>",
+      "<script defer src=\"/static/shared/devices-page.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-workspace.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",
+      "<script defer src=\"/static/shared/ui-hints.js\"></script>"
+    ],
+    "users.html": [
+      "<script src=\"/static/shared/presence.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/expiry-notice.css\">",
+      "<script src=\"/static/shared/expiry-notice.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/page-runtime.css\">",
+      "<script src=\"/static/shared/page-runtime.js\"></script>",
+      "<script src=\"/static/shared/access-status.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/switch.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/segmented.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/users-page.css\">",
+      "<script defer src=\"/static/shared/admin-dashboard.js\"></script>",
+      "<script src=\"/static/shared/audit-mapping.js\"></script>",
+      "<script src=\"/static/shared/dashboard-state.js\"></script>",
+      "<script src=\"/static/shared/v2-adapter.js\"></script>",
+      "<script defer src=\"/static/shared/admin-shell.js\"></script>",
+      "<script defer src=\"/static/shared/users-page.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-workspace.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",
+      "<script defer src=\"/static/shared/ui-hints.js\"></script>"
+    ],
+    "alas.html": [
+      "<script src=\"/static/shared/presence.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/expiry-notice.css\">",
+      "<script src=\"/static/shared/expiry-notice.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/page-runtime.css\">",
+      "<script src=\"/static/shared/page-runtime.js\"></script>",
+      "<script src=\"/static/shared/access-status.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/switch.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/segmented.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/alas-page.css\">",
+      "<script defer src=\"/static/shared/admin-dashboard.js\"></script>",
+      "<script src=\"/static/shared/audit-mapping.js\"></script>",
+      "<script src=\"/static/shared/dashboard-state.js\"></script>",
+      "<script src=\"/static/shared/v2-adapter.js\"></script>",
+      "<script defer src=\"/static/shared/admin-shell.js\"></script>",
+      "<script defer src=\"/static/shared/alas-page.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-workspace.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",
+      "<script defer src=\"/static/shared/ui-hints.js\"></script>"
+    ],
+    "quality.html": [
+      "<script src=\"/static/shared/presence.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/expiry-notice.css\">",
+      "<script src=\"/static/shared/expiry-notice.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/page-runtime.css\">",
+      "<script src=\"/static/shared/page-runtime.js\"></script>",
+      "<script src=\"/static/shared/access-status.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/switch.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/segmented.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/quality-page.css\">",
+      "<script defer src=\"/static/shared/admin-dashboard.js\"></script>",
+      "<script src=\"/static/shared/audit-mapping.js\"></script>",
+      "<script src=\"/static/shared/dashboard-state.js\"></script>",
+      "<script src=\"/static/shared/v2-adapter.js\"></script>",
+      "<script defer src=\"/static/shared/admin-shell.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/runtime-settings.css\">",
+      "<script defer src=\"/static/shared/runtime-settings.js\"></script>",
+      "<script defer src=\"/static/shared/quality-page.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-workspace.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",
+      "<script defer src=\"/static/shared/ui-hints.js\"></script>"
+    ],
+    "site.html": [
+      "<script src=\"/static/shared/presence.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/expiry-notice.css\">",
+      "<script src=\"/static/shared/expiry-notice.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/page-runtime.css\">",
+      "<script src=\"/static/shared/page-runtime.js\"></script>",
+      "<script src=\"/static/shared/access-status.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/switch.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/segmented.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-shell.css\">",
+      "<script src=\"/static/shared/v2-adapter.js\"></script>",
+      "<script defer src=\"/static/shared/admin-shell.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/runtime-settings.css\">",
+      "<script defer src=\"/static/shared/runtime-settings.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-workspace.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",
+      "<script defer src=\"/static/shared/ui-hints.js\"></script>"
+    ],
+    "security.html": [
+      "<script src=\"/static/shared/presence.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/expiry-notice.css\">",
+      "<script src=\"/static/shared/expiry-notice.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/page-runtime.css\">",
+      "<script src=\"/static/shared/page-runtime.js\"></script>",
+      "<script src=\"/static/shared/access-status.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/switch.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/segmented.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-shell.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/security-page.css\">",
+      "<script src=\"/static/shared/v2-adapter.js\"></script>",
+      "<script defer src=\"/static/shared/admin-shell.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/runtime-settings.css\">",
+      "<script defer src=\"/static/shared/runtime-settings.js\"></script>",
+      "<script defer src=\"/static/shared/security-page.js\"></script>",
+      "<script defer src=\"/static/shared/access-log-panel.js\"></script>",
+      "<script defer src=\"/static/shared/ban-panel.js\"></script>",
+      "<script defer src=\"/static/shared/geo-panel.js\"></script>",
+      "<script src=\"/static/shared/pow-solver.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-workspace.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",
+      "<script defer src=\"/static/shared/ui-hints.js\"></script>"
+    ],
+    "mirror-admin.html": [
+      "<script src=\"/static/shared/presence.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/expiry-notice.css\">",
+      "<script src=\"/static/shared/expiry-notice.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/page-runtime.css\">",
+      "<script src=\"/static/shared/page-runtime.js\"></script>",
+      "<script src=\"/static/shared/access-status.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/switch.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/segmented.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-shell.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/mirror-admin-page.css\">",
+      "<script src=\"/static/shared/v2-adapter.js\"></script>",
+      "<script defer src=\"/static/shared/admin-shell.js\"></script>",
+      "<script defer src=\"/static/shared/workbench-dock.js\"></script>",
+      "<script defer src=\"/static/shared/mirror-admin-page.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-workspace.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",
+      "<script defer src=\"/static/shared/ui-hints.js\"></script>"
+    ],
+    "logs.html": [
+      "<script src=\"/static/shared/presence.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/expiry-notice.css\">",
+      "<script src=\"/static/shared/expiry-notice.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/page-runtime.css\">",
+      "<script src=\"/static/shared/page-runtime.js\"></script>",
+      "<script src=\"/static/shared/access-status.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/switch.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/segmented.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/logs-page.css\">",
+      "<script defer src=\"/static/shared/admin-dashboard.js\"></script>",
+      "<script src=\"/static/shared/audit-mapping.js\"></script>",
+      "<script src=\"/static/shared/dashboard-state.js\"></script>",
+      "<script src=\"/static/shared/v2-adapter.js\"></script>",
+      "<script defer src=\"/static/shared/admin-shell.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/runtime-settings.css\">",
+      "<script defer src=\"/static/shared/runtime-settings.js\"></script>",
+      "<script defer src=\"/static/shared/logs-page.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-workspace.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",
+      "<script defer src=\"/static/shared/ui-hints.js\"></script>"
+    ],
+    "login.html": [
+      "<link rel=\"stylesheet\" href=\"/static/css/page-runtime.css\">",
+      "<script src=\"/static/shared/page-runtime.js\"></script>",
+      "<script src=\"/static/shared/access-status.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/switch.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/segmented.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/login-page.css\">",
+      "<script src=\"/static/shared/audit-mapping.js\"></script>",
+      "<script src=\"/static/shared/v2-adapter.js\"></script>",
+      "<script src=\"/static/shared/pow-solver.js\"></script>",
+      "<script defer src=\"/static/shared/login-page.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",
+      "<script defer src=\"/static/shared/ui-hints.js\"></script>"
+    ],
+    "push.html": [
+      "<script src=\"/static/shared/presence.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/expiry-notice.css\">",
+      "<script src=\"/static/shared/expiry-notice.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/page-runtime.css\">",
+      "<script src=\"/static/shared/page-runtime.js\"></script>",
+      "<script src=\"/static/shared/access-status.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/switch.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/segmented.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-shell.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/push-page.css\">",
+      "<script src=\"/static/shared/v2-adapter.js\"></script>",
+      "<script defer src=\"/static/shared/admin-shell.js\"></script>",
+      "<script defer src=\"/static/shared/push-page.js\"></script>",
+      "<link rel=\"stylesheet\" href=\"/static/css/admin-workspace.css\">",
+      "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",
+      "<script defer src=\"/static/shared/ui-hints.js\"></script>"
+    ]
+  },
+  "routes": {
+    "/login": "login.html",
+    "/": "mirror.html",
+    "/mirror": "mirror.html",
+    "/admin": "admin.html",
+    "/devices": "devices.html",
+    "/users": "users.html",
+    "/quality": "quality.html",
+    "/site": "site.html",
+    "/mirror-admin": "mirror-admin.html",
+    "/alas": "alas.html",
+    "/security": "security.html",
+    "/logs": "logs.html",
+    "/push": "push.html"
+  },
+  "favicon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><rect width=\"64\" height=\"64\" rx=\"14\" fill=\"#007aff\"/><rect x=\"24\" y=\"14\" width=\"16\" height=\"34\" rx=\"4\" fill=\"#ffffff\"/><rect x=\"27\" y=\"18\" width=\"10\" height=\"26\" rx=\"2\" fill=\"#007aff\"/></svg>"
+}

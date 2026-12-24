@@ -1,0 +1,149 @@
+// Package web serves the existing HTML documents and their per-request configuration.
+package web
+
+import (
+	"crypto/sha256"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
+	"html"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+//go:embed pages.json
+var manifest []byte
+
+type Pages struct {
+	Endpoints json.RawMessage
+	Scripts   map[string][]string
+	Routes    map[string]string
+	Favicon   string
+	cfg       *config.Config
+	version   string
+	templates map[string]string
+}
+
+var asset = regexp.MustCompile(`(?:\.\./|\./|/)(?:static/)?((?:shared|vendor|css)/[^"'\s?<>]+)(?:\?v=[a-zA-Z0-9_-]+)?`)
+var inline = regexp.MustCompile(`<script([^>]*)>`)
+var remember = regexp.MustCompile(`(?s)<label class="login-remember">.*?</label>`)
+
+// Load resolves each referenced static asset once and preserves its cache-busting version.
+func Load(root string, c *config.Config) (*Pages, error) {
+	p := &Pages{cfg: c, templates: map[string]string{}}
+	if e := json.Unmarshal(manifest, p); e != nil {
+		return nil, e
+	}
+	v, e := os.ReadFile(filepath.Join(root, "VERSION"))
+	if e != nil {
+		return nil, e
+	}
+	p.version = html.EscapeString(strings.TrimSpace(string(v)))
+	if p.version != "dev" {
+		p.version = "v" + strings.TrimPrefix(p.version, "v")
+	}
+	hashes := map[string]string{}
+	for file, assets := range p.Scripts {
+		b, e := os.ReadFile(filepath.Join(root, "static", "pages", file))
+		if e != nil {
+			return nil, e
+		}
+		body := strings.Replace(string(b), "</head>", "<!--sg-config-->"+strings.Join(assets, "")+"</head>", 1)
+		if file == "alas.html" {
+			body = strings.Replace(body, "<head>", `<head><script>window.ScrcpyGatePrefetchUrls=["/api/admin/alas/setup"];</script><script src="/static/shared/read-prefetch.js"></script>`, 1)
+		}
+		p.templates[file] = asset.ReplaceAllStringFunc(body, func(path string) string {
+			name := asset.FindStringSubmatch(path)[1]
+			if hashes[name] == "" {
+				data, err := os.ReadFile(filepath.Join(root, "static", name))
+				if err != nil {
+					e = err
+					return path
+				}
+				h := sha256.Sum256(data)
+				hashes[name] = fmt.Sprintf("%x", h[:6])
+			}
+			return "/static/" + name + "?v=" + hashes[name]
+		})
+		if e != nil {
+			return nil, e
+		}
+	}
+	return p, nil
+}
+
+// Serve enforces page visibility independently of API authorization.
+func (p *Pages) Serve(w http.ResponseWriter, r *http.Request, role, csrf string, mustChange bool) {
+	file := p.Routes[r.URL.Path]
+	if file == "login.html" && role != "" {
+		http.Redirect(w, r, "/", 302)
+		return
+	}
+	if file != "login.html" && role == "" {
+		http.Redirect(w, r, "/login", 302)
+		return
+	}
+	if file != "login.html" && file != "mirror.html" {
+		if mustChange {
+			http.Redirect(w, r, "/mirror?password_change=1", 302)
+			return
+		}
+		if role != "admin" {
+			http.Redirect(w, r, "/", 302)
+			return
+		}
+	}
+	if file == "quality.html" {
+		if dest := map[string]string{"login": "/site#login", "sessions": "/security#sessions", "logs": "/logs#maintenance"}[r.URL.Query().Get("group")]; dest != "" {
+			http.Redirect(w, r, dest, 302)
+			return
+		}
+	}
+	body := p.templates[file]
+	body = strings.ReplaceAll(body, `<div class="side-version">ScrcpyGate</div>`, `<div class="side-version" data-product-version>ScrcpyGate `+p.version+"</div>")
+	if file == "login.html" {
+		if p.cfg.Bool("show_version", true) {
+			body = strings.ReplaceAll(body, "© ScrcpyGate", "© ScrcpyGate · "+p.version)
+		}
+		body = strings.ReplaceAll(body, "ScrcpyGate", html.EscapeString(p.cfg.String("site_title", "ScrcpyGate")))
+		if notice := p.cfg.String("login_notice", ""); notice != "" {
+			body = strings.Replace(body, "</h1>", `</h1><p class="login-notice">`+html.EscapeString(notice)+"</p>", 1)
+		}
+		if !p.cfg.Bool("REMEMBER_ENABLED", true) {
+			body = remember.ReplaceAllString(body, "")
+		}
+	}
+	lang := r.Header.Get("Accept-Language")
+	if cookie, e := r.Cookie("scrcpygate_locale"); e == nil {
+		lang = cookie.Value
+	}
+	locale := "zh-CN"
+	if strings.HasPrefix(strings.ToLower(lang), "en") {
+		locale = "en-US"
+	}
+	cfg, _ := json.Marshal(map[string]any{"baseUrl": "", "locale": locale, "endpoints": p.Endpoints, "rtcTurn": false})
+	nonce := storage.Token(16)
+	prefix := ""
+	if csrf != "" {
+		prefix = `<meta name="csrf-token" content="` + html.EscapeString(csrf) + `">`
+	}
+	prefix += "<script>window.ScrcpyGateConfig = " + string(cfg) + ";</script>"
+	// The configuration must precede the deferred page scripts.
+	body = strings.Replace(body, "<!--sg-config-->", prefix, 1)
+	body = inline.ReplaceAllStringFunc(body, func(tag string) string {
+		if strings.Contains(tag, " src=") {
+			return tag
+		}
+		return strings.TrimSuffix(tag, ">") + ` nonce="` + nonce + `">`
+	})
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-"+nonce+"'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' ws: wss:; media-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+	fmt.Fprint(w, body)
+}

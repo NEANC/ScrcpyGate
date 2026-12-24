@@ -1,0 +1,342 @@
+// Package api connects HTTP and WebSocket handlers to shared authorization and storage.
+package api
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/audit"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/auth"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/web"
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	maxmind "github.com/oschwald/maxminddb-golang/v2"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+type M = map[string]any
+type Server struct {
+	*chi.Mux
+	db     *storage.Store
+	cfg    *config.Config
+	events *audit.Log
+	guard  *auth.Guard
+	cookie string
+	root   string
+}
+type requestKey struct{}
+type request struct {
+	auth.Session
+	ip, sid, action, reason string
+}
+
+// New assembles routes without starting device monitoring or consuming the notification queue.
+func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*Server, error) {
+	g, e := auth.New(db)
+	if e != nil {
+		return nil, e
+	}
+	pages, e := web.Load(root, c)
+	if e != nil {
+		return nil, e
+	}
+	s := &Server{Mux: chi.NewRouter(), db: db, cfg: c, events: events, guard: g, root: root, cookie: "wsid"}
+	if c.Bool("SESSION_COOKIE_SECURE", false) || strings.HasPrefix(c.String("PUBLIC_BASE_URL", ""), "https://") {
+		s.cookie = "__Host-wsid"
+	}
+	s.Use(s.boundary)
+	for _, path := range []string{"/healthz", "/api/access-status", "/alas/access-status"} {
+		s.Get(path, func(w http.ResponseWriter, r *http.Request) { reply(w, 200, M{"ok": true}) })
+	}
+	for path := range pages.Routes {
+		s.Get(path, func(w http.ResponseWriter, r *http.Request) {
+			u := current(r)
+			pages.Serve(w, r, u.Role, u.CSRF, u.MustChange)
+		})
+	}
+	s.Get("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		io.WriteString(w, pages.Favicon)
+	})
+	for _, prefix := range []string{"/static/", "/shared/", "/css/", "/vendor/"} {
+		s.Get(prefix+"*", s.asset)
+		s.Head(prefix+"*", s.asset)
+	}
+	s.Get("/api/auth/challenge", s.challenge)
+	s.Post("/api/auth/login", s.login)
+	s.Group(func(r chi.Router) {
+		r.Use(s.authorize)
+		r.Get("/api/me", s.me)
+		r.Post("/api/auth/logout", s.logout)
+		r.Post("/logout", s.logout)
+		r.Put("/api/account/password", s.password)
+		r.Post("/api/account/password-reminder/dismiss", s.dismiss)
+		r.Get("/api/admin/login-guard", s.policy)
+		r.Put("/api/admin/login-guard", s.policy)
+		r.Post("/api/admin/login-guard/unlock", s.policy)
+	})
+	return s, nil
+}
+
+// asset never serves a directory listing or a raw page outside its authenticated handler.
+func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/static"), "/")
+	if !filepath.IsLocal(name) || strings.ContainsAny(name, "\\:") || strings.HasPrefix(name, "pages/") || strings.HasPrefix(name, "pow-extension/") {
+		http.NotFound(w, r)
+		return
+	}
+	path := filepath.Join(s.root, "static", filepath.FromSlash(name))
+	info, e := os.Stat(path)
+	if e != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	if r.URL.Query().Get("v") != "" {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	http.ServeFile(w, r, path)
+}
+
+// current retrieves identity checked once per HTTP request.
+func current(r *http.Request) *request { return r.Context().Value(requestKey{}).(*request) }
+
+// reply serializes one JSON response.
+func reply(w http.ResponseWriter, status int, data any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(data)
+}
+
+// fail avoids returning raw SQL, file or transport errors.
+func fail(w http.ResponseWriter, code int, detail string) { reply(w, code, M{"detail": detail}) }
+
+// body limits untrusted input and rejects ambiguous JSON properties.
+func body(w http.ResponseWriter, r *http.Request, dest any) bool {
+	data, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if e != nil || len(data) == 0 || jsonv2.Unmarshal(data, dest) != nil {
+		fail(w, 400, "invalid request")
+		return false
+	}
+	return true
+}
+
+// containsIP supports both single proxy addresses and explicitly configured networks.
+func containsIP(raw string, ip netip.Addr) bool {
+	if !ip.IsValid() {
+		return false
+	}
+	for _, entry := range strings.Split(raw, ",") {
+		v := strings.TrimSpace(entry)
+		if a, e := netip.ParseAddr(v); e == nil && a.Unmap() == ip {
+			return true
+		}
+		if p, e := netip.ParsePrefix(v); e == nil && p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// source walks the trusted part of the forwarding chain from the right.
+func (s *Server) source(r *http.Request) (netip.Addr, bool) {
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	ip, _ := netip.ParseAddr(host)
+	ip = ip.Unmap()
+	nets := s.cfg.String("TRUSTED_PROXY_IPS", "127.0.0.1,::1")
+	if !s.cfg.Bool("TRUST_PROXY", false) || !containsIP(nets, ip) {
+		for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP"} {
+			if r.Header.Get(h) != "" {
+				return ip, false
+			}
+		}
+		return ip, true
+	}
+	chain := strings.Split(r.Header.Get("X-Forwarded-For"), ",")
+	for i := len(chain) - 1; i >= 0; i-- {
+		if addr, e := netip.ParseAddr(strings.TrimSpace(chain[i])); e == nil && !containsIP(nets, addr.Unmap()) {
+			return addr.Unmap(), true
+		}
+	}
+	return ip, true
+}
+
+// boundary applies the same host, origin, ban and geo checks to HTTP and WebSocket handshakes.
+func (s *Server) boundary(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.Path == "/healthz" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		ip, ok := s.source(r)
+		if !ok {
+			fail(w, 403, "untrusted proxy")
+			return
+		}
+		public, _ := url.Parse(s.cfg.String("PUBLIC_BASE_URL", ""))
+		base := ""
+		if public != nil {
+			base = public.Host
+		}
+		host := strings.ToLower(strings.TrimSuffix((&url.URL{Host: r.Host}).Hostname(), "."))
+		allowed := false
+		for _, v := range strings.Split("localhost,127.0.0.1,::1,scrcpygate,web-scrcpy,"+s.cfg.String("ALLOWED_HOSTS", "")+","+base, ",") {
+			v = strings.TrimSpace(v)
+			if v == host || strings.EqualFold((&url.URL{Host: v}).Hostname(), host) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed || host == "" {
+			fail(w, 400, "invalid host")
+			return
+		}
+		scheme := "http"
+		if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+			scheme = "https"
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			permitted := strings.EqualFold(origin, scheme+"://"+r.Host)
+			for _, v := range strings.Split(s.cfg.String("ALLOWED_ORIGINS", "")+","+s.cfg.String("PUBLIC_BASE_URL", ""), ",") {
+				if strings.EqualFold(origin, strings.TrimRight(strings.TrimSpace(v), "/")) {
+					permitted = true
+				}
+			}
+			if !permitted {
+				fail(w, 403, "invalid origin")
+				return
+			}
+		}
+		banned, e := s.db.Banned(ip.String())
+		if e != nil {
+			fail(w, 503, "access unavailable")
+			return
+		}
+		if banned {
+			fail(w, 403, "ip_banned")
+			return
+		}
+		if status := s.geo(ip); status != 0 {
+			fail(w, status, "geo_access_denied")
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/static/") || strings.HasPrefix(r.URL.Path, "/shared/") || strings.HasPrefix(r.URL.Path, "/css/") || strings.HasPrefix(r.URL.Path, "/vendor/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		u := &request{ip: ip.String()}
+		if cookie, e := r.Cookie(s.cookie); e == nil {
+			u.sid = cookie.Value
+		}
+		u.Session, e = s.guard.Session(u.sid)
+		if e != nil {
+			fail(w, 503, "session unavailable")
+			return
+		}
+		req := r.WithContext(context.WithValue(r.Context(), requestKey{}, u))
+		rw := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		started := time.Now()
+		next.ServeHTTP(rw, req)
+		if s.events != nil {
+			s.events.Write(audit.Event{User: u.Name, Role: u.Role, Action: u.action, Reason: u.reason, IP: u.ip, Agent: clip(r.UserAgent(), 256), Route: chi.RouteContext(r.Context()).RoutePattern(), Method: r.Method, Status: rw.Status(), Duration: time.Since(started).Milliseconds()})
+		}
+	})
+}
+
+// geo fails closed for enforcing deployments lacking the configured local database.
+func (s *Server) geo(ip netip.Addr) int {
+	if s.cfg.Bool("GEO_ENFORCE_DISABLED", false) || s.db.Setting("geo_mode", s.cfg.String("GEO_MODE", "off")) != "enforce" {
+		return 0
+	}
+	if containsIP(s.db.Setting("geo_allow_cidrs", s.cfg.String("GEO_ALLOW_CIDRS", "")), ip) {
+		return 0
+	}
+	files, _ := filepath.Glob(filepath.Join(s.cfg.String("GEO_DATABASE_DIR", filepath.Join(s.db.Dir, "geoip")), "*.mmdb"))
+	path := ""
+	var newest time.Time
+	for _, f := range files {
+		if stat, e := os.Stat(f); e == nil && stat.ModTime().After(newest) {
+			path = f
+			newest = stat.ModTime()
+		}
+	}
+	if path == "" {
+		return 503
+	}
+	db, e := maxmind.Open(path)
+	if e != nil {
+		return 503
+	}
+	defer db.Close()
+	var code string
+	res := db.Lookup(ip)
+	if res.Err() != nil {
+		return 503
+	}
+	if res.Found() {
+		if e = res.DecodePath(&code, "country", "iso_code"); e != nil {
+			return 503
+		}
+	}
+	if code == "" {
+		if s.db.Setting("geo_unknown_action", s.cfg.String("GEO_UNKNOWN_ACTION", "deny")) == "allow" {
+			return 0
+		}
+		return 403
+	}
+	for _, country := range strings.Fields(strings.ReplaceAll(s.db.Setting("geo_allowed_countries", s.cfg.String("GEO_ALLOWED_COUNTRIES", "CN")), ",", " ")) {
+		if strings.EqualFold(code, country) {
+			return 0
+		}
+	}
+	return 403
+}
+
+// authorize applies session, forced-password, role and CSRF requirements before any mutation.
+func (s *Server) authorize(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		u := current(r)
+		path := r.URL.Path
+		if u.Name == "" {
+			fail(w, 401, "login required")
+			return
+		}
+		if u.MustChange && path != "/api/me" && path != "/api/account/password" && path != "/api/auth/logout" && path != "/logout" {
+			fail(w, 403, "password_change_required")
+			return
+		}
+		if strings.HasPrefix(path, "/api/admin/") && u.Role != "admin" {
+			fail(w, 403, "admin required")
+			return
+		}
+		if r.Method != "GET" && r.Method != "HEAD" {
+			csrf := r.Header.Get("X-CSRF-Token")
+			if path == "/logout" && csrf == "" {
+				r.Body = http.MaxBytesReader(w, r.Body, 8192)
+				csrf = r.PostFormValue("csrf_token")
+			}
+			if csrf == "" || subtle.ConstantTimeCompare([]byte(csrf), []byte(u.CSRF)) != 1 {
+				fail(w, 400, "csrf failed")
+				return
+			}
+			u.action = chi.RouteContext(r.Context()).RoutePattern()
+		}
+		next.ServeHTTP(w, r)
+	})
+}

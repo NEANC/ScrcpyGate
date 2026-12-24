@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/api"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/audit"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
@@ -172,16 +173,15 @@ func serve(s *storage.Store, c *config.Config) error {
 	defer stop()
 	events := audit.Start(s)
 	defer events.Close()
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintln(w, `{"ok":true}`)
-	})
+	mux, err := api.New(s, c, events, c.String("SCRCPYGATE_ROOT", "."))
+	if err != nil {
+		return err
+	}
 	port := c.Int("WEB_SCRCPY_INTERNAL_PORT", c.Int("WEB_SCRCPY_PORT", 5000))
 	if port < 1 || port > 65535 {
 		return errors.New("invalid server port")
 	}
-	srv := &http.Server{Addr: net.JoinHostPort(c.String("WEB_SCRCPY_BIND", "127.0.0.1"), strconv.Itoa(port)), Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	srv := &http.Server{Addr: net.JoinHostPort(c.String("WEB_SCRCPY_INTERNAL_BIND", c.String("WEB_SCRCPY_BIND", "127.0.0.1")), strconv.Itoa(port)), Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	result := make(chan error, 1)
 	go func() { result <- srv.ListenAndServe() }()
 	ticker := time.NewTicker(time.Hour)

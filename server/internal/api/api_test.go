@@ -1,0 +1,158 @@
+package api
+
+import (
+	"encoding/json"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/audit"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// fixture runs the actual router without external device or delivery workers.
+func fixture(t *testing.T) (*Server, *storage.Store) {
+	t.Helper()
+	db, e := storage.Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { db.Close() })
+	if e = db.InitAdmin("demo-login-password"); e != nil {
+		t.Fatal(e)
+	}
+	t.Setenv("LOGIN_CAPTCHA_BITS_BASE", "8")
+	t.Setenv("SESSION_COOKIE_SECURE", "false")
+	t.Setenv("PUBLIC_BASE_URL", "")
+	c, e := config.Load()
+	if e != nil {
+		t.Fatal(e)
+	}
+	events := audit.Start(db)
+	t.Cleanup(events.Close)
+	s, e := New(db, c, events, filepath.Join("..", "..", ".."))
+	if e != nil {
+		t.Fatal(e)
+	}
+	return s, db
+}
+
+// call exercises same-origin browser requests, optionally using a session.
+func call(s *Server, method, path, body, sid, csrf string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+	r.Header.Set("Origin", "http://localhost")
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-CSRF-Token", csrf)
+	if sid != "" {
+		r.AddCookie(&http.Cookie{Name: "wsid", Value: sid})
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	return w
+}
+
+// TestWebLogin checks challenge negotiation through the real browser script and session revocation.
+func TestWebLogin(t *testing.T) {
+	s, db := fixture(t)
+	for _, path := range []string{"/", "/admin", "/users", "/alas", "/mirror", "/quality", "/security", "/devices", "/site", "/mirror-admin", "/logs", "/push"} {
+		if w := call(s, "GET", path, "", "", ""); w.Code != 302 || w.Header().Get("Location") != "/login" {
+			t.Fatal(path, w.Code)
+		}
+	}
+	page := call(s, "GET", "/login", "", "", "")
+	if strings.Index(page.Body.String(), "ScrcpyGateConfig") > strings.Index(page.Body.String(), "pow-solver.js") {
+		t.Fatal("config must precede the solver")
+	}
+	for _, item := range []string{"ScrcpyGateConfig", "/static/shared/login-page.js", "pow-solver.js", "nonce="} {
+		if !strings.Contains(page.Body.String(), item) {
+			t.Fatal(item)
+		}
+	}
+	if w := call(s, "GET", "/static/shared/pow-worker.js", "", "", ""); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	if w := call(s, "GET", "/static/pow-extension/client.js", "", "", ""); w.Code != 404 {
+		t.Fatal(w.Code)
+	}
+	post := func(body string) *httptest.ResponseRecorder { return call(s, "POST", "/api/auth/login", body, "", "") }
+	if w := post(`{"username":"admin","password":"invalid"}`); w.Code != 401 || !strings.Contains(w.Body.String(), `"captcha_required":true`) {
+		t.Fatal(w.Body)
+	}
+	good := `{"username":"admin","password":"demo-login-password"}`
+	if w := post(good); w.Code != 400 || !strings.Contains(w.Body.String(), "CAPTCHA_REQUIRED") {
+		t.Fatal(w.Code, w.Body)
+	}
+	challenge := call(s, "GET", "/api/auth/challenge?user=admin", "", "", "")
+	if w := call(s, "GET", "/api/auth/challenge?user=admin", "", "", ""); w.Code != 429 || w.Header().Get("Retry-After") == "" {
+		t.Fatal("missing cooldown")
+	}
+	cmd := exec.Command("node", "-e", `global.self=globalThis;require('./static/shared/pow-solver.js');const {challenge}=JSON.parse(require('fs').readFileSync(0,'utf8'));ScrcpyGatePow.solve(challenge).then(({solution})=>process.stdout.write(btoa(JSON.stringify({challenge,solution}))));`)
+	cmd.Dir = filepath.Join("..", "..", "..")
+	cmd.Stdin = challenge.Body
+	proof, e := cmd.CombinedOutput()
+	if e != nil {
+		t.Fatal(string(proof), e)
+	}
+	login := post(good[:len(good)-1] + `,"proof":"` + string(proof) + `"}`)
+	if login.Code != 200 {
+		t.Fatal(login.Code, login.Body)
+	}
+	var me map[string]any
+	if e = json.Unmarshal(login.Body.Bytes(), &me); e != nil {
+		t.Fatal(e)
+	}
+	sid, csrf := login.Result().Cookies()[0].Value, me["csrf_token"].(string)
+	if w := call(s, "GET", "/admin", "", sid, ""); w.Code != 200 || !strings.Contains(w.Body.String(), csrf) {
+		t.Fatal("admin CSRF", w.Code)
+	}
+	if w := call(s, "GET", "/api/me", "", sid, ""); w.Code != 200 || strings.Contains(w.Body.String(), "password_hash") {
+		t.Fatal("leaked credentials")
+	}
+	if w := call(s, "POST", "/api/auth/logout", "{}", sid, ""); w.Code != 400 {
+		t.Fatal("missing CSRF protection")
+	}
+	if w := call(s, "PUT", "/api/admin/login-guard", `{"captcha_enabled":false}`, sid, csrf); w.Code != 200 || !strings.Contains(w.Body.String(), `"pow_provider":"builtin"`) {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := call(s, "GET", "/api/auth/challenge", "", "", ""); !strings.Contains(w.Body.String(), `"captcha_enabled":false`) {
+		t.Fatal(w.Body)
+	}
+	if w := call(s, "POST", "/api/auth/logout", "{}", sid, csrf); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+	if w := call(s, "GET", "/api/me", "", sid, ""); w.Code != 401 {
+		t.Fatal("session still active")
+	}
+	if _, e = db.Exec("UPDATE users SET enabled=0"); e != nil {
+		t.Fatal(e)
+	}
+	if w := post(good); w.Code != 401 {
+		t.Fatal("disabled user", w.Code)
+	}
+}
+
+// TestGate checks host, origin, proxy and geo boundaries before handlers run.
+func TestGate(t *testing.T) {
+	s, db := fixture(t)
+	for h, v := range map[string]string{"Origin": "https://elsewhere.test", "X-Forwarded-For": "127.0.0.1"} {
+		r := httptest.NewRequest("GET", "http://localhost/login", nil)
+		r.Header.Set(h, v)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != 403 {
+			t.Fatal(h, w.Code)
+		}
+	}
+	if e := db.Save(map[string]string{"geo_mode": "enforce"}); e != nil {
+		t.Fatal(e)
+	}
+	if w := call(s, "GET", "/login", "", "", ""); w.Code != 503 {
+		t.Fatal(w.Code)
+	}
+	if w := call(s, "GET", "/healthz", "", "", ""); w.Code != 200 {
+		t.Fatal(w.Code)
+	}
+}
