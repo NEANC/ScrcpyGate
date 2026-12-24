@@ -24,16 +24,17 @@ type assignment struct {
 	Effective bool   `json:"effective,omitempty"`
 }
 type grant struct {
-	User    string  `json:"username"`
-	Name    string  `json:"config_name"`
-	Device  *string `json:"device_id"`
-	Enabled *bool   `json:"enabled"`
-	Default *bool   `json:"is_default"`
-	Run     bool    `json:"can_run"`
-	Edit    bool    `json:"can_edit"`
-	All     bool    `json:"delete_all"`
-	Move    bool    `json:"confirm_move"`
-	View    bool    `json:"grant_view"`
+	automatic string
+	User      string  `json:"username"`
+	Name      string  `json:"config_name"`
+	Device    *string `json:"device_id"`
+	Enabled   *bool   `json:"enabled"`
+	Default   *bool   `json:"is_default"`
+	Run       bool    `json:"can_run"`
+	Edit      bool    `json:"can_edit"`
+	All       bool    `json:"delete_all"`
+	Move      bool    `json:"confirm_move"`
+	View      bool    `json:"grant_view"`
 }
 
 // assignments checks stored device permissions even when a user omits the device selector.
@@ -131,6 +132,15 @@ func (s *Server) saveGrant(g grant) (int, any) {
 	e = tx.QueryRow("SELECT coalesce(device_id,''),is_default FROM user_alas_configs WHERE username=? AND config_key=?", g.User, key).Scan(&old, &def)
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return 503, "database unavailable"
+	}
+	if g.automatic != "" {
+		if e == nil {
+			return 409, "already_bound"
+		}
+		var addr string
+		if role != "admin" || tx.QueryRow("SELECT coalesce(nullif(address,''),id) FROM devices WHERE id=?", id).Scan(&addr) != nil || addr != g.automatic {
+			return 409, "device_conflict"
+		}
 	}
 	if g.Device == nil {
 		id = old

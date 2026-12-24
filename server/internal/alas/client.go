@@ -275,6 +275,12 @@ func (c Client) Authorized(ctx context.Context, op, name, target string, data an
 			method = "PUT"
 			data = Payload{"data": data}
 		}
+	case "config-fields":
+		if data != nil {
+			method = "PUT"
+		}
+	case "config-fields/validate":
+		method = "POST"
 	case "configs", "status":
 	case "start", "stop", "restart":
 		method = "POST"

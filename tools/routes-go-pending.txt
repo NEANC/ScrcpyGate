@@ -1,6 +1,3 @@
-POST /api/alas/config-fields/validate
-PUT /api/alas/config-fields
-GET /api/alas/config-fields
 DELETE /alas/embed/proxy/*
 OPTIONS /alas/embed/proxy/*
 PATCH /alas/embed/proxy/*
@@ -30,8 +27,6 @@ DELETE /api/admin/geo/databases/{edition}
 POST /api/admin/geo/upload
 GET /api/admin/geo/simulate
 POST /api/admin/geo/preview
-POST /api/admin/alas/auto-bind
-GET /api/admin/alas/config-matches
 GET /api/admin/settings
 PUT /api/admin/settings
 POST /api/admin/settings/maintenance

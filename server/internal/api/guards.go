@@ -208,6 +208,9 @@ func (s *Server) enforceExpiry(ctx context.Context) {
 
 // MonitorALAS runs the two opt-in policies independently of ADB, streaming and push workers.
 func (s *Server) MonitorALAS(ctx context.Context) {
+	done := make(chan struct{})
+	go func() { defer close(done); s.monitorHealth(ctx) }()
+	defer func() { <-done }()
 	expiry := time.NewTicker(time.Minute)
 	defer expiry.Stop()
 	exits := time.NewTicker(time.Second)
