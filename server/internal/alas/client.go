@@ -191,7 +191,9 @@ func (c Client) request(ctx context.Context, tr *http.Transport, method, op stri
 		return nil, 502
 	}
 	var result Payload
-	if json.Unmarshal(b, &result) != nil || result == nil {
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.UseNumber()
+	if !json.Valid(b) || decoder.Decode(&result) != nil || result == nil {
 		return nil, 502
 	}
 	return result, resp.StatusCode

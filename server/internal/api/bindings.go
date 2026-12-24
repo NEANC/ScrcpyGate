@@ -276,10 +276,21 @@ func (s *Server) permissions(w http.ResponseWriter, r *http.Request) {
 
 // alasPermissions returns both the primary assignment and all device-scoped bindings.
 func (s *Server) alasPermissions(w http.ResponseWriter, r *http.Request) {
+	var syncResult M
+	var field string
 	if r.Method == "PUT" {
 		var g grant
 		if !body(w, r, &g) {
 			return
+		}
+		names := []string{alas.Name(g.Name)}
+		if g.All && g.Name == "" {
+			var e error
+			names, e = s.userConfigNames(g.User)
+			if e != nil {
+				fail(w, 503, "bindings unavailable")
+				return
+			}
 		}
 		code, detail := s.saveGrant(g)
 		if code != 200 {
@@ -287,8 +298,13 @@ func (s *Server) alasPermissions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		current(r).action = "alas_binding_set"
-		if g.Enabled != nil && !*g.Enabled {
+		if g.Enabled != nil && !*g.Enabled || g.All && g.Name == "" {
 			current(r).action = "alas_binding_delete"
+			field = "push_cleanup"
+			syncResult = s.syncTemplates(r.Context(), g.User, names, true)
+		} else {
+			field = "push_setup"
+			syncResult = s.syncTemplate(r.Context(), g.User, names[0], false)
 		}
 	}
 	out, e := s.permissionData()
@@ -300,6 +316,9 @@ func (s *Server) alasPermissions(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		fail(w, 503, "permissions unavailable")
 		return
+	}
+	if field != "" {
+		out[field] = syncResult
 	}
 	out["assignments"] = all
 	out["bindings"] = primaryBindings(all)

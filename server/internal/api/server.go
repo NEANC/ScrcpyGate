@@ -82,6 +82,8 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Use(s.authorize)
 		r.Get("/api/me", s.me)
 		r.Get("/api/admin/push", s.push)
+		r.Get("/api/admin/push/alas-template", s.pushTemplate)
+		r.Put("/api/admin/push/alas-template", s.pushTemplate)
 		r.Put("/api/admin/push", s.push)
 		r.Post("/api/admin/push/test", s.pushTest)
 		r.Get("/api/admin/push/deliveries", s.deliveries)

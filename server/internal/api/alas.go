@@ -372,9 +372,9 @@ func (s *Server) alasConfig(w http.ResponseWriter, r *http.Request) {
 	var data any
 	if r.Method == "PUT" {
 		var p struct {
-			Source string `json:"source"`
-			Target string `json:"target"`
-			Data   any    `json:"data"`
+			Source string          `json:"source"`
+			Target string          `json:"target"`
+			Data   json.RawMessage `json:"data"`
 		}
 		if !body(w, r, &p) {
 			return
@@ -384,13 +384,12 @@ func (s *Server) alasConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		n = alas.Name(p.Source)
 		target = alas.Name(p.Target)
-		if raw, ok := p.Data.(string); ok {
-			if json.Unmarshal([]byte(raw), &p.Data) != nil {
-				fail(w, 400, "invalid config")
-				return
-			}
+		var raw string
+		if json.Unmarshal(p.Data, &raw) == nil {
+			p.Data = json.RawMessage(raw)
 		}
-		if _, ok := p.Data.(M); !ok {
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(p.Data, &obj) != nil || obj == nil {
 			fail(w, 400, "invalid config")
 			return
 		}
