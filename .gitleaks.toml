@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Go module checksum for SQLite's modernc.org/token dependency"
+regexTarget = "line"
+regexes = ['''modernc\.org/token v1\.1\.0 h1:Xl7Ap9dKaEs5kLoOQeQmPWevfnk/DM5qcLcYlA8ys6Y''']

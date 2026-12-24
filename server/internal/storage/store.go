@@ -1,0 +1,222 @@
+// Package storage owns the generation-three SQLite database and credential formats.
+package storage
+
+import (
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	_ "embed"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"golang.org/x/crypto/scrypt"
+	_ "modernc.org/sqlite"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed schema.sql
+var schema string
+
+type Store struct {
+	*sql.DB
+	Dir string
+}
+
+// Open uses SQLite writer serialization, a busy timeout on each connection and WAL readers.
+func Open(dir string) (*Store, error) {
+	if e := os.MkdirAll(dir, 0700); e != nil {
+		return nil, e
+	}
+	path, e := filepath.Abs(filepath.Join(dir, "webscrcpy.db"))
+	if e != nil {
+		return nil, e
+	}
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if e != nil {
+		return nil, e
+	}
+	f.Close()
+	path = filepath.ToSlash(path)
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	u := url.URL{Scheme: "file", Path: path}
+	db, e := sql.Open("sqlite", u.String()+"?_pragma=busy_timeout(10000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate")
+	if e != nil {
+		return nil, e
+	}
+	db.SetMaxOpenConns(8)
+	s := &Store{db, dir}
+	if e = s.setup(); e != nil {
+		db.Close()
+		return nil, e
+	}
+	return s, nil
+}
+
+// setup initializes an empty database or a copy of the supported Python schema atomically.
+func (s *Store) setup() error {
+	var version, count int
+	if e := s.QueryRow("PRAGMA user_version").Scan(&version); e != nil {
+		return e
+	}
+	if e := s.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table'").Scan(&count); e != nil {
+		return e
+	}
+	if (version != 0 || count > 0) && version != 3 {
+		return fmt.Errorf("unsupported schema %d, upgrade with ScrcpyGate 2f9cbad first", version)
+	}
+	if _, e := s.Exec("PRAGMA journal_mode=WAL"); e != nil {
+		return e
+	}
+	tx, e := s.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if _, e = tx.Exec(schema); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+// Setting reads an optional setting. Security-critical reads use QueryRow directly.
+func (s *Store) Setting(key, fallback string) string {
+	var value string
+	if s.QueryRow("SELECT value FROM settings WHERE key=?", key).Scan(&value) != nil {
+		return fallback
+	}
+	return value
+}
+
+// Save commits a related set of settings together.
+func (s *Store) Save(m map[string]string) error {
+	tx, e := s.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	for k, v := range m {
+		if _, e = tx.Exec("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", k, v); e != nil {
+			return e
+		}
+	}
+	return tx.Commit()
+}
+
+// Token generates cookie-safe random bytes without padding.
+func Token(n int) string { return base64.RawURLEncoding.EncodeToString(random(n)) }
+
+// random obtains new salt, key or nonce bytes.
+func random(n int) []byte { b := make([]byte, n); rand.Read(b); return b }
+
+// Digest is the database representation of a browser session identifier.
+func Digest(v string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(v))) }
+
+// HashPassword writes the PBKDF2 format also consumed by the original application.
+func HashPassword(password string) string {
+	salt := random(32)
+	n, _ := strconv.Atoi(os.Getenv("PASSWORD_PBKDF2_ITERATIONS"))
+	if n == 0 {
+		n = 310000
+	}
+	n = max(100000, min(n, 2000000))
+	key, _ := pbkdf2.Key(sha256.New, password, salt, n, 32)
+	return fmt.Sprintf("pbkdf2_sha256$%d$%x$%x", n, salt, key)
+}
+
+// CheckPassword accepts both native records and migrated Werkzeug password hashes.
+func CheckPassword(password, stored string) bool {
+	parts := strings.Split(stored, "$")
+	if len(parts) == 1 {
+		a, b, ok := strings.Cut(stored, ":")
+		if !ok {
+			return false
+		}
+		parts = []string{"pbkdf2_sha256", "100000", a, b}
+	}
+	if len(parts) < 3 {
+		return false
+	}
+	want, e := hex.DecodeString(parts[len(parts)-1])
+	if e != nil {
+		return false
+	}
+	var salt, got []byte
+	var n int
+	switch {
+	case len(parts) == 4 && parts[0] == "pbkdf2_sha256":
+		salt, e = hex.DecodeString(parts[2])
+		if e != nil || len(salt) < 16 || len(salt) > 64 {
+			return false
+		}
+		n, _ = strconv.Atoi(parts[1])
+	case len(parts) == 3 && strings.HasPrefix(parts[0], "pbkdf2:sha256:"):
+		salt = []byte(parts[1])
+		n, _ = strconv.Atoi(strings.TrimPrefix(parts[0], "pbkdf2:sha256:"))
+	case len(parts) == 3 && strings.HasPrefix(parts[0], "scrypt:"):
+		var r, p int
+		if _, e = fmt.Sscanf(parts[0], "scrypt:%d:%d:%d", &n, &r, &p); e != nil || n < 2 || n > 131072 || r < 1 || r > 8 || p < 1 || p > 4 || len(want) != 64 {
+			return false
+		}
+		got, e = scrypt.Key([]byte(password), []byte(parts[1]), n, r, p, 64)
+		return e == nil && subtle.ConstantTimeCompare(want, got) == 1
+	default:
+		return false
+	}
+	if n < 1 || n > 2000000 || len(want) != 32 {
+		return false
+	}
+	got, e = pbkdf2.Key(sha256.New, password, salt, n, 32)
+	return e == nil && subtle.ConstantTimeCompare(want, got) == 1
+}
+
+// InitAdmin creates the first administrator only; it never overwrites an existing account.
+func (s *Store) InitAdmin(password string) error {
+	tx, e := s.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	var count int
+	if e = tx.QueryRow("SELECT count(*) FROM users WHERE role='admin'").Scan(&count); e != nil || count > 0 {
+		return e
+	}
+	generated := password == ""
+	if generated {
+		password = Token(24)
+	} else if len([]rune(password)) < 12 {
+		return errors.New("administrator password must have at least 12 characters")
+	}
+	if _, e = tx.Exec("INSERT INTO users(username,password_hash,role,created_at,must_change_password) VALUES('admin',?,'admin',?,?)", HashPassword(password), time.Now().Format(time.DateTime), generated); e != nil {
+		return e
+	}
+	if generated {
+		path := filepath.Join(s.Dir, "initial_admin_password.txt")
+		f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if e != nil {
+			return e
+		}
+		_, e = f.WriteString(password + "\n")
+		closeErr := f.Close()
+		if e == nil {
+			e = closeErr
+		}
+		if e == nil {
+			e = tx.Commit()
+		}
+		if e != nil {
+			os.Remove(path)
+		}
+		return e
+	}
+	return tx.Commit()
+}
