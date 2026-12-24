@@ -16,7 +16,7 @@ import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/web"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
-	maxmind "github.com/oschwald/maxminddb-golang/v2"
+
 	"io"
 	"net"
 	"net/http"
@@ -38,6 +38,7 @@ type Server struct {
 	guard      *auth.Guard
 	cookie     string
 	root       string
+	version    string
 	devices    *device.Manager
 	mirrors    *mirror.Manager
 	leaseMu    [64]sync.Mutex
@@ -65,7 +66,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	if e != nil {
 		return nil, e
 	}
-	s := &Server{Mux: chi.NewRouter(), db: db, cfg: c, events: events, guard: g, root: root, cookie: "wsid"}
+	s := &Server{Mux: chi.NewRouter(), db: db, cfg: c, events: events, guard: g, root: root, version: strings.TrimPrefix(pages.Version, "v"), cookie: "wsid"}
 	if c.Bool("SESSION_COOKIE_SECURE", false) || strings.HasPrefix(c.String("PUBLIC_BASE_URL", ""), "https://") {
 		s.cookie = "__Host-wsid"
 	}
@@ -122,6 +123,15 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		s.mirrorRoutes(r)
 		s.adminReports(r)
 		s.accessRoutes(r)
+		r.Get("/api/admin/settings", s.siteSettings)
+		r.Get("/api/admin/settings/export", s.siteSettings)
+		r.Put("/api/admin/settings", s.siteSettings)
+		for _, op := range []string{"reset", "import", "maintenance", "restart"} {
+			r.Post("/api/admin/settings/"+op, s.siteSettings)
+		}
+		r.Get("/api/admin/geo/status", s.geoRequest)
+		r.Get("/api/admin/geo/simulate", s.geoRequest)
+		r.Post("/api/admin/geo/preview", s.geoRequest)
 		r.Post("/api/admin/alas/auto-bind", s.alasMatches)
 		r.Get("/api/admin/alas/config-matches", s.alasMatches)
 		r.Get("/api/alas/config-fields", s.configFields)
@@ -377,7 +387,8 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 			fail(w, 403, "ip_banned")
 			return
 		}
-		if status := s.geo(ip); status != 0 {
+		status, country, decision := s.geoDecision(ip)
+		if status != 0 {
 			s.deniedAccess(r, ip.String(), status, map[bool]string{true: "db_unavailable", false: "deny_geo"}[status == 503])
 			fail(w, status, "geo_access_denied")
 			return
@@ -416,58 +427,9 @@ func (s *Server) boundary(next http.Handler) http.Handler {
         AND EXISTS(SELECT 1 FROM users u WHERE u.username=sessions.username AND u.enabled=1)`, idle, idle, u.Hash)
 		}
 		if s.events != nil {
-			s.events.Write(audit.Event{Kind: accessKind(r.URL.Path, r), User: u.Name, Role: u.Role, Action: u.action, Reason: u.reason, IP: u.ip, Agent: clip(r.UserAgent(), 256), Route: chi.RouteContext(r.Context()).RoutePattern(), Method: r.Method, Status: rw.Status(), Duration: time.Since(started).Milliseconds()})
+			s.events.Write(audit.Event{Decision: decision, Country: country, Kind: accessKind(r.URL.Path, r), User: u.Name, Role: u.Role, Action: u.action, Reason: u.reason, IP: u.ip, Agent: clip(r.UserAgent(), 256), Route: chi.RouteContext(r.Context()).RoutePattern(), Method: r.Method, Status: rw.Status(), Duration: time.Since(started).Milliseconds()})
 		}
 	})
-}
-
-// geo fails closed for enforcing deployments lacking the configured local database.
-func (s *Server) geo(ip netip.Addr) int {
-	if s.cfg.Bool("GEO_ENFORCE_DISABLED", false) || s.db.Setting("geo_mode", s.cfg.String("GEO_MODE", "off")) != "enforce" {
-		return 0
-	}
-	if containsIP(s.db.Setting("geo_allow_cidrs", s.cfg.String("GEO_ALLOW_CIDRS", "")), ip) {
-		return 0
-	}
-	files, _ := filepath.Glob(filepath.Join(s.cfg.String("GEO_DATABASE_DIR", filepath.Join(s.db.Dir, "geoip")), "*.mmdb"))
-	path := ""
-	var newest time.Time
-	for _, f := range files {
-		if stat, e := os.Stat(f); e == nil && stat.ModTime().After(newest) {
-			path = f
-			newest = stat.ModTime()
-		}
-	}
-	if path == "" {
-		return 503
-	}
-	db, e := maxmind.Open(path)
-	if e != nil {
-		return 503
-	}
-	defer db.Close()
-	var code string
-	res := db.Lookup(ip)
-	if res.Err() != nil {
-		return 503
-	}
-	if res.Found() {
-		if e = res.DecodePath(&code, "country", "iso_code"); e != nil {
-			return 503
-		}
-	}
-	if code == "" {
-		if s.db.Setting("geo_unknown_action", s.cfg.String("GEO_UNKNOWN_ACTION", "deny")) == "allow" {
-			return 0
-		}
-		return 403
-	}
-	for _, country := range strings.Fields(strings.ReplaceAll(s.db.Setting("geo_allowed_countries", s.cfg.String("GEO_ALLOWED_COUNTRIES", "CN")), ",", " ")) {
-		if strings.EqualFold(code, country) {
-			return 0
-		}
-	}
-	return 403
 }
 
 // authorize applies session, forced-password, role and CSRF requirements before any mutation.

@@ -25,7 +25,7 @@ type Pages struct {
 	Routes    map[string]string
 	Favicon   string
 	cfg       *config.Config
-	version   string
+	Version   string
 	templates map[string]string
 }
 
@@ -43,9 +43,9 @@ func Load(root string, c *config.Config) (*Pages, error) {
 	if e != nil {
 		return nil, e
 	}
-	p.version = html.EscapeString(strings.TrimSpace(string(v)))
-	if p.version != "dev" {
-		p.version = "v" + strings.TrimPrefix(p.version, "v")
+	p.Version = html.EscapeString(strings.TrimSpace(string(v)))
+	if p.Version != "dev" {
+		p.Version = "v" + strings.TrimPrefix(p.Version, "v")
 	}
 	hashes := map[string]string{}
 	for file, assets := range p.Scripts {
@@ -105,10 +105,10 @@ func (p *Pages) Serve(w http.ResponseWriter, r *http.Request, role, csrf string,
 		}
 	}
 	body := p.templates[file]
-	body = strings.ReplaceAll(body, `<div class="side-version">ScrcpyGate</div>`, `<div class="side-version" data-product-version>ScrcpyGate `+p.version+"</div>")
+	body = strings.ReplaceAll(body, `<div class="side-version">ScrcpyGate</div>`, `<div class="side-version" data-product-version>ScrcpyGate `+p.Version+"</div>")
 	if file == "login.html" {
 		if p.cfg.Bool("show_version", true) {
-			body = strings.ReplaceAll(body, "© ScrcpyGate", "© ScrcpyGate · "+p.version)
+			body = strings.ReplaceAll(body, "© ScrcpyGate", "© ScrcpyGate · "+p.Version)
 		}
 		body = strings.ReplaceAll(body, "ScrcpyGate", html.EscapeString(p.cfg.String("site_title", "ScrcpyGate")))
 		if notice := p.cfg.String("login_notice", ""); notice != "" {

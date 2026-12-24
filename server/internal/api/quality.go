@@ -372,22 +372,22 @@ func (q qualitySettings) payload(admin bool) M {
 	return out
 }
 
-// updateVideo validates all submitted catalog references before saving a partial administrator update.
-func (s *Server) updateVideo(q qualitySettings, p M) error {
+// videoUpdates validates all submitted catalog references before saving a partial administrator update.
+func videoUpdates(q qualitySettings, p M) (map[string]string, error) {
 	updates := map[string]string{}
 	for k, v := range p {
 		switch k {
 		case "default_preset", "default_preset_id", "video_default_preset", "profile":
 			id := fmt.Sprint(v)
 			if !slices.Contains(q.order, id) || q.profiles[id].Fullscreen {
-				return invalidVideo
+				return nil, invalidVideo
 			}
 			updates["video_default_preset"] = id
 			updates["video_profile"] = id
 		case "enabled_presets", "enabled_stream_modes":
 			list, ok := v.([]any)
 			if !ok || len(list) == 0 {
-				return invalidVideo
+				return nil, invalidVideo
 			}
 			values := []string{}
 			valid := q.order
@@ -399,7 +399,7 @@ func (s *Server) updateVideo(q qualitySettings, p M) error {
 			for _, x := range list {
 				id := fmt.Sprint(x)
 				if !slices.Contains(valid, id) {
-					return invalidVideo
+					return nil, invalidVideo
 				}
 				values = append(values, id)
 			}
@@ -407,18 +407,18 @@ func (s *Server) updateVideo(q qualitySettings, p M) error {
 		case "fullscreen_profile", "video_fullscreen_profile":
 			id := fmt.Sprint(v)
 			if id != "" && q.profiles[id].Size < 1280 {
-				return invalidVideo
+				return nil, invalidVideo
 			}
 			updates["video_fullscreen_profile"] = id
 		case "stream_mode", "scrcpy_stream_mode":
 			if !slices.Contains([]string{"raw", "protocol", "legacy"}, fmt.Sprint(v)) {
-				return invalidVideo
+				return nil, invalidVideo
 			}
 			updates["scrcpy_stream_mode"] = fmt.Sprint(v)
 		case "max_size_limit", "video_max_size_limit":
 			n, e := strconv.Atoi(fmt.Sprint(v))
 			if e != nil || n < 640 || n > 1920 {
-				return invalidVideo
+				return nil, invalidVideo
 			}
 			updates["video_max_size_limit"] = fmt.Sprint(n)
 		case "bandwidth_profile", "bandwidth_profile_id", "bandwidth_preset":
@@ -427,7 +427,7 @@ func (s *Server) updateVideo(q qualitySettings, p M) error {
 			}
 			id := strings.TrimPrefix(fmt.Sprint(v), "h264:")
 			if id != "" && id != "auto" && catalog.Video["bandwidth_recommendations"].(M)[id] == nil {
-				return invalidVideo
+				return nil, invalidVideo
 			}
 			updates["video_bandwidth_preset"] = id
 			if id != "" {
@@ -438,19 +438,19 @@ func (s *Server) updateVideo(q qualitySettings, p M) error {
 			if strings.HasPrefix(k, "viewer_") && q.settings[k] != "" || k == "max_session_minutes" || k == "auto_stop_minutes" || k == "control_idle_minutes" || k == "disconnect_seconds" || k == "unwatched_seconds" {
 				if q.settings[k] == "true" || q.settings[k] == "false" {
 					if _, ok := v.(bool); !ok {
-						return invalidVideo
+						return nil, invalidVideo
 					}
 				} else if n, e := strconv.Atoi(fmt.Sprint(v)); e != nil || n < 0 || n > 86400 {
-					return invalidVideo
+					return nil, invalidVideo
 				}
 				updates[k] = fmt.Sprint(v)
 			}
 		}
 	}
 	if len(updates) == 0 {
-		return invalidVideo
+		return nil, invalidVideo
 	}
-	return s.db.Save(updates)
+	return updates, nil
 }
 
 // quality handles both preference requests and administrative catalog reads.
@@ -475,7 +475,11 @@ func (s *Server) quality(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if admin {
-			e = s.updateVideo(q, p)
+			var updates map[string]string
+			updates, e = videoUpdates(q, p)
+			if e == nil {
+				e = s.db.Save(updates)
+			}
 			current(r).action = "video_settings_update"
 		} else {
 			var o mirror.Options

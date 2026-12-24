@@ -395,7 +395,17 @@ func (s *Server) access(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "summary unavailable")
 		return
 	}
-	for _, row := range rows {
+	geo, meta := s.openGeo()
+	if geo != nil {
+		defer geo.Close()
+	}
+	for _, row := range rows[:min(len(rows), limit)] {
+		addr, _ := netip.ParseAddr(row["source_ip"].(string))
+		kind, country, status := geoLookup(geo, addr)
+		if kind != "public" {
+			status = kind
+		}
+		row["current_country"], row["geo_lookup_status"], row["geo_db_epoch"] = country, status, meta["epoch"]
 		row["ban_active"] = row["ban_active"] == int64(1)
 		row["ban_permanent"] = row["ban_permanent"] == int64(1)
 	}

@@ -73,20 +73,11 @@ func normalizeMenu(raw M) (M, bool) {
 	return menu, true
 }
 
-// workbenchAdmin stores layout and visibility switches in a single transaction.
-func (s *Server) workbenchAdmin(w http.ResponseWriter, r *http.Request) {
-	out := s.workbenchMenu(r.Method == "POST")
-	if r.Method == "GET" {
-		reply(w, 200, out)
-		return
-	}
+// menuUpdates validates a workbench edit or imported layout without partial writes.
+func menuUpdates(out, p M) (map[string]string, bool) {
 	menus := out["layout"].(M)
 	features := out["features"].(M)
-	if r.Method == "PUT" {
-		var p M
-		if !body(w, r, &p) {
-			return
-		}
+	if p != nil {
 		changes, _ := p["features"].(M)
 		if changes == nil {
 			changes = M{}
@@ -98,20 +89,17 @@ func (s *Server) workbenchAdmin(w http.ResponseWriter, r *http.Request) {
 		}
 		layouts, _ := p["layout"].(M)
 		if len(changes)+len(layouts) == 0 {
-			fail(w, 400, "invalid settings")
-			return
+			return nil, false
 		}
 		for role, value := range changes {
 			items, ok := value.(M)
 			if !ok || features[role] == nil {
-				fail(w, 400, "invalid feature")
-				return
+				return nil, false
 			}
 			for id, raw := range items {
 				enabled, ok := raw.(bool)
 				if !ok || features[role].(M)[id] == nil {
-					fail(w, 400, "invalid feature")
-					return
+					return nil, false
 				}
 				features[role].(M)[id] = enabled
 			}
@@ -120,8 +108,7 @@ func (s *Server) workbenchAdmin(w http.ResponseWriter, r *http.Request) {
 			menu, _ := raw.(M)
 			normalized, ok := normalizeMenu(menu)
 			if !ok || features[role] == nil {
-				fail(w, 400, "invalid menu")
-				return
+				return nil, false
 			}
 			menus[role] = normalized
 			for _, id := range catalog.Dock {
@@ -135,7 +122,32 @@ func (s *Server) workbenchAdmin(w http.ResponseWriter, r *http.Request) {
 	persisted["_known_dock_features"] = catalog.Dock
 	raw, _ := json.Marshal(features)
 	layout, _ := json.Marshal(persisted)
-	if s.db.Save(map[string]string{"workbench_feature_switches": string(raw), "workbench_menu_layout": string(layout)}) != nil {
+	return map[string]string{"workbench_feature_switches": string(raw), "workbench_menu_layout": string(layout)}, true
+}
+
+// workbenchAdmin stores layout and visibility switches in a single transaction.
+func (s *Server) workbenchAdmin(w http.ResponseWriter, r *http.Request) {
+	out := s.workbenchMenu(r.Method == "POST")
+	if r.Method == "GET" {
+		reply(w, 200, out)
+		return
+	}
+	var p M
+	if r.Method == "PUT" {
+		if !body(w, r, &p) {
+			return
+		}
+		if p == nil {
+			fail(w, 400, "invalid settings")
+			return
+		}
+	}
+	updates, ok := menuUpdates(out, p)
+	if !ok {
+		fail(w, 400, "invalid settings")
+		return
+	}
+	if s.db.Save(updates) != nil {
 		fail(w, 503, "settings unavailable")
 		return
 	}
