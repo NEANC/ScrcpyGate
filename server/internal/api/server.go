@@ -22,18 +22,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
 type M = map[string]any
 type Server struct {
 	*chi.Mux
-	db     *storage.Store
-	cfg    *config.Config
-	events *audit.Log
-	guard  *auth.Guard
-	cookie string
-	root   string
+	db        *storage.Store
+	cfg       *config.Config
+	events    *audit.Log
+	guard     *auth.Guard
+	cookie    string
+	root      string
+	alasWrite sync.Mutex
 }
 type requestKey struct{}
 type request struct {
@@ -88,6 +90,14 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Put("/api/account/password", s.password)
 		r.Post("/api/account/password-reminder/dismiss", s.dismiss)
 		r.Post("/api/admin/alas/runtime-package", s.runtimePackage)
+		r.Get("/api/admin/alas/setup", s.alasSetup)
+		r.Post("/api/admin/alas/setup", s.alasSetup)
+		r.Post("/api/admin/alas/check", s.alasCheck)
+		r.Get("/api/admin/alas/configs", s.alasCatalog)
+		r.Get("/api/admin/alas/config", s.alasConfig)
+		r.Put("/api/admin/alas/config", s.alasConfig)
+		r.Put("/api/admin/alas", s.alasSettings)
+		r.Get("/api/admin/alas", s.alasSettings)
 		r.Get("/api/admin/login-guard", s.policy)
 		r.Put("/api/admin/login-guard", s.policy)
 		r.Post("/api/admin/login-guard/unlock", s.policy)

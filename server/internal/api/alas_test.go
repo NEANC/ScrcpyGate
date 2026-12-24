@@ -1,0 +1,81 @@
+package api
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+// TestRemoteSetup covers both the remote setup wizard and legacy settings editor.
+func TestRemoteSetup(t *testing.T) {
+	s, db := fixture(t)
+	if e := db.Provision(); e != nil {
+		t.Fatal(e)
+	}
+	sid, csrf := adminSession(t, s)
+	const base = "/api/admin/alas"
+	var leaked atomic.Bool
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Alas-Gyre-Token") != "" {
+			leaked.Store(true)
+		}
+		fmt.Fprint(w, `{"ok":true,"overlay":true}`)
+	}))
+	defer other.Close()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Alas-Gyre-Token") != "private-demo" {
+			w.WriteHeader(401)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/gyre/health":
+			fmt.Fprint(w, `{"ok":true,"overlay":true,"version":"1.0.0","private":"private-demo"}`)
+		case "/api/gyre/configs":
+			fmt.Fprint(w, `{"configs":["basic","basic","../invalid","template-hidden"]}`)
+		case "/api/gyre/config":
+			if r.Method == "PUT" {
+				w.WriteHeader(409)
+				return
+			}
+			fmt.Fprint(w, `{"config":"basic","data":{"language":"zh"}}`)
+		case "/api/gyre/status":
+			fmt.Fprint(w, `{"config":"basic","status":"idle","task":""}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer up.Close()
+	for _, tc := range []struct {
+		method, path, data string
+		code               int
+		want               string
+	}{
+		{"GET", "/setup", "", 200, `"initial":true`},
+		{"POST", "/setup", fmt.Sprintf(`{"action":"connect","url":%q,"token":"private-demo"}`, other.URL), 200, `"state":"unprotected"`},
+		{"POST", "/setup", fmt.Sprintf(`{"action":"connect","url":%q,"token":"private-demo"}`, up.URL), 200, `"state":"connected"`},
+		{"GET", "/setup", "", 200, `"initial":false`},
+		{"POST", "/check", `{}`, 200, `"runtime_version":"1.0.0"`},
+		{"POST", "/check", fmt.Sprintf(`{"base_url":%q}`, other.URL), 200, `"ok":false`},
+		{"GET", "/configs", "", 200, `"runtime_configs":["basic"]`},
+		{"GET", "/config?config=basic", "", 200, `"language":"zh"`},
+		{"PUT", "/config", `{"source":"basic","data":{}}`, 200, `"status_code":409`},
+		{"PUT", "", fmt.Sprintf(`{"base_url":%q}`, other.URL), 400, ""},
+		{"PUT", "", `{"api_token":"incorrect"}`, 400, ""},
+		{"POST", "/check", `{"base_url":"http://user:xx@localhost"}`, 200, `"state":"invalid_url"`},
+	} {
+		w := call(s, tc.method, base+tc.path, tc.data, sid, csrf)
+		if w.Code != tc.code || !strings.Contains(w.Body.String(), tc.want) || strings.Contains(w.Body.String(), "private-demo") {
+			t.Fatalf("%s %s %d %s", tc.method, tc.path, w.Code, w.Body)
+		}
+	}
+	if leaked.Load() {
+		t.Fatal("token forwarded to unverified address")
+	}
+	token, e := db.Unseal("v1:", db.Setting("alas_token", ""))
+	if e != nil || token != "private-demo" || db.Setting("alas_base_url", "") != up.URL {
+		t.Fatal("credential pair was replaced")
+	}
+}
