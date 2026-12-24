@@ -1,3 +1,1 @@
 POST /api/admin/geo/check
-DELETE /api/admin/geo/databases/{edition}
-POST /api/admin/geo/upload

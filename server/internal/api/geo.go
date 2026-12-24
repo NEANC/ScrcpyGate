@@ -119,7 +119,7 @@ func geoLookup(db *maxmind.Reader, ip netip.Addr) (string, string, string) {
 	if record.Country.ISO == "" {
 		return kind, "", "unknown"
 	}
-	return kind, record.Country.ISO, "found"
+	return kind, record.Country.ISO, "public"
 }
 
 // geoSimulation is the single decision path for enforcement and the administrator's self-lockout preview.
@@ -206,7 +206,7 @@ func (s *Server) geoRequest(w http.ResponseWriter, r *http.Request) {
 		policy := s.geoPolicy(nil)
 		pub := M{"mode": policy["geo_mode"], "unknown_action": policy["geo_unknown_action"], "forced_off": s.cfg.Bool("GEO_ENFORCE_DISABLED", false), "allowed_countries": strings.Fields(strings.ReplaceAll(policy["geo_allowed_countries"], ",", " ")), "allow_cidrs": strings.Fields(strings.ReplaceAll(policy["geo_allow_cidrs"], ",", " "))}
 		d, code := s.geoDownloadSettings()
-		maps.Copy(status, M{"interval_hours": s.geoHours(), "download_settings": d.summary(code, true), "database": meta, "policy": pub, "simulation_supported": true, "license_key_present": present, "max_allowed_countries": 250, "max_allow_cidrs": 64, "enabled": false, "can_update_now": false, "blocked_reason": "manual_database", "upload_max_bytes": maxGeoSize})
+		maps.Copy(status, M{"interval_hours": s.geoHours(), "download_settings": d.summary(code, true), "database": meta, "policy": pub, "simulation_supported": true, "license_key_present": present, "max_allowed_countries": 250, "max_allow_cidrs": 64, "enabled": false, "can_update_now": false, "blocked_reason": "manual_database", "databases": s.geoInventory(meta, s.geoStateRead()), "upload_max_bytes": maxGeoUpload, "upload_archive_max_bytes": maxGeoArchive})
 		reply(w, 200, status)
 		return
 	}

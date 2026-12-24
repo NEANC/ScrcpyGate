@@ -136,6 +136,8 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 			r.Put("/api/admin/geo/"+op, s.geoManage)
 		}
 		r.Delete("/api/admin/geo/credentials", s.geoManage)
+		r.Post("/api/admin/geo/upload", s.geoFiles)
+		r.Delete("/api/admin/geo/databases/{edition}", s.geoFiles)
 		r.Get("/api/admin/geo/status", s.geoRequest)
 		r.Get("/api/admin/geo/simulate", s.geoRequest)
 		r.Post("/api/admin/geo/preview", s.geoRequest)
