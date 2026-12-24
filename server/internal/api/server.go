@@ -153,6 +153,9 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		for _, route := range []string{"/alas/embed/proxy", "/alas/embed/proxy/*"} {
 			r.Get(route, s.panelProxy)
 			r.Head(route, s.panelProxy)
+			for _, method := range []string{"OPTIONS", "POST", "PUT", "PATCH", "DELETE"} {
+				r.MethodFunc(method, route, s.panelProxy)
+			}
 		}
 		for _, route := range []string{"/api/admin/alas/features", "/api/admin/alas/visibility"} {
 			r.Get(route, s.panelCatalog)
@@ -451,7 +454,13 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			fail(w, 403, "admin required")
 			return
 		}
-		if r.Method != "GET" && r.Method != "HEAD" {
+		if r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS" && u.panel != nil {
+			if !strings.EqualFold(r.Header.Get("Origin"), s.gateway.origin) {
+				fail(w, 403, "invalid gateway origin")
+				return
+			}
+			u.action = "alas_embed_request"
+		} else if r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS" {
 			csrf := r.Header.Get("X-CSRF-Token")
 			if path == "/logout" && csrf == "" {
 				r.Body = http.MaxBytesReader(w, r.Body, 8192)

@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	json "encoding/json/v2"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/alas"
 	"github.com/coder/websocket"
 	"io"
@@ -152,6 +153,77 @@ func nativePath(name string, socket bool) (bool, bool) {
 	return false, false
 }
 
+// panelForm rebuilds a native document request from approved fields. Commands stay on the bound socket.
+func panelForm(w http.ResponseWriter, r *http.Request, p *alas.Panel, static bool) (io.Reader, string, bool) {
+	if r.Method == "GET" || r.Method == "HEAD" || r.Method == "OPTIONS" {
+		return nil, "", true
+	}
+	if static || !p.Edit {
+		fail(w, 403, "panel is read only")
+		return nil, "", false
+	}
+	content, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if e != nil {
+		fail(w, 413, "panel form too large")
+		return nil, "", false
+	}
+	fields := map[string]string{}
+	typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if len(content) > 0 {
+		switch typ {
+		case "application/json":
+			if json.Unmarshal(content, &fields) != nil || fields == nil {
+				fail(w, 400, "invalid panel form")
+				return nil, "", false
+			}
+		case "application/x-www-form-urlencoded":
+			form, e := url.ParseQuery(string(content))
+			if e != nil {
+				fail(w, 400, "invalid panel form")
+				return nil, "", false
+			}
+			for k, v := range form {
+				if len(v) != 1 {
+					fail(w, 400, "duplicate panel field")
+					return nil, "", false
+				}
+				fields[k] = v[0]
+			}
+		default:
+			fail(w, 415, "invalid panel form")
+			return nil, "", false
+		}
+	}
+	for k, v := range fields {
+		switch k {
+		case "config", "config_name", "name":
+			if v == p.Name {
+				continue
+			}
+		case "theme":
+			if v == "dark" || v == "light" || v == "auto" {
+				continue
+			}
+		case "lang":
+			if len(v) <= 16 && !strings.ContainsAny(v, "/\\:?&") {
+				continue
+			}
+		}
+		fail(w, 403, "invalid panel selection")
+		return nil, "", false
+	}
+	fields["config"] = p.Name
+	if typ == "application/x-www-form-urlencoded" {
+		form := url.Values{}
+		for k, v := range fields {
+			form.Set(k, v)
+		}
+		return strings.NewReader(form.Encode()), typ, true
+	}
+	raw, _ := json.Marshal(fields)
+	return bytes.NewReader(raw), "application/json", true
+}
+
 // panelProxy constructs a new request to a pinned destination, without forwarding credentials or redirects.
 func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 	socket := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
@@ -165,7 +237,14 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
+	content, contentType, ok := panelForm(w, r, p, static)
+	if !ok {
+		return
+	}
 	u := current(r)
+	if content != nil {
+		u.action = "alas_embed_request"
+	}
 	v, e := s.runtimeSettings()
 	if e != nil || !v.enabled || v.keyFailed {
 		fail(w, 503, "ALAS not configured")
@@ -205,10 +284,13 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client.Timeout = 12 * time.Second
-	request, e := http.NewRequestWithContext(r.Context(), r.Method, endpoint, nil)
+	request, e := http.NewRequestWithContext(r.Context(), r.Method, endpoint, content)
 	if e != nil {
 		fail(w, 400, "invalid upstream request")
 		return
+	}
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
 	}
 	response, e := client.Do(request)
 	if e != nil {
@@ -216,6 +298,14 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer response.Body.Close()
+	if (content != nil || r.Method == "OPTIONS") && response.StatusCode == 204 {
+		if !valid() {
+			fail(w, 403, "panel access revoked")
+			return
+		}
+		w.WriteHeader(204)
+		return
+	}
 	if response.StatusCode != 200 || response.Header.Get("Content-Encoding") != "" {
 		fail(w, 502, "ALAS response rejected")
 		return
@@ -231,6 +321,20 @@ func (s *Server) panelProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	typ, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if r.Method == "OPTIONS" {
+		w.WriteHeader(204)
+		return
+	}
+	if content != nil && typ == "application/json" {
+		safe, ok := p.Downstream(body)
+		if !ok {
+			fail(w, 502, "invalid panel response")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(safe)
+		return
+	}
 	if !static {
 		if typ != "text/html" && typ != "application/xhtml+xml" {
 			fail(w, 502, "invalid ALAS document")

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/coder/websocket"
 	"net/http"
@@ -25,6 +26,19 @@ func nativeFixture(t *testing.T) (*Server, string, string) {
 			if r.Header.Get(h) != "" {
 				t.Error("credential forwarded", h)
 			}
+		}
+		if r.Method == "OPTIONS" {
+			w.WriteHeader(204)
+			return
+		}
+		if r.Method != "GET" && r.Method != "HEAD" {
+			var data map[string]string
+			if json.NewDecoder(r.Body).Decode(&data) != nil || data["config"] != "Demo" {
+				t.Error("missing confirmed selection")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"ok":true,"config":"Demo"}`)
+			return
 		}
 		if r.URL.Path == "/ws" {
 			c, e := websocket.Accept(w, r, nil)
@@ -65,6 +79,35 @@ func nativeFixture(t *testing.T) (*Server, string, string) {
 		t.Fatal(status, detail)
 	}
 	return s, sid, db.PublicID(id)
+}
+
+// TestNativeMethods permits only authorized GUI selection, with no general API tunnel.
+func TestNativeMethods(t *testing.T) {
+	s, sid, pub := nativeFixture(t)
+	user, _ := s.guard.Session(sid)
+	admin, key := adminSession(t, s)
+	for _, path := range []string{"/alas/embed/proxy", "/alas/embed/proxy/"} {
+		target := path + "?device_id=" + pub + "&config=Demo"
+		if w := call(s, "OPTIONS", target, "", sid, ""); w.Code != 204 {
+			t.Fatal("options", w.Code)
+		}
+		for _, method := range []string{"PUT", "PATCH", "POST", "DELETE"} {
+			if w := call(s, method, target, "{}", sid, user.CSRF); w.Code != 403 {
+				t.Fatal("view only", method, w.Code)
+			}
+			if w := call(s, method, target, "{}", admin, ""); w.Code != 400 {
+				t.Fatal("csrf", method, w.Code)
+			}
+			for _, invalid := range []string{`{"config":"Other"}`, `{"action":"manage"}`, `{"task_id":"no"}`} {
+				if w := call(s, method, target, invalid, admin, key); w.Code != 403 {
+					t.Fatal(invalid, w.Code)
+				}
+			}
+			if w := call(s, method, target, `{"config":"Demo","theme":"dark"}`, admin, key); w.Code != 200 || !strings.Contains(w.Body.String(), `"ok":true`) {
+				t.Fatal(method, w.Code, w.Body)
+			}
+		}
+	}
 }
 
 // TestNativeProxy confirms HTTP containment and duplex WS forwarding with live permission checks.
@@ -146,6 +189,35 @@ func TestNativeGateway(t *testing.T) {
 	cookie := w.Result().Cookies()[0]
 	if !cookie.HttpOnly || !cookie.Secure || get(ticket, nil).Code != 401 || get(dest, nil).Code != 401 || get(dest, cookie).Code != 200 {
 		t.Fatal("isolation or replay failed")
+	}
+	write := func(from string) int {
+		req := httptest.NewRequest("POST", dest, strings.NewReader("{}"))
+		req.Header.Set("Origin", from)
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(cookie)
+		out := httptest.NewRecorder()
+		s.ServeHTTP(out, req)
+		return out.Code
+	}
+	if write("") != 403 || write("https://localhost") != 403 || write(origin) != 403 {
+		t.Fatal("write permission or origin")
+	}
+	id := "tablet"
+	if status, detail := s.saveGrant(grant{User: "viewer", Name: "Demo", Device: &id, View: true, Edit: true}); status != 200 {
+		t.Fatal(status, detail)
+	}
+	if code := write(origin); code != 401 {
+		t.Fatal("stale permission", code)
+	}
+	w = call(s, "GET", path, "", sid, "")
+	ticket = regexp.MustCompile(`https://panel.example/alas/gateway/?\?ticket=[A-Za-z0-9_-]+`).FindString(w.Body.String())
+	w = get(ticket, nil)
+	if w.Code != 303 {
+		t.Fatal("new ticket", w.Code)
+	}
+	dest, cookie = origin+w.Header().Get("Location"), w.Result().Cookies()[0]
+	if write(origin) != 200 || write("") != 403 {
+		t.Fatal("authorized panel form")
 	}
 	if get("https://panel.example:443/api/me", &http.Cookie{Name: "wsid", Value: sid}).Code != 404 {
 		t.Fatal("gateway default port changed scope")
