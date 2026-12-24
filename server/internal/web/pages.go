@@ -78,7 +78,7 @@ func Load(root string, c *config.Config) (*Pages, error) {
 }
 
 // Serve enforces page visibility independently of API authorization.
-func (p *Pages) Serve(w http.ResponseWriter, r *http.Request, role, csrf string, mustChange bool) {
+func (p *Pages) Serve(w http.ResponseWriter, r *http.Request, role, csrf string, mustChange, turn bool) {
 	file := p.Routes[r.URL.Path]
 	if file == "login.html" && role != "" {
 		http.Redirect(w, r, "/", 302)
@@ -126,7 +126,7 @@ func (p *Pages) Serve(w http.ResponseWriter, r *http.Request, role, csrf string,
 	if strings.HasPrefix(strings.ToLower(lang), "en") {
 		locale = "en-US"
 	}
-	cfg, _ := json.Marshal(map[string]any{"baseUrl": "", "locale": locale, "endpoints": p.Endpoints, "rtcTurn": false})
+	cfg, _ := json.Marshal(map[string]any{"baseUrl": "", "locale": locale, "endpoints": p.Endpoints, "rtcTurn": turn})
 	nonce := storage.Token(16)
 	prefix := ""
 	if csrf != "" {

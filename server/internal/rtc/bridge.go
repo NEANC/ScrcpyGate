@@ -7,6 +7,7 @@ import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -32,6 +33,13 @@ type Stream struct {
 func Enabled(c *config.Config, target string) bool {
 	allow := c.String("SG_RTC_TARGET", "")
 	return target != "" && target != "*" && (allow == "" || allow == target) && !c.Bool("SCRCPYGATE_WS_ONLY", false) && c.Bool("SG_RTC_ENABLED", true) && c.Bool("webrtc", allow != "")
+}
+
+// Installed provides the device picker hint without trying to launch either helper.
+func Installed(c *config.Config, root string) bool {
+	present := func(name string) bool { info, e := os.Stat(name); return e == nil && info.Mode().IsRegular() }
+	a := c.String("SG_RTC_AGENT", filepath.Join(root, "bin", "sg-android"))
+	return present(c.String("SG_RTC_BRIDGE", filepath.Join(root, "bin", "sg-bridge"))) && (present(a) || present(c.String("SG_RTC_AGENT_AMD64", a+"-amd64")))
 }
 
 // attach serializes first startup with last shutdown, avoiding two bindings to one UDP port.

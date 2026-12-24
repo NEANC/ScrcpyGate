@@ -120,8 +120,8 @@ func TestMirrorSockets(t *testing.T) {
 		}
 		return c, hello
 	}
-	video, hello := dial("/video?viewer_token="+token, sid)
-	if hello["video_transport"] != "raw-v2" {
+	video, hello := dial("/video?rtc=1&viewer_token="+token, sid)
+	if hello["video_transport"] != "raw-v2" || hello["rtc"] == true {
 		t.Fatal(hello)
 	}
 	typ, wire, e := video.Read(ctx)

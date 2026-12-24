@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/notification"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/rtc"
 	"github.com/go-chi/chi/v5"
 	"log/slog"
 	"net/http"
@@ -60,7 +61,8 @@ func (s *Server) broadcastDevice(id string, data M, kind string) {
 
 // deviceList distinguishes the private management inventory from the user-facing device card.
 func (s *Server) deviceList(u *request, admin bool) ([]M, error) {
-	rows, e := s.db.Query(`SELECT d.id,d.name,d.address,d.enabled,(? OR p.can_control=1) FROM devices d LEFT JOIN user_devices p ON p.device_id=d.id AND p.username=?
+	rows, e := s.db.Query(`SELECT d.id,d.name,coalesce(nullif(d.address,''),d.id),d.enabled,(? OR p.can_control=1),coalesce(cfg.value,'{}') FROM devices d
+ LEFT JOIN settings cfg ON cfg.key='runtime_options_v1:'||d.id LEFT JOIN user_devices p ON p.device_id=d.id AND p.username=?
  WHERE ? OR (p.can_view=1 AND d.enabled=1) ORDER BY d.id`, u.Role == "admin", u.Name, u.Role == "admin")
 	if e != nil {
 		return nil, e
@@ -68,10 +70,12 @@ func (s *Server) deviceList(u *request, admin bool) ([]M, error) {
 	defer rows.Close()
 	result := []M{}
 	ids := []string{}
+	helpers := rtc.Installed(s.cfg, s.root)
 	for rows.Next() {
 		var d device.Device
 		var control bool
-		if e = rows.Scan(&d.ID, &d.Name, &d.Address, &d.Enabled, &control); e != nil {
+		var overrides string
+		if e = rows.Scan(&d.ID, &d.Name, &d.Address, &d.Enabled, &control, &overrides); e != nil {
 			return nil, e
 		}
 		public := s.db.PublicID(d.ID)
@@ -92,6 +96,9 @@ func (s *Server) deviceList(u *request, admin bool) ([]M, error) {
 		item["can_view"] = true
 		item["can_control"] = control
 		item["session"] = nil
+		if helpers && d.Enabled && rtc.Enabled(s.cfg.Encoder(overrides), d.Address) {
+			item["rtc_available"] = true
+		}
 		if admin {
 			item["public_id"] = public
 			item["address"] = d.Address

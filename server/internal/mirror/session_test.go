@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/rtc"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -88,7 +89,20 @@ func TestSharedCapture(t *testing.T) {
 	default:
 		t.Fatal("missing IDR")
 	}
-	if v := s.Cadence(time.Now(), 3000); v["gatewayFrames"] != 7 || v["sourcePtsGapMs"] != 33.3 {
+	stream := &rtc.Stream{}
+	s.mu.Lock()
+	s.source.RTC = stream
+	s.mu.Unlock()
+	s.Playing(fast, stream, true)
+	s.publish(s.source, Frame{Key: true, Seq: 8, PTS: 266664, Data: []byte{0, 0, 1, 0x65, 0x80}})
+	if len(fast.Frames) != 0 || len(slow.Frames) == 0 {
+		t.Fatal("RTC paused the wrong viewer")
+	}
+	s.Playing(fast, stream, false)
+	if len(fast.Frames) == 0 {
+		t.Fatal("fallback missing decoder state")
+	}
+	if v := s.Cadence(time.Now(), 3000); v["gatewayFrames"] != 8 || v["sourcePtsGapMs"] != 33.3 {
 		t.Fatal(v)
 	}
 	o.Size = 960

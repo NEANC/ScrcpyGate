@@ -89,7 +89,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	for path := range pages.Routes {
 		s.Get(path, func(w http.ResponseWriter, r *http.Request) {
 			u := current(r)
-			pages.Serve(w, r, u.Role, u.CSRF, u.MustChange)
+			pages.Serve(w, r, u.Role, u.CSRF, u.MustChange, u.Active() && rtc.TurnEnabled(c, u.ip))
 		})
 	}
 	s.Get("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {

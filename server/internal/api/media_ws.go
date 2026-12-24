@@ -15,6 +15,9 @@ import (
 )
 
 type mediaMessage struct {
+	Epoch    uint64         `json:"rtc_epoch"`
+	SDP      string         `json:"sdp"`
+	Restart  bool           `json:"restart"`
 	Type     string         `json:"type"`
 	ID       string         `json:"id"`
 	Mode     string         `json:"mode"`
@@ -66,7 +69,11 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer c.CloseNow()
-	c.SetReadLimit(16384)
+	if control {
+		c.SetReadLimit(16384)
+	} else {
+		c.SetReadLimit(192 << 10)
+	}
 	p := &page{user: u.Name, hash: u.Hash, device: d.ID, control: control, revoked: make(chan struct{})}
 	if !s.live.register(p) {
 		return
@@ -87,6 +94,8 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	client := storage.Token(16)
 	var v *mirror.Viewer
+	var connection peer
+	var requested bool
 	var frames <-chan []byte
 	var stopped <-chan struct{}
 	hello := M{"type": "hello", "device_id": pub}
@@ -113,6 +122,9 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 		hello["session"] = snap
 		hello["video_codec"] = "h264"
 		hello["video_upstream"] = "adb-forward"
+		requested = !v.Grid && query.Get("rtc") == "1" && s.cfg.Bool("SG_RTC_ENABLED", true) && !s.cfg.Bool("SCRCPYGATE_WS_ONLY", false)
+		connection.bind(session, requested, hello)
+		defer connection.release(session, v)
 		hello["video_transport"] = "raw-v2"
 		hello["video_packet_unit"] = "access_unit"
 		hello["video_protocol_version"] = 1
@@ -139,6 +151,14 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 	var nextPing, nextCadence, nextReset time.Time
 	for {
 		select {
+		case result := <-connection.pending:
+			if !valid() {
+				c.Close(4403, "access revoked")
+				return
+			}
+			if answer := connection.finish(result, session, v); answer != nil && send(answer) != nil {
+				return
+			}
 		case <-p.revoked:
 			c.Close(4403, "access revoked")
 			return
@@ -156,6 +176,18 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 				recheck = now.Add(5 * time.Second)
 			}
 			if !control {
+				if connection.stream != nil && !connection.current(session) {
+					old := connection.epoch
+					connection.release(session, v)
+					if send(M{"type": "rtc_fallback", "rtc_epoch": old}) != nil {
+						return
+					}
+					ready := M{"type": "rtc_ready"}
+					connection.bind(session, requested, ready)
+					if connection.stream != nil && send(ready) != nil {
+						return
+					}
+				}
 				if token := session.Probe(v, now); token != "" {
 					if send(M{"type": "rate_probe", "token": token}) != nil {
 						return
@@ -200,9 +232,9 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 			switch msg.Type {
 			case "rate_ack":
 				token, _ := msg.Token.(string)
-				session.Ack(v, token, now, false, nil)
+				session.Ack(v, token, now, connection.playing, msg.Media)
 			case "video_ping":
-				if validToken && !now.Before(nextPing) && len(frames) == 0 {
+				if validToken && !connection.playing && !now.Before(nextPing) && len(frames) == 0 {
 					nextPing = now.Add(time.Second)
 					answer = M{"type": "video_pong", "token": msg.Token}
 				}
@@ -216,8 +248,12 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 					session.Prime(v)
 					nextReset = now.Add(time.Second)
 				}
-			case "rtc_offer":
-				answer = M{"type": "rtc_fallback", "reason": "unavailable"}
+			case "rtc_turn", "rtc_offer", "rtc_connected", "rtc_refresh", "rtc_playing", "rtc_fallback":
+				if !valid() {
+					c.Close(4403, "access revoked")
+					return
+				}
+				answer = s.signal(ctx, &connection, session, v, u, msg)
 			case "viewer_end":
 				if msg.Mode == "blur" || msg.Mode == "idle" || msg.Mode == "hidden" {
 					c.Close(4412, msg.Mode)
