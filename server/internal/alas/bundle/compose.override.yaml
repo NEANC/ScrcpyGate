@@ -1,0 +1,8 @@
+# Replace 'alas' with the existing Compose service name. Keep the original working_dir.
+services:
+  alas:
+    environment:
+      SCRCPYGATE_ALAS_CONFIG: /opt/scrcpygate/config.json
+      PYTHONPATH: /opt/scrcpygate/overlay
+    volumes:
+      - ./scrcpygate-alas:/opt/scrcpygate:ro

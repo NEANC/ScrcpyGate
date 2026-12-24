@@ -55,9 +55,9 @@ docker compose version
 
 ## Connect ALAS
 
-Mirroring works independently of [ALAS](https://github.com/LmeSzinc/AzurLaneAutoScript). To see task status in the workbench, launch ALAS through [Alas-Gyre](https://github.com/Ange-Katrina/Alas-Gyre) to load the Overlay Runtime.
+Download the offline ZIP from **ALAS management**. Extract it beside an existing [ALAS](https://github.com/LmeSzinc/AzurLaneAutoScript) installation and run the launcher with the ALAS Python interpreter. Existing Runtime addresses, tokens and bindings remain usable. No Gyre desktop client is required.
 
-In **ALAS management → Connection settings**, enable the service and enter the Runtime URL (for example, `http://192.168.1.20:22267`) and Gyre API token. **Save first, then reopen the settings to test the connection.** Bind a device and Runtime configuration for each regular user.
+Choose **Connection settings → Setup wizard → Enter manually**. Verify the address and token, then bind each account to its device and configuration. See [installation, upgrades and rollback](docs/deployment/guide.md).
 
 The workbench opens the native ALAS interface in a floating window. ScrcpyGate checks the device and configuration binding for regular users. The optional Runtime field API is independent of this interface.
 
@@ -69,7 +69,7 @@ The workbench opens the native ALAS interface in a floating window. ScrcpyGate c
 flowchart LR
     B["Browser"] <-->|HTTPS / WSS| S["ScrcpyGate"]
     S <-->|ADB| D["Android · scrcpy"]
-    S -.-> A["Alas-Gyre Runtime (optional)"]
+    S -.-> A["ALAS companion (optional)"]
 ```
 
 The server starts scrcpy on the device over ADB and shares the H.264 stream with connected browsers. It checks device permissions and control ownership before forwarding input.

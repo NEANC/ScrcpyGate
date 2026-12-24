@@ -83,7 +83,7 @@ On Linux with ALAS and its dependencies already installed, use the helper as an 
 ./deploy.sh --runtime assist --root /opt/ALAS
 ```
 
-The helper waits for requests for ten minutes. Click **Check this host → Install Runtime → Start ALAS → Confirm connection** separately. Installation verifies the pinned Gyre Overlay in a private sibling directory and leaves ALAS stopped. Starting ALAS leaves the connection settings unchanged. Exiting preserves completed steps. Without a helper, detection only checks `127.0.0.1:22267` from the ScrcpyGate network namespace.
+The helper waits for requests for ten minutes. Click **Check this host → Install Runtime → Start ALAS → Confirm connection** separately. Installation verifies the bundled companion in a private sibling directory and leaves ALAS stopped. Starting ALAS leaves the connection settings unchanged. Exiting preserves completed steps. Without a helper, detection only checks `127.0.0.1:22267` from the ScrcpyGate network namespace.
 
 - The default container is `scrcpygate`. For a native server use `--gate local` with the same Python environment, account and data directory. Use `--python /opt/ALAS/.venv/bin/python` for a custom ALAS interpreter.
 - For bridge networking, supply a reachable private host interface such as `--host 192.168.1.20`. Restrict inbound access and check outbound allowlists. Keep ALAS WebUI off the public internet.
@@ -92,11 +92,12 @@ The helper waits for requests for ten minutes. Click **Check this host → Insta
 
 ### 1. Prepare the Runtime on the ALAS host
 
-ScrcpyGate uses the Alas-Gyre Overlay Runtime API under `/api/gyre`. The standard ALAS web interface alone does not provide this integration.
+Existing Runtime addresses, tokens and bindings remain valid. The offline package contains no credentials or ALAS installation. Its module runs under the existing ALAS interpreter and shares the native WebUI process and port. It supports the authenticated `/api/gyre` endpoints without the desktop client.
 
-1. Follow the [Alas-Gyre setup guide](https://github.com/Ange-Katrina/Alas-Gyre#alas-host-setup). Generate `gyre_runtime` in the setup wizard and keep the API token you configured.
-2. Copy `gyre_runtime` to the ALAS host, preferably outside the ALAS source directory. Run `start_gyre_alas.bat` on Windows or `./start_gyre_alas.sh` on Linux. Select the ALAS root directory and start ALAS from the launcher.
-3. Confirm that ALAS has a configuration to manage. Record the Runtime listening address and port. The updater and ADB use separate endpoints.
+1. Download the package from **ALAS management** and extract it beside ALAS. The image contains the prebuilt ZIP. For a Python source installation, create `build` at the repository root, then use Go 1.27 and a POSIX shell or PowerShell 7.4+ to run `go -C server run ./cmd/alas-package > build/alas-runtime.zip`.
+2. Set `ALAS_PYTHON` to the existing ALAS interpreter. Run `start.cmd init D:/ALAS` on Windows or `sh start.sh init /srv/ALAS` on Linux. Initialization writes private `config.json` only. The default is `127.0.0.1:22267`. Use `--host` for a protected LAN interface. For Compose, adapt the bundled override to the existing service.
+3. Stop the original WebUI before running `start.cmd start` or `sh start.sh start`. Verify the address and `api_token` in the setup wizard. Restrict direct panel access and use HTTPS or a secure tunnel across untrusted networks.
+4. For upgrades, back up the old entrypoint and settings, verify `manifest.json` in a fresh directory, then securely copy `config.json`. Stop the old process before starting the replacement. If verification fails, stop the replacement and restore the previous entrypoint.
 
 ### 2. Choose an address reachable from ScrcpyGate
 
@@ -119,7 +120,7 @@ As an administrator, open **ALAS management → Connection settings** (`/alas`).
 Enter the **Runtime URL** and **API Token**, then click **Save settings**. Reopen the panel and click **Test connection**. After a successful check, refresh the configuration catalog and confirm that the expected names appear.
 
 > [!IMPORTANT]
-> The test uses the address in the form and the **previously saved token**. Save a new or rotated token before testing. Leaving the field blank preserves the stored token. The Gyre API token and the local ScrcpyGate encryption key serve different purposes.
+> The test uses the address in the form and the **previously saved token**. Save a new or rotated token before testing. Leaving the field blank preserves the stored token. The remote API token and the local ScrcpyGate encryption key serve different purposes.
 
 ### 4. Grant access to a regular user
 
@@ -134,8 +135,8 @@ Sign in as the user, select the linked device and open ALAS in the workbench. Ch
 | Symptom | What to check |
 | --- | --- |
 | Timeout or unreachable Runtime | Check the listener, port and firewall from the ScrcpyGate network. For a denied destination, review `ALAS_ALLOWED_HOSTS` and `ALAS_ALLOWED_CIDRS`. For a fixed LAN address, restrict the network list with a value such as `ALAS_ALLOWED_CIDRS=192.168.1.20/32`. Recreate the container after editing `.env`. |
-| Missing or invalid token | Save the Gyre token used by the running Runtime and test again. For a decryption error, restore the `.alas-token-encryption-key` that belongs with the database. |
-| Web page loads but the catalog is empty | Check that the Gyre launcher started the correct ALAS instance and that any reverse proxy forwards `/api/gyre/status` and `/api/gyre/configs`. |
+| Missing or invalid token | Save the API token used by the running Runtime and test again. For a decryption error, restore the `.alas-token-encryption-key` that belongs with the database. |
+| Web page loads but the catalog is empty | Check that the companion launcher started the correct ALAS instance and that any reverse proxy forwards `/api/gyre/status` and `/api/gyre/configs`. |
 
 ## Other installation options
 

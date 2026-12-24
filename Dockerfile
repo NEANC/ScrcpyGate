@@ -18,6 +18,14 @@ RUN set -eu; \
       cp "$dir/LICENSE" "/licenses/$name"; \
     done
 
+# Generate the public companion on the build host. This command imports only the Go standard library.
+WORKDIR /src/server
+COPY server/go.mod server/go.sum ./
+COPY server/cmd/alas-package/ cmd/alas-package/
+COPY server/internal/alas/package.go internal/alas/
+COPY server/internal/alas/bundle/ internal/alas/bundle/
+RUN GOPROXY=off go run ./cmd/alas-package > /src/alas-runtime.zip
+
 FROM ${PYTHON_IMAGE}
 
 # Local builds use VERSION; CI supplies a validated release/development version.
@@ -48,6 +56,7 @@ RUN python -m venv /app/venv && \
     fi
 
 COPY --from=rtc-build /src/build/rtc/ /app/bin/
+COPY --from=rtc-build /src/alas-runtime.zip /app/build/alas-runtime.zip
 COPY --from=rtc-build /licenses/ /app/licenses/rtc/
 COPY app/ app/
 COPY static/ static/

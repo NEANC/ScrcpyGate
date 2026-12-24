@@ -50,6 +50,11 @@ class SetupTests(unittest.TestCase):
                 start.assert_not_called()
                 token.assert_not_called()
 
+    def test_local_bundle_matches_published_sources(self):
+        """Ensure the deployment helper reads only pinned offline companion files."""
+        for name in ("sitecustomize.py", "scrcpygate_runtime.py"):
+            self.assertEqual(runtime.payload(name, None), (runtime.BUNDLE / name).read_bytes())
+
     def test_bad_overlay_is_never_installed(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

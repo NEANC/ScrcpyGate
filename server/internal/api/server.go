@@ -83,6 +83,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Post("/logout", s.logout)
 		r.Put("/api/account/password", s.password)
 		r.Post("/api/account/password-reminder/dismiss", s.dismiss)
+		r.Post("/api/admin/alas/runtime-package", s.runtimePackage)
 		r.Get("/api/admin/login-guard", s.policy)
 		r.Put("/api/admin/login-guard", s.policy)
 		r.Post("/api/admin/login-guard/unlock", s.policy)

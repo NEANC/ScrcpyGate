@@ -91,6 +91,7 @@
               <p>管理配置归属、设备关联与运行状态</p>
             </div>
             <div class="alas-head-actions">
+              <button class="btn-ghost" type="button" data-alas-download><i data-lucide="download"></i><span>下载配套包</span></button>
               <button class="btn-ghost" id="alasRefreshAllBtn" type="button" title="刷新" aria-label="刷新"><i data-lucide="refresh-cw"></i><span>刷新</span></button>
               <a class="btn-ghost" id="alasOpenPageBtn" href="#" target="_blank" rel="noopener" aria-disabled="true"><i data-lucide="external-link"></i><span>打开 ALAS</span></a>
               <button class="btn-ghost" id="alasConnBtn" type="button"><i data-lucide="settings"></i><span>连接设置</span></button>
@@ -241,6 +242,9 @@
       <button type="button" class="setup-choice" id="setupDetect">
         <i data-lucide="scan-search"></i><span><b>检测本机</b><small>查找 ALAS 和 Runtime API，仅检测，不安装</small></span><i data-lucide="chevron-right"></i>
       </button>
+      <button type="button" class="setup-choice" data-alas-download>
+        <i data-lucide="download"></i><span><b>下载远端配套包</b><small>在已有 ALAS 旁解压，按包内说明启动，再手动连接</small></span><i data-lucide="chevron-right"></i>
+      </button>
       <button type="button" class="setup-choice" id="setupManual">
         <i data-lucide="link"></i><span><b>手动填写</b><small>输入已有服务的地址和 API Token</small></span><i data-lucide="chevron-right"></i>
       </button>
@@ -293,6 +297,7 @@
           <button class="btn-ghost alas-btn-ghost-sm" id="alasCheckConnBtn" type="button"><i data-lucide="plug"></i><span>检查连接</span></button>
         </div>
         <div class="alas-conn-result-row">
+          <span class="alas-field-hint" id="alasCompanionVersion" aria-live="polite"></span>
           <span class="inline-chip alas-none" id="alasConnResultChip">未检查</span>
           <span class="alas-field-hint">最近检查：<span id="alasLastCheckText">—</span></span>
         </div>

@@ -1076,8 +1076,17 @@
          if (!window.ScrcpyGateApi.isConfigured('alas.connection.check')) { toast('接口尚未配置：alas.connection.check', 'error'); return; }
          var btn = $('alasCheckConnBtn'); setLoading(btn, true, '检查中…'); btn.disabled = true;
          window.ScrcpyGateApi.configured('alas.connection.check', { method: 'POST', body: { runtimeUrl: $('alasRuntimeUrl').value.trim() } }).then(function (payload) {
-           var d = unwrapData(payload); connState = d.state || d.status || (d.connected ? 'connected' : 'unreachable'); lastCheckText = d.checkedAt || nowTime(); if (d.tokenConfigured !== undefined) { tokenConfigured = !!d.tokenConfigured; tokenKnown = true; } renderStats(); if (done) { done(connState); }
-         }).catch(function (error) { connState = error.code === 'TIMEOUT' ? 'timeout' : 'unreachable'; lastCheckText = nowTime(); renderStats(); toast(apiError(error), 'error'); if (done) { done(connState); } }).finally(function () { setLoading(btn, false); renderStats(); });
+           var d = unwrapData(payload);
+           var version = d.runtimeVersion || '';
+           var bundled = d.companionVersion || '';
+           var hint = $('alasCompanionVersion');
+           if (hint) {
+             var older = /^\d+\.\d+\.\d+$/.test(version) && bundled &&
+               version.localeCompare(bundled, 'en', { numeric: true }) < 0;
+             hint.textContent = version ? '远端 ' + version + (older ? ' · 可升级至 ' + bundled : '') : '';
+           }
+           connState = d.state || d.status || (d.connected ? 'connected' : 'unreachable'); lastCheckText = d.checkedAt || nowTime(); if (d.tokenConfigured !== undefined) { tokenConfigured = !!d.tokenConfigured; tokenKnown = true; } renderStats(); if (done) { done(connState); }
+         }).catch(function (error) { $('alasCompanionVersion').textContent = ''; connState = error.code === 'TIMEOUT' ? 'timeout' : 'unreachable'; lastCheckText = nowTime(); renderStats(); toast(apiError(error), 'error'); if (done) { done(connState); } }).finally(function () { setLoading(btn, false); renderStats(); });
        }
        function runSync(done) {
          if (!guardService('alas.overview')) { return; }
@@ -1424,6 +1433,32 @@
           setup.querySelectorAll('button,input').forEach(function (el) { el.disabled = false; });
         });
       }
+      // 二进制下载直接使用同源会话，令牌只传给后台。
+      async function downloadCompanion(event) {
+        var button = event.currentTarget;
+        button.disabled = true;
+        try {
+          var response = await fetch('/api/admin/alas/runtime-package', {
+            method: 'POST',
+            headers: { 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content }
+          });
+          if (!response.ok || !(response.headers.get('Content-Type') || '').startsWith('application/zip')) {
+            throw new Error('下载失败，请确认登录状态和配套包构建结果。');
+          }
+          var link = document.createElement('a');
+          link.href = URL.createObjectURL(await response.blob());
+          link.download = 'scrcpygate-alas.zip';
+          link.click();
+          setTimeout(function () { URL.revokeObjectURL(link.href); }, 30000);
+        } catch (error) {
+          toast(error.message, 'error');
+        } finally {
+          button.disabled = false;
+        }
+      }
+      document.querySelectorAll('[data-alas-download]').forEach(function (button) {
+        button.addEventListener('click', downloadCompanion);
+      });
       $('setupDetect').onclick = function () { setupAction('detect'); };
       $('setupManual').onclick = $('setupFill').onclick = function () { setupStep('manual'); };
       $('setupBack').onclick = function () { setupStep('choose'); };

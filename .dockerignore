@@ -45,6 +45,7 @@ initial_admin_password.txt
 
 # Repository docs and maintenance tools are not production image inputs.
 docs/
+.superpowers/
 tools/
 static_analysis_semgrep_*/
 

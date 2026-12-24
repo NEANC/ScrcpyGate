@@ -55,9 +55,9 @@ docker compose version
 
 ## 连接 ALAS
 
-投屏可以独立使用。要在工作台查看 [ALAS](https://github.com/LmeSzinc/AzurLaneAutoScript) 任务，请先用 [Alas-Gyre](https://github.com/Ange-Katrina/Alas-Gyre/blob/main/README.zh-cn.md) 启动 ALAS，加载 Overlay Runtime。
+管理员可从「ALAS 管理 → 下载配套包」取得离线 ZIP。把它解压到已有 [ALAS](https://github.com/LmeSzinc/AzurLaneAutoScript) 目录旁，用 ALAS 的 Python 环境初始化并启动。无需安装 Gyre 客户端。使用现有 Runtime 的站点可继续沿用原地址、令牌和绑定。
 
-管理员进入「ALAS 管理 → 连接设置」，启用服务，填写 Runtime URL（例如 `http://192.168.1.20:22267`）和 Gyre API Token。**先保存，再重新打开连接设置检查连接**。普通用户还需要关联设备和 Runtime 配置。
+进入「连接设置 → 初始化向导 → 手动填写」，提交配套模块的地址和令牌，验证后为普通用户关联设备和配置。详见[远端安装、升级和回退](docs/deployment/guide.zh.md)。
 
 工作台的「打开 ALAS 面板」会在浮窗内打开 ALAS 原生界面。普通用户按设备和配置绑定访问，启停与编辑权限分别授权。原生界面不依赖 Runtime 的参数接口。
 
@@ -69,7 +69,7 @@ docker compose version
 flowchart LR
     B["浏览器"] <-->|HTTPS / WSS| S["ScrcpyGate"]
     S <-->|ADB| D["Android · scrcpy"]
-    S -.-> A["Alas-Gyre Runtime（可选）"]
+    S -.-> A["ALAS 配套模块（可选）"]
 ```
 
 服务器通过 ADB 启动设备上的 scrcpy 服务，将 H.264 视频流转发给浏览器。多人观看时共享同一路视频。服务器校验设备权限和当前控制权后，才会转发操作指令。

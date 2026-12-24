@@ -7007,6 +7007,8 @@
         state: d.state || (d.ok ? 'connected' : 'unreachable'),
         status: d.state || '',
         checkedAt: new Date().toLocaleString(),
+        runtimeVersion: d.runtime_version || '',
+        companionVersion: d.companion_version || '',
         tokenConfigured: d.token_configured === true,
         baseUrl: d.base_url || ''
       };

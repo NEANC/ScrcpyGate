@@ -88,6 +88,7 @@ def _probe_connection_candidate(
     path: str = "/health",
 ) -> tuple[dict | None, bool]:
     """Probe one Runtime candidate; return (result, stop_search)."""
+    health = {}
     url = candidate + API_PREFIX + path
     headers = {"X-Alas-Gyre-Token": token} if token else {}
     req = Request(url, method="GET", headers=headers)
@@ -107,6 +108,8 @@ def _probe_connection_candidate(
                 {
                     "ok": True,
                     "state": "connected",
+                    "runtime_version": str(health.get("version") or health.get("gyre_overlay_version") or "")[:40],
+                    "companion_version": "1.0.0",
                     "base_url": candidate,
                     "token_configured": token_configured,
                     "status_code": resp.getcode(),

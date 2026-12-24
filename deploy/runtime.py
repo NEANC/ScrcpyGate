@@ -17,12 +17,12 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 
-GYRE = "f96dd4b97e1d14fa6ac7bf852a2b75adf7c2fa55"
+BUNDLE = Path(__file__).resolve().parents[1] / "server/internal/alas/bundle/overlay"
+VERSION = "1.0.0"
 FILES = {
-    "sitecustomize.py": "0f54fbd5bdff05015b821082694ff3800542d82d3dcd7f9fe8a0659ccb8ba48e",
-    "gyre_overlay_runtime.py": "b617fea0e0c36bfda3ca0b7aa8d1f80fafaf030c1465cb4d540fd9b8d4d496ad",
+    "sitecustomize.py": "afb1b967de2041abb29d94b1142b0f4a9a72d0b14927cf2d590b25ba73e1c18e",
+    "scrcpygate_runtime.py": "4131c95fd47fba257f7d2e4af05d5dbf9fdc9e3fd62538f32f9d789f2095ade5",
 }
 ROOT_FILES = ("gui.py", "alas.py", "module/webui/app.py")
 SKIP = {"node_modules", "venv", "backups", "backup", "__pycache__", "log", "logs", "proc", "sys", "dev"}
@@ -107,12 +107,8 @@ def probe(host, port, token=""):
 
 
 def payload(name, source):
-    if source:
-        data = (source / name).read_bytes()
-    else:
-        url = f"https://raw.githubusercontent.com/Ange-Katrina/Alas-Gyre/{GYRE}/overlay/{name}"
-        with urllib.request.urlopen(url, timeout=12) as response:
-            data = response.read(2**20)
+    """Verify the exact offline resource also embedded by the Go service."""
+    data = ((source or BUNDLE) / name).read_bytes()
     if hashlib.sha256(data).hexdigest() != FILES[name]:
         raise ValueError("Overlay SHA-256 校验失败")
     return data
@@ -135,7 +131,7 @@ def prepare(args):
 
 
 def manifest(args):
-    return dict(root=str(args.root), host=args.host, port=args.port, gyre=GYRE, compose=args.service)
+    return dict(root=str(args.root), host=args.host, port=args.port, companion=VERSION, compose=args.service)
 
 
 def read_config(args):
@@ -213,7 +209,7 @@ def start(args):
         if service.get("network_mode") != "host" or service.get("entrypoint") or service.get("command"):
             raise ValueError("仅支持官方 host 网络 Compose 默认启动命令")
         overlay = {"services": {args.service: {
-            "environment": {"PYTHONPATH": "/opt/gyre/overlay", "ALAS_GYRE_CONFIG": "/opt/gyre/config.json"},
+            "environment": {"PYTHONPATH": "/opt/gyre/overlay", "SCRCPYGATE_ALAS_CONFIG": "/opt/gyre/config.json"},
             "volumes": [str(args.dest) + ":/opt/gyre:ro"],
             "command": ["python", "gui.py", "--host", args.host, "--port", str(args.port)],
         }}}
@@ -221,7 +217,7 @@ def start(args):
         compose(args, "up", "-d", "--no-deps", "--no-build", "--pull", "never", args.service)
         return
     python = python_for(args)
-    env = dict(os.environ, ALAS_ROOT=str(args.root), ALAS_GYRE_CONFIG=str(args.dest / "config.json"),
+    env = dict(os.environ, ALAS_ROOT=str(args.root), SCRCPYGATE_ALAS_CONFIG=str(args.dest / "config.json"),
                PYTHONPATH=str(args.dest / "overlay"), PATH=str(python.parent) + os.pathsep + os.environ["PATH"])
     env.pop("ALAS_GYRE_API_TOKEN", None)
     with (args.dest / "runtime.log").open("ab") as log:
@@ -376,7 +372,7 @@ def main():
     parser.add_argument("--root", type=Path)
     parser.add_argument("--search", type=Path, action="append")
     parser.add_argument("--python", type=Path)
-    parser.add_argument("--source", type=Path, help="本地 Gyre overlay 文件夹，仍校验 SHA-256")
+    parser.add_argument("--source", type=Path, help="本地 ScrcpyGate 配套模块目录，仍校验 SHA-256")
     parser.add_argument("--service", help="官方 docker-compose.yml 中的 ALAS 服务名")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int)

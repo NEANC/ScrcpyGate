@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse
 
 from .. import alas, alas_gateway, alas_visibility, i18n, runtime_setup, security, storage
 from ..account_access import account_connections
@@ -54,6 +56,19 @@ async def admin_alas(request: Request):
         clear_alas_status_cache(runtime)
         return await asyncio.to_thread(admin_alas_payload, config_name, None)
     return await asyncio.to_thread(admin_alas_payload, config_name, runtime)
+
+
+@router.post("/api/admin/alas/runtime-package")
+async def download_runtime_package(request: Request):
+    """Serve the offline Go build while this entrypoint remains in production."""
+    security.verify_csrf(request)
+    admin = security.require_admin(request)
+    archive = Path(__file__).resolve().parents[2] / "build" / "alas-runtime.zip"
+    if not archive.is_file():
+        raise HTTPException(503, detail="ALAS 配套包未构建，请按源码部署说明生成。")
+    audit_request(request, admin, "alas_runtime_package", target_type="system_settings", target_id="alas")
+    return FileResponse(archive, media_type="application/zip", filename="scrcpygate-alas.zip",
+                        headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/admin/alas/setup")
