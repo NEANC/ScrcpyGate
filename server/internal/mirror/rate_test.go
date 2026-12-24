@@ -1,0 +1,103 @@
+package mirror
+
+import (
+	"io"
+	"net"
+	"testing"
+	"time"
+)
+
+// TestRateControl sends one actual bitrate command and checks controller priority, fanout and measured congestion.
+func TestRateControl(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	src := &Source{Control: a, rate: &rateState{ceiling: 4000000, target: 4000000, budget: 8000000, prefer: true}}
+	primary := &Viewer{ID: "a", User: "viewer", linked: "controller", Frames: make(chan []byte, 2)}
+	other := &Viewer{ID: "b", User: "viewer", Frames: make(chan []byte, 2)}
+	session := &Session{source: src, viewers: map[string]*Viewer{"a": primary, "b": other}, manager: &Manager{Owner: func(string) (string, string) { return "viewer", "controller" }}}
+	now := time.Now()
+	for i := 0; i < 2; i++ {
+		for _, v := range session.viewers {
+			token := session.Probe(v, now)
+			if token == "" {
+				t.Fatal("missing probe")
+			}
+			session.Dispatched(v, token, now)
+			session.Ack(v, "unrelated", now.Add(time.Second), false, nil)
+			delay := time.Millisecond * 10
+			if v == other {
+				delay = time.Millisecond * 500
+			}
+			session.Ack(v, token, now.Add(delay), false, nil)
+		}
+		now = now.Add(time.Second)
+	}
+	if other.feedback.bad != 2 || primary.feedback.bad != 0 {
+		t.Fatal("incorrect ACK")
+	}
+	session.adjust(src, now)
+	if src.rate.target != 4000000 {
+		t.Fatal("controller priority")
+	}
+	src.rate.prefer = false
+	read := func(want uint32) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() { defer close(done); session.adjust(src, now) }()
+		b.SetReadDeadline(time.Now().Add(time.Second))
+		var msg [5]byte
+		if _, e := io.ReadFull(b, msg[:]); e != nil || msg[0] != 125 || be.Uint32(msg[1:]) != want {
+			t.Fatal("encoder command", msg, e)
+		}
+		<-done
+		if src.rate.target != int(want) {
+			t.Fatal("not committed")
+		}
+	}
+	read(2800000)
+	src.rate.prefer = true
+	src.rate.budget = 2000000
+	now = now.Add(2 * time.Second)
+	read(1000000)
+	session.total = 5000000
+	now = now.Add(3 * time.Second)
+	read(700000)
+	src.rate.budget = 8000000
+	now = now.Add(2 * time.Second)
+	session.adjust(src, now)
+	if src.rate.target != 700000 {
+		t.Fatal("sample counted twice")
+	}
+}
+
+// TestRateIntervals ignores empty browser windows and bounds the delay baseline to the current path.
+func TestRateIntervals(t *testing.T) {
+	v := &Viewer{ID: "a", Frames: make(chan []byte, 1)}
+	s := &Session{source: &Source{rate: &rateState{}}, viewers: map[string]*Viewer{"a": v}}
+	now := time.Now()
+	for i, loss := range []int{0, 3, 4, -1, 0} {
+		token := s.Probe(v, now)
+		s.Dispatched(v, token, now)
+		s.Ack(v, token, now.Add(time.Millisecond), true, map[string]int{"received": 90, "lost": loss})
+		if v.feedback.bad != []int{0, 1, 2, 2, 0}[i] {
+			t.Fatal(i, v.feedback.bad)
+		}
+		now = now.Add(time.Second)
+	}
+}
+
+// TestRecovery keeps the minimum below the preset when there is insufficient bandwidth per viewer.
+func TestRecovery(t *testing.T) {
+	r := rateState{ceiling: 2200000, budget: 800000, target: 500000}
+	now := time.Now()
+	if v := r.decide(12, true, false, now); v != 100000 {
+		t.Fatal(v)
+	}
+	if v := r.decide(1, false, true, now.Add(time.Second)); v != 500000 {
+		t.Fatal("cooldown", v)
+	}
+	if v := r.decide(1, false, true, now.Add(6*time.Second)); v != 700000 {
+		t.Fatal("recovery", v)
+	}
+}

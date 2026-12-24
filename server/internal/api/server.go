@@ -67,6 +67,13 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s.devices = device.New(db, c, root)
 	s.devices.OnChange = s.deviceChange
 	s.mirrors = mirror.NewManager(c, s.openCapture)
+	s.mirrors.Owner = func(id string) (string, string) {
+		l := s.lockInfo(id)
+		if l.user != "" && s.canDevice(l.user, id, true) {
+			return l.user, l.client
+		}
+		return "", ""
+	}
 	s.mirrors.OnStop = func(id string) { s.db.Exec("DELETE FROM control_locks WHERE device_id=?", id) }
 	s.Use(s.boundary)
 	for _, path := range []string{"/healthz", "/api/access-status", "/alas/access-status"} {

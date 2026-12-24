@@ -25,6 +25,7 @@ type Manager struct {
 	targets  map[string]*Session
 	users    map[string]int
 	OnStop   func(string)
+	Owner    func(string) (string, string)
 }
 type reservation struct {
 	user  string
@@ -52,6 +53,7 @@ type Viewer struct {
 	Grid            bool
 	Joined          time.Time
 	linked          string
+	feedback        feedback
 	Frames          chan []byte
 	Done            chan struct{}
 	drops           atomic.Uint64
@@ -152,6 +154,9 @@ func (s *Session) launch(d device.Device, o Options) error {
 	s.options = o
 	s.epoch++
 	s.started = time.Now()
+	if src.rate != nil {
+		m.readers.Go(func() { s.monitorRate(src) })
+	}
 	m.readers.Go(func() {
 		ReadStream(src.Video, src.Version, src.Options.Mode, func(f Frame) { s.publish(src, f) })
 		s.mu.Lock()
@@ -173,8 +178,12 @@ func (s *Session) closeSource(restart bool) {
 	}
 	src := s.source
 	s.source = nil
+	if src.rate != nil {
+		close(src.rate.done)
+	}
 	for _, v := range s.viewers {
 		if restart {
+			v.feedback = feedback{drops: v.Drops()}
 			v.drain()
 		} else {
 			s.leave(v)
@@ -555,6 +564,13 @@ func (s *Session) Snapshot(public string) M {
 		drops += v.Drops()
 		queued += v.queued.Load()
 	}
+	actual := s.options
+	if s.source != nil {
+		actual = s.source.Options
+		if r := s.source.rate; r != nil {
+			actual.Bitrate = r.target
+		}
+	}
 	health := "stopped"
 	if s.source != nil {
 		health = "starting"
@@ -563,6 +579,6 @@ func (s *Session) Snapshot(public string) M {
 		}
 	}
 	return M{"device_id": public, "running": s.source != nil, "clients": count, "viewer_count": count, "pending_viewers": len(s.pending), "client_drops": drops, "client_queue_bytes": queued,
-		"stream_mode": s.options.Mode, "stream_health": health, "video": s.options, "video_options": s.options, "frame_sequence": s.last.Seq, "config_generation": s.last.Generation,
+		"stream_mode": s.options.Mode, "stream_health": health, "video": actual, "video_options": actual, "frame_sequence": s.last.Seq, "config_generation": s.last.Generation,
 		"published_frame_count": s.last.Seq, "stream_started_at": s.started.Unix(), "epoch": s.epoch, "width": s.last.Width, "height": s.last.Height}
 }

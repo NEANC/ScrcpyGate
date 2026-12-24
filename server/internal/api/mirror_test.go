@@ -28,6 +28,9 @@ func TestMirrorSockets(t *testing.T) {
 	t.Setenv("SCRCPY_SERVER_VERSION", "3.1")
 	s, db := fixture(t)
 	admin, key := adminSession(t, s)
+	if _, e := db.Exec("INSERT OR REPLACE INTO settings(key,value) VALUES('video_bandwidth_profile','h264:auto')"); e != nil {
+		t.Fatal(e)
+	}
 	sid, csrf := addViewer(t, s)
 	l, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
@@ -133,6 +136,11 @@ func TestMirrorSockets(t *testing.T) {
 	if receive(video, "video_cadence")["sample"].(M)["gatewayFrames"] != float64(1) {
 		t.Fatal("cadence")
 	}
+	probe := receive(video, "rate_probe")
+	if token, ok := probe["token"].(string); !ok || token == "" {
+		t.Fatal(probe)
+	}
+	wsjson.Write(ctx, video, M{"type": "rate_ack", "token": probe["token"]})
 	ctrl, _ := dial("/control", sid)
 	wsjson.Write(ctx, ctrl, M{"type": "bind_viewer", "id": hello["client_id"]})
 	wsjson.Write(ctx, ctrl, M{"type": "acquire_control"})

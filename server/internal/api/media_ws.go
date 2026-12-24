@@ -15,14 +15,15 @@ import (
 )
 
 type mediaMessage struct {
-	Type     string `json:"type"`
-	ID       string `json:"id"`
-	Mode     string `json:"mode"`
-	Data     string `json:"data"`
-	Force    bool   `json:"force"`
-	OnlyFree bool   `json:"only_if_free"`
-	Token    int32  `json:"token"`
-	Window   int    `json:"windowMs"`
+	Type     string         `json:"type"`
+	ID       string         `json:"id"`
+	Mode     string         `json:"mode"`
+	Data     string         `json:"data"`
+	Force    bool           `json:"force"`
+	OnlyFree bool           `json:"only_if_free"`
+	Token    any            `json:"token"`
+	Media    map[string]int `json:"media"`
+	Window   int            `json:"windowMs"`
 }
 type incoming struct {
 	kind websocket.MessageType
@@ -132,7 +133,8 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	input := make(chan incoming, 4)
 	go readMedia(ctx, c, input)
-	ticker := time.NewTicker(5 * time.Second)
+	recheck := time.Now().Add(5 * time.Second)
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	var nextPing, nextCadence, nextReset time.Time
 	for {
@@ -145,10 +147,21 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			if !valid() {
-				c.Close(4403, "access revoked")
-				return
+		case now := <-ticker.C:
+			if !now.Before(recheck) {
+				if !valid() {
+					c.Close(4403, "access revoked")
+					return
+				}
+				recheck = now.Add(5 * time.Second)
+			}
+			if !control {
+				if token := session.Probe(v, now); token != "" {
+					if send(M{"type": "rate_probe", "token": token}) != nil {
+						return
+					}
+					session.Dispatched(v, token, time.Now())
+				}
 			}
 		case data := <-frames:
 			v.Consumed(data)
@@ -182,14 +195,19 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			now := time.Now()
 			var answer M
+			tok, _ := msg.Token.(float64)
+			validToken := tok > 0 && tok <= 2147483647 && tok == float64(int32(tok))
 			switch msg.Type {
+			case "rate_ack":
+				token, _ := msg.Token.(string)
+				session.Ack(v, token, now, false, nil)
 			case "video_ping":
-				if msg.Token > 0 && !now.Before(nextPing) && len(frames) == 0 {
+				if validToken && !now.Before(nextPing) && len(frames) == 0 {
 					nextPing = now.Add(time.Second)
 					answer = M{"type": "video_pong", "token": msg.Token}
 				}
 			case "video_cadence":
-				if msg.Token > 0 && !v.Grid && !now.Before(nextCadence) && len(frames) == 0 && msg.Window >= 100 && msg.Window <= 3000 {
+				if validToken && !v.Grid && !now.Before(nextCadence) && len(frames) == 0 && msg.Window >= 100 && msg.Window <= 3000 {
 					nextCadence = now.Add(time.Second)
 					answer = M{"type": "video_cadence", "token": msg.Token, "sample": session.Cadence(now, msg.Window), "epoch": session.Snapshot(pub)["config_generation"]}
 				}

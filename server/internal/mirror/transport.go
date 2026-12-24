@@ -33,6 +33,7 @@ type Source struct {
 	Options        Options
 	Close          func()
 	writer         sync.Mutex
+	rate           *rateState
 }
 
 // Send keeps control messages and encoder rate commands on whole-message boundaries.
@@ -121,8 +122,11 @@ func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d 
 	}
 	name, bitrate, mode := codec.Resolve(opts.Bitrate, c.String("SCRCPY_BITRATE_MODE", "auto"))
 	opts.Bitrate = bitrate
+	var rate *rateState
 	if opts.Auto {
-		opts.Bitrate = min(opts.Bitrate, max(100000, c.Rate("SG_AUTO_UPLINK_MBPS", 10000000)*4/5))
+		budget := max(100000, c.Rate("SG_AUTO_UPLINK_MBPS", 10000000)*4/5)
+		rate = &rateState{ceiling: bitrate, target: min(bitrate, budget), budget: budget, prefer: c.String("SG_AUTO_RATE_POLICY", "shared") == "controller_first", done: make(chan struct{})}
+		opts.Bitrate = rate.target
 	}
 	o := opts
 	if name != "" {
@@ -131,7 +135,10 @@ func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d 
 	src, e := startADB(ctx, c, root, adb, d, version, name, mode, o)
 	if e != nil && name != "" && ctx.Err() == nil {
 		o.Size, o.FPS = codec.Limits(opts.Size, opts.FPS, true)
-		return startADB(ctx, c, root, adb, d, version, "", "auto", o)
+		src, e = startADB(ctx, c, root, adb, d, version, "", "auto", o)
+	}
+	if e == nil {
+		src.rate = rate
 	}
 	return src, e
 }
