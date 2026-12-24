@@ -180,6 +180,10 @@ func serve(s *storage.Store, c *config.Config) error {
 		return err
 	}
 	defer mux.Close()
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewMultiHandler(slog.NewTextHandler(os.Stderr, nil), mux.RuntimeHandler())))
+	defer slog.SetDefault(previous)
+	slog.Info("ScrcpyGate service initialized")
 	port := c.Int("WEB_SCRCPY_INTERNAL_PORT", c.Int("WEB_SCRCPY_PORT", 5000))
 	if port < 1 || port > 65535 {
 		return errors.New("invalid server port")
@@ -215,6 +219,7 @@ func serve(s *storage.Store, c *config.Config) error {
 		case e := <-result:
 			return e
 		case <-ticker.C:
+			mux.PruneLogs(time.Now())
 			if e := audit.Maintain(s, time.Now()); e != nil {
 				slog.Error("maintenance", "error", e)
 			}

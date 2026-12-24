@@ -15,7 +15,3 @@ PUT /api/admin/geo/downloads
 POST /api/admin/geo/check
 DELETE /api/admin/geo/databases/{edition}
 POST /api/admin/geo/upload
-GET /api/admin/logs/storage
-POST /api/admin/logs/cleanup
-POST /api/admin/logs/export-full
-GET /api/admin/runtime-logs

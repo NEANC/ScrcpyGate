@@ -81,6 +81,17 @@ func NewManager(c *config.Config, open func(context.Context, device.Device, Opti
 	return &Manager{ctx: ctx, cancel: cancel, cfg: c, open: open, sessions: map[string]*Session{}, targets: map[string]*Session{}, users: map[string]int{}}
 }
 
+// CacheBytes reports shared join caches only once per device.
+func (m *Manager) CacheBytes() int {
+	total := 0
+	for _, s := range m.all() {
+		s.mu.Lock()
+		total += s.cached
+		s.mu.Unlock()
+	}
+	return total
+}
+
 // Session returns the existing slot without creating one on a read-only request.
 func (m *Manager) Session(id string) *Session {
 	m.mu.Lock()

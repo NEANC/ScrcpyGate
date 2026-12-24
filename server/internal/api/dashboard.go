@@ -14,6 +14,10 @@ import (
 
 // adminReports groups private read models behind the existing administrator middleware.
 func (s *Server) adminReports(r chi.Router) {
+	r.Get("/api/admin/runtime-logs", s.runtimeLogs)
+	r.Get("/api/admin/logs/storage", s.logStorage)
+	r.Post("/api/admin/logs/cleanup", s.logStorage)
+	r.Post("/api/admin/logs/export-full", s.exportLogs)
 	for _, path := range []string{"overview", "overview/alas", "dashboard/snapshot"} {
 		r.Get("/api/admin/"+path, s.dashboard)
 	}

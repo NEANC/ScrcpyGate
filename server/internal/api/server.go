@@ -46,6 +46,7 @@ type Server struct {
 	settingsMu sync.Mutex
 	live       hub
 	records    recordBook
+	logs       logFiles
 	gateway    gateway
 	rtcHub     rtc.Hub
 }
@@ -80,6 +81,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	if e := s.initRecords(); e != nil {
 		return nil, e
 	}
+	s.logs.server = s
 	s.live.init()
 	s.devices = device.New(db, c, root)
 	s.devices.OnChange = s.deviceChange
