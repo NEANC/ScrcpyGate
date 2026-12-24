@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/rtc"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"math"
 	"strings"
@@ -59,6 +60,7 @@ type Viewer struct {
 	drops           atomic.Uint64
 	queued          atomic.Int64
 	waiting         bool
+	playing         bool
 }
 type stamp struct {
 	at   time.Time
@@ -183,6 +185,7 @@ func (s *Session) closeSource(restart bool) {
 	}
 	for _, v := range s.viewers {
 		if restart {
+			v.playing = false
 			v.feedback = feedback{drops: v.Drops()}
 			v.drain()
 		} else {
@@ -406,6 +409,31 @@ func (s *Session) Send(data []byte, allowed func() bool) error {
 	return src.Send(data)
 }
 
+// Bridge returns the current helper and capture generation without retaining the session lock.
+func (s *Session) Bridge() (*rtc.Stream, uint64, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.source == nil {
+		return nil, s.epoch, ""
+	}
+	return s.source.RTC, s.epoch, s.source.Fallback
+}
+
+// Playing suspends only this viewer’s WS queue once its browser confirms live WebRTC playback.
+func (s *Session) Playing(v *Viewer, stream *rtc.Stream, on bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.source == nil || s.source.RTC != stream || s.viewers[v.ID] != v || v.playing == on {
+		return
+	}
+	v.playing = on
+	if on {
+		v.drain()
+	} else {
+		s.prime(v)
+	}
+}
+
 // Drops reports this viewer's independent queue overflows.
 func (v *Viewer) Drops() uint64 { return v.drops.Load() }
 
@@ -489,6 +517,9 @@ func (s *Session) publish(src *Source, f Frame) {
 		}
 	}
 	for _, v := range s.viewers {
+		if v.playing {
+			continue
+		}
 		if f.Key && (v.waiting || f.Reset || len(v.Frames) >= min(limit, cap(v.Frames)) || soft > 0 && len(v.Frames) >= soft) {
 			s.prime(v)
 			continue

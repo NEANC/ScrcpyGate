@@ -1,6 +1,7 @@
 package mirror
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/rtc"
 	"io"
 	"net"
 	"path/filepath"
@@ -34,6 +36,8 @@ type Source struct {
 	Close          func()
 	writer         sync.Mutex
 	rate           *rateState
+	RTC            *rtc.Stream
+	Fallback       string
 }
 
 // Send keeps control messages and encoder rate commands on whole-message boundaries.
@@ -115,7 +119,7 @@ func dialForward(ctx context.Context, port int, video bool) (net.Conn, error) {
 }
 
 // Open retries a failed vendor encoder once with Android's default encoder.
-func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d device.Device, codec *device.Codec, opts Options) (*Source, error) {
+func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d device.Device, codec *device.Codec, opts Options, hub *rtc.Hub) (*Source, error) {
 	version := c.String("SCRCPY_SERVER_VERSION", "3.1")
 	if version != "3.1" && version != "5.1" || !device.Valid(d.Address, "") {
 		return nil, errors.New("invalid scrcpy target")
@@ -132,19 +136,33 @@ func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d 
 	if name != "" {
 		o.Size, o.FPS = codec.Limits(opts.Size, opts.FPS, false)
 	}
-	src, e := startADB(ctx, c, root, adb, d, version, name, mode, o)
+	var src *Source
+	var e error
+	attempt := hub != nil && version == "5.1" && o.Mode == "raw" && rtc.Enabled(c, d.Address)
+	if attempt {
+		src, e = startADB(ctx, c, root, adb, d, version, name, mode, o, hub)
+	}
+	if src == nil && ctx.Err() == nil {
+		src, e = startADB(ctx, c, root, adb, d, version, name, mode, o, nil)
+	}
+	if src == nil && e == nil {
+		return nil, ctx.Err()
+	}
 	if e != nil && name != "" && ctx.Err() == nil {
 		o.Size, o.FPS = codec.Limits(opts.Size, opts.FPS, true)
-		src, e = startADB(ctx, c, root, adb, d, version, "", "auto", o)
+		src, e = startADB(ctx, c, root, adb, d, version, "", "auto", o, nil)
 	}
 	if e == nil {
 		src.rate = rate
+		if attempt && src.RTC == nil {
+			src.Fallback = "upstream_prepare"
+		}
 	}
 	return src, e
 }
 
 // startADB owns a unique remote JAR, abstract socket, forward and process for one capture.
-func startADB(parent context.Context, c *config.Config, root string, adb device.ADB, d device.Device, version, encoder, mode string, o Options) (*Source, error) {
+func startADB(parent context.Context, c *config.Config, root string, adb device.ADB, d device.Device, version, encoder, mode string, o Options, hub *rtc.Hub) (*Source, error) {
 	var id [4]byte
 	rand.Read(id[:])
 	id[0] &= 0x7f
@@ -158,6 +176,7 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 		file = "scrcpy-server-auto-" + version
 	}
 	ctx, cancel := context.WithCancel(parent)
+	var stream *rtc.Stream
 	var video, control net.Conn
 	var remove func()
 	var workers sync.WaitGroup
@@ -169,11 +188,18 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 		if control != nil {
 			control.Close()
 		}
+		if stream != nil {
+			stream.Close()
+		}
 		workers.Wait()
 		if remove != nil {
 			remove()
 		}
-		adb.Command(context.Background(), d.Address, 2*time.Second, "shell", "rm", "-f", remote)
+		files := []string{"shell", "rm", "-f", remote}
+		if hub != nil {
+			files = append(files, "/data/local/tmp/sg-rtc-"+scid)
+		}
+		adb.Command(context.Background(), d.Address, 2*time.Second, files...)
 	})
 	ready := false
 	defer func() {
@@ -181,6 +207,21 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 			stop()
 		}
 	}()
+	syncFrame := false
+	if hub != nil {
+		var err error
+		stream, err = hub.Prepare(ctx, c, root, adb, d.Address, scid)
+		if err != nil {
+			return nil, err
+		}
+		if jar, e := zip.OpenReader(filepath.Join(root, "scrcpy-server-auto-5.1")); e == nil {
+			syncFrame = jar.Comment == "ScrcpyGate:sync-frame-v1"
+			jar.Close()
+			if syncFrame {
+				file = "scrcpy-server-auto-5.1"
+			}
+		}
+	}
 	if _, e := adb.Command(ctx, d.Address, 15*time.Second, "push", filepath.Join(root, file), remote); e != nil {
 		return nil, e
 	}
@@ -190,10 +231,18 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 	}
 	remove = cleanup
 	args := append([]string{"-s", d.Address}, serverArgs(c, version, remote, scid, encoder, mode, d.Address, o)...)
+	if stream != nil {
+		args = append(args, "power_on=false", "cleanup=false")
+	}
 	workers.Go(func() { defer cancel(); adb.Run(ctx, args...) })
 	handshake, done := context.WithTimeout(ctx, time.Duration(max(1, c.Int("SCRCPY_SOCKET_READY_TIMEOUT", 8)))*time.Second)
 	defer done()
-	if video, e = dialForward(handshake, port, true); e != nil {
+	if stream != nil {
+		if e = stream.Connected(handshake); e != nil {
+			return nil, e
+		}
+		video = stream.Video
+	} else if video, e = dialForward(handshake, port, true); e != nil {
 		return nil, e
 	}
 	if control, e = dialForward(handshake, port, false); e != nil {
@@ -206,5 +255,22 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 	// The control channel may reach EOF before the last buffered video frames.
 	workers.Go(func() { io.Copy(io.Discard, control) })
 	ready = true
-	return &Source{Video: video, Control: control, Version: version, Options: o, Close: stop}, nil
+	src := &Source{Video: video, Control: control, Version: version, Options: o, Close: stop, RTC: stream}
+	if syncFrame {
+		workers.Go(func() {
+			var last time.Time
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-stream.Sync:
+					if time.Since(last) >= 500*time.Millisecond {
+						last = time.Now()
+						src.Send([]byte{126})
+					}
+				}
+			}
+		})
+	}
+	return src, nil
 }

@@ -55,7 +55,7 @@ func (s *Server) openCapture(ctx context.Context, d device.Device, o mirror.Opti
 	}
 	cfg := s.cfg.Encoder(s.db.Setting("runtime_options_v1:"+d.ID, "{}"))
 	o.Bitrate = min(o.Bitrate, s.cfg.Rate("max_mbps", 10000000), cfg.Rate("max_mbps", 10000000))
-	return mirror.Open(ctx, cfg, s.root, s.devices.ADB, d, st.Codec, o)
+	return mirror.Open(ctx, cfg, s.root, s.devices.ADB, d, st.Codec, o, &s.rtcHub)
 }
 
 // limited enforces the selected network ceiling without modifying a saved preference.

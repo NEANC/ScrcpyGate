@@ -11,6 +11,7 @@ import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/mirror"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/rtc"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/web"
 	"github.com/go-chi/chi/v5"
@@ -43,6 +44,7 @@ type Server struct {
 	alasWrite sync.Mutex
 	live      hub
 	gateway   gateway
+	rtcHub    rtc.Hub
 }
 type requestKey struct{}
 type request struct {

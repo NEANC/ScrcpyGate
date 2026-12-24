@@ -107,7 +107,7 @@ func (c *Config) Encoder(raw string) *Config {
 			values[k] = v
 		}
 	}
-	for _, key := range strings.Fields(fields["encoder"]) {
+	for _, key := range strings.Fields(fields["encoder"] + " webrtc") {
 		if v, ok := local[key]; ok {
 			values[key] = v
 		}

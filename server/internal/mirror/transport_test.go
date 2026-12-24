@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/rtc"
 	"io"
 	"net"
 	"strings"
@@ -58,16 +59,20 @@ func TestTransport(t *testing.T) {
 		}
 	}()
 	t.Setenv("SCRCPY_SERVER_VERSION", "5.1")
+	t.Setenv("SG_RTC_TARGET", "emulator-5554")
 	c, e := config.Load()
 	if e != nil {
 		t.Fatal(e)
 	}
 	opts := Options{Profile: "balanced", Bitrate: 3000000, Size: 1280, FPS: 30, Mode: "raw"}
-	src, e := Open(ctx, c, ".", adb, device.Device{Address: "emulator-5554"}, nil, opts)
+	src, e := Open(ctx, c, ".", adb, device.Device{Address: "emulator-5554"}, nil, opts, &rtc.Hub{})
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer src.Close()
+	if src.Fallback != "upstream_prepare" || src.RTC != nil {
+		t.Fatal("failed RTC setup did not fall back")
+	}
 	if e = src.Send([]byte{5}); e != nil {
 		t.Fatal(e)
 	}
