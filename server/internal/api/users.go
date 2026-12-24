@@ -188,6 +188,9 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rows, e := s.adminUsers()
+	if e == nil && r.Method == "GET" {
+		e = s.watchHistory(rows)
+	}
 	if e != nil {
 		fail(w, 503, "accounts unavailable")
 		return

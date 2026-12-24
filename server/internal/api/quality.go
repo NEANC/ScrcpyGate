@@ -74,7 +74,7 @@ func choices(raw string, available []string) []string {
 // loadQuality reads only video and viewer keys, never other server credentials.
 func (s *Server) loadQuality(user string) (qualitySettings, error) {
 	q := qualitySettings{settings: map[string]string{}, profiles: map[string]profile{}, labels: map[string]string{}, order: slices.Clone(builtin)}
-	rows, e := s.db.Query(`SELECT key,value FROM settings WHERE key GLOB 'video_*' OR key GLOB 'viewer_*' OR key IN ('max_size','max_fps','auto_stop_minutes','max_session_minutes','scrcpy_stream_mode','scrcpy_enabled_stream_modes')`)
+	rows, e := s.db.Query(`SELECT key,value FROM settings WHERE key GLOB 'video_*' OR key GLOB 'viewer_*' OR key IN ('max_size','max_fps','auto_stop_minutes','max_session_minutes','control_idle_minutes','disconnect_seconds','unwatched_seconds','scrcpy_stream_mode','scrcpy_enabled_stream_modes')`)
 	if e != nil {
 		return q, e
 	}
@@ -267,7 +267,7 @@ func (s *Server) savePreference(user string, o mirror.Options) error {
 func (q qualitySettings) viewerPolicy() M {
 	out := M{}
 	for k, val := range q.settings {
-		if !strings.HasPrefix(k, "viewer_") && k != "auto_stop_minutes" && k != "max_session_minutes" {
+		if !strings.HasPrefix(k, "viewer_") && k != "auto_stop_minutes" && k != "max_session_minutes" && k != "control_idle_minutes" && k != "disconnect_seconds" && k != "unwatched_seconds" {
 			continue
 		}
 		if n, e := strconv.Atoi(val); e == nil {
@@ -435,7 +435,7 @@ func (s *Server) updateVideo(q qualitySettings, p M) error {
 			}
 			updates["video_bandwidth_profile"] = id
 		default:
-			if strings.HasPrefix(k, "viewer_") && q.settings[k] != "" || k == "max_session_minutes" || k == "auto_stop_minutes" {
+			if strings.HasPrefix(k, "viewer_") && q.settings[k] != "" || k == "max_session_minutes" || k == "auto_stop_minutes" || k == "control_idle_minutes" || k == "disconnect_seconds" || k == "unwatched_seconds" {
 				if q.settings[k] == "true" || q.settings[k] == "false" {
 					if _, ok := v.(bool); !ok {
 						return invalidVideo

@@ -71,6 +71,10 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	if e := s.gateway.init(c.String("ALAS_EMBED_ORIGIN", ""), c.String("PUBLIC_BASE_URL", "")); e != nil {
 		return nil, e
 	}
+	if e := s.repairWatches(); e != nil {
+		return nil, e
+	}
+	s.pruneWatches(time.Now())
 	if e := s.initRecords(); e != nil {
 		return nil, e
 	}

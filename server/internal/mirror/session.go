@@ -54,6 +54,7 @@ type Viewer struct {
 	Grid            bool
 	Joined          time.Time
 	linked          string
+	renewed         time.Time
 	feedback        feedback
 	Frames          chan []byte
 	Done            chan struct{}
@@ -379,6 +380,22 @@ func (s *Session) Bind(user, id, control string) *Viewer {
 	}
 	v.linked = control
 	return v
+}
+
+// Renew records only actual device input from the linked control channel.
+func (s *Session) Renew(v *Viewer, control string, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if v != nil && s.viewers[v.ID] == v && v.linked == control {
+		v.renewed = now
+	}
+}
+
+// LastInput returns the last authorized interaction for the viewer timer.
+func (s *Session) LastInput(v *Viewer) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return v.renewed
 }
 
 // Controller selects the live control connection associated with the target video.

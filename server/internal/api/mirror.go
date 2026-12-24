@@ -48,6 +48,7 @@ func (s *Server) MonitorMirrors(ctx context.Context) {
 			s.records.purge(now)
 			if now.Unix()%3600 == 0 {
 				s.records.history.Purge()
+				s.pruneWatches(now)
 			}
 		}
 	}

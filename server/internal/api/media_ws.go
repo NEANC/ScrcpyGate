@@ -9,12 +9,20 @@ import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
 )
 
 type mediaMessage struct {
+	Active   bool           `json:"active"`
+	Hidden   bool           `json:"hidden"`
+	Blur     bool           `json:"blur"`
+	IdleMs   int64          `json:"idleMs"`
+	HiddenMs int64          `json:"hiddenMs"`
+	BlurMs   int64          `json:"blurMs"`
+	AwayMs   int64          `json:"awayMs"`
 	Epoch    uint64         `json:"rtc_epoch"`
 	SDP      string         `json:"sdp"`
 	Restart  bool           `json:"restart"`
@@ -100,6 +108,20 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 	var stopped <-chan struct{}
 	hello := M{"type": "hello", "device_id": pub}
 	session := s.mirrors.Session(d.ID)
+	q, e := s.loadQuality(u.Name)
+	if e != nil {
+		return
+	}
+	policy := q.viewerPolicy()
+	now := time.Now()
+	activity := watchActivity{started: now, input: now}
+	reason := "disconnect"
+	// Retire the viewer and control lease before the browser observes revocation.
+	defer func() {
+		if reason == "session_revoked" {
+			c.Close(4403, "access revoked")
+		}
+	}()
 	if control {
 		hello["lock"] = s.lockInfo(d.ID).public(pub)
 		defer s.release(d.ID, u.Name, client, false)
@@ -109,11 +131,13 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		query := r.URL.Query()
-		v, e = session.Join(u.Name, query.Get("viewer_token"), query.Get("view") == "grid")
+		v, e = session.Join(u.Name, query.Get("viewer_token"), u.Role == "admin" && query.Get("view") == "grid")
 		if e != nil {
 			c.Close(4403, "viewer unavailable")
 			return
 		}
+		finish := s.watch(u.Name, d.ID)
+		defer func() { finish(reason) }()
 		defer session.Leave(v)
 		client = v.ID
 		if !v.Grid {
@@ -137,11 +161,9 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 			hello["video_packet_unit"] = "nal"
 			hello["video_protocol_version"] = 0
 		}
-		q, e := s.loadQuality(u.Name)
-		if e != nil {
-			return
-		}
-		hello["policy"] = q.viewerPolicy()
+
+		hello["policy"] = policy
+		hello["limit_seconds"] = activity.remaining(policy, now)
 	}
 	hello["client_id"] = client
 	if send(hello) != nil {
@@ -157,7 +179,7 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 		select {
 		case result := <-connection.pending:
 			if !valid() {
-				c.Close(4403, "access revoked")
+				reason = "session_revoked"
 				return
 			}
 			if answer := connection.finish(result, session, v); answer != nil && send(answer) != nil {
@@ -168,9 +190,10 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-p.revoked:
-			c.Close(4403, "access revoked")
+			reason = "session_revoked"
 			return
 		case <-stopped:
+			reason = "stream_stopped"
 			c.Close(4412, "viewer ended")
 			return
 		case <-ctx.Done():
@@ -178,12 +201,45 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 		case now := <-ticker.C:
 			if !now.Before(recheck) {
 				if !valid() {
-					c.Close(4403, "access revoked")
+					reason = "session_revoked"
 					return
 				}
 				recheck = now.Add(5 * time.Second)
+				if q, e := s.loadQuality(u.Name); e == nil {
+					next := q.viewerPolicy()
+					if !maps.Equal(policy, next) {
+						policy = next
+						if !control && send(M{"type": "viewer_policy", "policy": policy, "limit_seconds": activity.remaining(policy, now)}) != nil {
+							return
+						}
+					}
+				}
 			}
-			if !control {
+			if control {
+				if idle := interval(policy, "control_idle_minutes", time.Minute); idle > 0 && now.Sub(activity.input) >= idle {
+					if s.release(d.ID, u.Name, client, false) && send(M{"type": "control_released", "reason": "idle", "ok": true}) != nil {
+						return
+					}
+					activity.input = now
+				}
+			} else {
+				if last := session.LastInput(v); last.After(activity.renewed) && policy["viewer_control_renew_enabled"] == true {
+					if d := activity.deadline(policy); !d.IsZero() && last.Before(d) {
+						activity.renewed = last
+						if send(M{"type": "viewer_limit", "limit_seconds": activity.remaining(policy, now)}) != nil {
+							return
+						}
+					}
+				}
+				if mode := activity.expired(policy, v.Grid, now); mode != "" {
+					reason = mode
+					code := websocket.StatusCode(4412)
+					if mode == "session_limit" {
+						code = 4410
+					}
+					c.Close(code, reason)
+					return
+				}
 				if connection.stream != nil && !connection.current(session) {
 					old := connection.epoch
 					connection.release(session, v)
@@ -224,10 +280,18 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			if control {
 				if !valid() {
-					c.Close(4403, "access revoked")
+					reason = "session_revoked"
 					return
 				}
 				reply := s.controlMessage(u, d.ID, client, in, msg, &v)
+				if reply == nil && (in.kind == websocket.MessageBinary || msg.Type == "control_base64") {
+					activity.input = time.Now()
+					if v != nil && session != nil {
+						session.Renew(v, client, activity.input)
+					}
+				} else if reply["ok"] == true && (msg.Type == "acquire_control" || msg.Type == "takeover_control") {
+					activity.input = time.Now()
+				}
 				if reply != nil && send(reply) != nil {
 					return
 				}
@@ -258,13 +322,16 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 				}
 			case "rtc_turn", "rtc_offer", "rtc_connected", "rtc_refresh", "rtc_playing", "rtc_fallback":
 				if !valid() {
-					c.Close(4403, "access revoked")
+					reason = "session_revoked"
 					return
 				}
 				answer = s.signal(ctx, &connection, session, v, u, msg)
+			case "viewer_activity":
+				activity.update(msg, now, policy)
 			case "viewer_end":
 				if msg.Mode == "blur" || msg.Mode == "idle" || msg.Mode == "hidden" {
-					c.Close(4412, msg.Mode)
+					reason = "viewer_" + msg.Mode
+					c.Close(4412, reason)
 					return
 				}
 			}
