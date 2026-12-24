@@ -29,11 +29,16 @@ func (s *Server) deviceChange(d device.Device, old, next device.Status) {
 			slog.Error("offline event could not be queued")
 		}
 	}
+	s.broadcastDevice(d.ID, statusPayload(s.db.PublicID(d.ID), next), "device_status")
+}
+
+// broadcastDevice never queues a notice for an unauthorized page or a media connection.
+func (s *Server) broadcastDevice(id string, data M, kind string) {
 	h := &s.live
 	h.mu.Lock()
 	pages := []*page{}
 	for p, active := range h.pages {
-		if active {
+		if active && p.device == "" {
 			pages = append(pages, p)
 		}
 	}
@@ -41,10 +46,9 @@ func (s *Server) deviceChange(d device.Device, old, next device.Status) {
 	if len(pages) == 0 {
 		return
 	}
-	data := statusPayload(s.db.PublicID(d.ID), next)
-	data["type"] = "device_status"
+	data["type"] = kind
 	for _, p := range pages {
-		if !s.canDevice(p.user, d.ID, false) {
+		if !s.canDevice(p.user, id, false) {
 			continue
 		}
 		select {
@@ -63,6 +67,7 @@ func (s *Server) deviceList(u *request, admin bool) ([]M, error) {
 	}
 	defer rows.Close()
 	result := []M{}
+	ids := []string{}
 	for rows.Next() {
 		var d device.Device
 		var control bool
@@ -94,7 +99,13 @@ func (s *Server) deviceList(u *request, admin bool) ([]M, error) {
 			item["codec"] = st.Codec
 			item["adb_detail"] = ""
 		}
+		ids = append(ids, d.ID)
 		result = append(result, item)
+	}
+	for i, id := range ids {
+		if session := s.mirrors.Session(id); session != nil {
+			result[i]["session"] = s.snapshot(id, session)
+		}
 	}
 	return result, rows.Err()
 }
@@ -106,7 +117,7 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "devices unavailable")
 		return
 	}
-	reply(w, 200, M{"devices": rows, "sessions": M{}})
+	reply(w, 200, M{"devices": rows, "sessions": deviceSessions(rows)})
 }
 
 // saveDevice preserves unspecified fields and never turns an update into an accidental creation.
@@ -184,6 +195,7 @@ func (s *Server) saveDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	current(r).action = "device_upsert"
 	if old.Address != d.Address || !d.Enabled {
+		s.retireDevice(d.ID)
 		s.devices.Forget(d.ID)
 	}
 	s.devices.Check(r.Context(), d.ID, true)
@@ -218,6 +230,7 @@ func (s *Server) removeDevice(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "device removal failed")
 		return
 	}
+	s.retireDevice(id)
 	s.devices.Forget(id)
 	current(r).action = "device_delete"
 	items, e := s.deviceList(current(r), true)
@@ -313,6 +326,9 @@ func (s *Server) setPermission(w http.ResponseWriter, r *http.Request) {
 	if e != nil || tx.Commit() != nil {
 		fail(w, 503, "permission update failed")
 		return
+	}
+	if role != "admin" && (!grant || !p.Control) {
+		s.live.revokeMedia(id, p.User, grant)
 	}
 	current(r).action = "permission_set"
 	s.permissions(w, r)

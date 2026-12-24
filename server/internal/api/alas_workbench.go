@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/alas"
 	"net/http"
 	"strings"
@@ -11,8 +12,13 @@ import (
 
 // canDevice checks current grants independently of a cached page or a previously opened socket.
 func (s *Server) canDevice(user, id string, control bool) bool {
+	return deviceAllowed(s.db, user, id, control)
+}
+
+// deviceAllowed also runs inside the transaction that assigns the control lease.
+func deviceAllowed(db interface{ QueryRow(string, ...any) *sql.Row }, user, id string, control bool) bool {
 	var ok bool
-	e := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM users u JOIN devices d ON d.id=? LEFT JOIN user_devices p ON p.username=u.username AND p.device_id=d.id
+	e := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM users u JOIN devices d ON d.id=? LEFT JOIN user_devices p ON p.username=u.username AND p.device_id=d.id
  WHERE u.username=? AND d.enabled=1 AND u.enabled=1 AND (u.expires_at IS NULL OR u.expires_at>unixepoch()) AND u.must_change_password=0
  AND (u.role='admin' OR (p.can_view=1 AND (?=0 OR p.can_control=1))))`, id, user, control).Scan(&ok)
 	return e == nil && ok

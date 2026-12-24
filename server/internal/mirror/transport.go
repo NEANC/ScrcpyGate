@@ -122,7 +122,7 @@ func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d 
 	name, bitrate, mode := codec.Resolve(opts.Bitrate, c.String("SCRCPY_BITRATE_MODE", "auto"))
 	opts.Bitrate = bitrate
 	if opts.Auto {
-		opts.Bitrate = min(opts.Bitrate, max(100000, c.Int("SG_AUTO_UPLINK_MBPS", 10)*800000))
+		opts.Bitrate = min(opts.Bitrate, max(100000, c.Rate("SG_AUTO_UPLINK_MBPS", 10000000)*4/5))
 	}
 	o := opts
 	if name != "" {

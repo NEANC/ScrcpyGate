@@ -50,6 +50,8 @@ type Session struct {
 type Viewer struct {
 	ID, User, Token string
 	Grid            bool
+	Joined          time.Time
+	linked          string
 	Frames          chan []byte
 	Done            chan struct{}
 	drops           atomic.Uint64
@@ -162,14 +164,21 @@ func (s *Session) launch(d device.Device, o Options) error {
 }
 
 // stopLocked invalidates the old source before allowing another launch.
-func (s *Session) stopLocked() {
+func (s *Session) stopLocked() { s.closeSource(false) }
+
+// closeSource can preserve a single viewer over a live quality change.
+func (s *Session) closeSource(restart bool) {
 	if s.source == nil {
 		return
 	}
 	src := s.source
 	s.source = nil
 	for _, v := range s.viewers {
-		s.leave(v)
+		if restart {
+			v.drain()
+		} else {
+			s.leave(v)
+		}
 	}
 	clear(s.pending)
 	s.cache = nil
@@ -184,7 +193,7 @@ func (s *Session) stopLocked() {
 	m.mu.Lock()
 	delete(m.targets, s.target)
 	m.mu.Unlock()
-	if m.OnStop != nil {
+	if !restart && m.OnStop != nil {
 		m.OnStop(s.id)
 	}
 }
@@ -249,7 +258,7 @@ func (s *Session) Join(user, token string, grid bool) (*Viewer, error) {
 	m.users[user]++
 	m.mu.Unlock()
 	delete(s.pending, token)
-	v := &Viewer{ID: storage.Token(16), User: user, Token: token, Grid: grid, Frames: make(chan []byte, min(2048, max(1, m.cfg.Int("VIDEO_QUEUE_MAXSIZE", 24)))), Done: make(chan struct{}), waiting: true}
+	v := &Viewer{Joined: time.Now(), ID: storage.Token(16), User: user, Token: token, Grid: grid, Frames: make(chan []byte, min(2048, max(1, m.cfg.Int("VIDEO_QUEUE_MAXSIZE", 24)))), Done: make(chan struct{}), waiting: true}
 	s.viewers[v.ID] = v
 	s.idle = time.Time{}
 	s.prime(v)
@@ -321,8 +330,14 @@ func (s *Session) Change(d device.Device, o Options, user, client string) M {
 		result["effective"] = s.options
 		return result
 	}
-	s.stopLocked()
+	s.closeSource(s.options.Mode == o.Mode)
 	if e := s.launch(d, o); e != nil {
+		for _, v := range s.viewers {
+			s.leave(v)
+		}
+		if s.manager.OnStop != nil {
+			s.manager.OnStop(s.id)
+		}
 		result["ok"] = false
 		return result
 	}
@@ -331,15 +346,52 @@ func (s *Session) Change(d device.Device, o Options, user, client string) M {
 	return result
 }
 
+// Watchers returns private connection identifiers only to administrative callers.
+func (s *Session) Watchers() []M {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []M{}
+	for _, v := range s.viewers {
+		out = append(out, M{"username": v.User, "client_id": v.ID, "id": v.ID, "grid": v.Grid, "connected_at": v.Joined.Unix(), "drops": v.Drops(), "queue_size": len(v.Frames)})
+	}
+	return out
+}
+
+// Bind links a control channel only to the same account's regular video viewer.
+func (s *Session) Bind(user, id, control string) *Viewer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.viewers[id]
+	if v == nil || v.User != user || v.Grid {
+		return nil
+	}
+	v.linked = control
+	return v
+}
+
+// Controller selects the live control connection associated with the target video.
+func (s *Session) Controller(id string) (string, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.viewers[id]
+	if v == nil {
+		return "", ""
+	}
+	if v.linked != "" {
+		return v.User, v.linked
+	}
+	return v.User, v.ID
+}
+
 // Send writes a validated user control message only to the current transport.
-func (s *Session) Send(data []byte) error {
+func (s *Session) Send(data []byte, allowed func() bool) error {
 	if !ValidControl(data) {
 		return errors.New("invalid control message")
 	}
 	s.mu.Lock()
 	src := s.source
 	s.mu.Unlock()
-	if src == nil {
+	if src == nil || !allowed() {
 		return unavailable
 	}
 	return src.Send(data)

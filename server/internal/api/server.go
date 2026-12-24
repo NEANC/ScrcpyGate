@@ -10,6 +10,7 @@ import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/auth"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/mirror"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/web"
 	"github.com/go-chi/chi/v5"
@@ -37,6 +38,8 @@ type Server struct {
 	cookie    string
 	root      string
 	devices   *device.Manager
+	mirrors   *mirror.Manager
+	leaseMu   [64]sync.Mutex
 	alasWrite sync.Mutex
 	live      hub
 }
@@ -63,6 +66,8 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s.live.init()
 	s.devices = device.New(db, c, root)
 	s.devices.OnChange = s.deviceChange
+	s.mirrors = mirror.NewManager(c, s.openCapture)
+	s.mirrors.OnStop = func(id string) { s.db.Exec("DELETE FROM control_locks WHERE device_id=?", id) }
 	s.Use(s.boundary)
 	for _, path := range []string{"/healthz", "/api/access-status", "/alas/access-status"} {
 		s.Get(path, func(w http.ResponseWriter, r *http.Request) { reply(w, 200, M{"ok": true}) })
@@ -86,6 +91,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s.Post("/api/auth/login", s.login)
 	s.Group(func(r chi.Router) {
 		r.Use(s.authorize)
+		s.mirrorRoutes(r)
 		r.Get("/api/me", s.me)
 		r.Get("/api/security/sessions", s.loginSessions)
 		r.Delete("/api/security/sessions/{session_id}", s.loginSessions)

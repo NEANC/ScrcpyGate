@@ -190,6 +190,7 @@ func serve(s *storage.Store, c *config.Config) error {
 	defer stop()
 	workers.Go(func() { mux.MonitorALAS(ctx) })
 	workers.Go(func() { mux.MonitorDevices(ctx) })
+	workers.Go(func() { mux.MonitorMirrors(ctx) })
 	q := notification.Queue{DB: s, Root: c.String("SCRCPYGATE_ROOT", ".")}
 	workers.Go(func() {
 		ticker := time.NewTicker(time.Minute)

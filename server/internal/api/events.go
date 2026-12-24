@@ -12,9 +12,10 @@ import (
 )
 
 type page struct {
-	user, hash string
-	notices    chan M
-	revoked    chan struct{}
+	user, hash, device string
+	control            bool
+	notices            chan M
+	revoked            chan struct{}
 }
 type hub struct {
 	mu       sync.Mutex
@@ -50,6 +51,7 @@ func (s *Server) Close() {
 	h.closing = true
 	h.mu.Unlock()
 	h.revoke("", "")
+	s.mirrors.Close()
 	h.pending.Wait()
 }
 
@@ -72,7 +74,9 @@ func (h *hub) register(p *page) bool {
 	if h.closing {
 		return false
 	}
-	delete(h.exits, p.user)
+	if p.device == "" {
+		delete(h.exits, p.user)
+	}
 	h.pages[p] = true
 	return true
 }
@@ -82,7 +86,7 @@ func (h *hub) unregister(p *page) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.pages, p)
-	if !h.closing && h.offline(p.user) {
+	if p.device == "" && !h.closing && h.offline(p.user) {
 		h.exits[p.user] = time.Now().Add(time.Minute)
 	}
 }
@@ -129,15 +133,12 @@ func (s *Server) eventStream(w http.ResponseWriter, r *http.Request) {
 		defer done()
 		return wsjson.Write(deadline, c, data)
 	}
-	valid := func() bool {
-		session, err := s.guard.Session(u.sid)
-		return err == nil && session.Active() && !session.MustChange && session.Role == u.Role && session.Name == u.Name
-	}
+	valid := func() bool { return s.sessionValid(u) }
 	if !valid() {
 		c.Close(4403, "session revoked")
 		return
 	}
-	if send(M{"type": "hello", "username": u.Name, "client_id": storage.Token(16), "sessions": M{}}) != nil {
+	if send(M{"type": "hello", "username": u.Name, "client_id": storage.Token(16), "sessions": s.publicSessions(u)}) != nil {
 		return
 	}
 	ticker := time.NewTicker(time.Duration(max(1, s.cfg.Int("EVENT_SESSION_RECHECK_SECONDS", 10))) * time.Second)

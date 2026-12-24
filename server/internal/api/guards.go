@@ -46,7 +46,7 @@ func (s *Server) exitGuard(w http.ResponseWriter, r *http.Request) {
 // offline checks page presence while the caller holds the hub lock.
 func (h *hub) offline(user string) bool {
 	for p := range h.pages {
-		if p.user == user {
+		if p.device == "" && p.user == user {
 			return false
 		}
 	}

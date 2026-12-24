@@ -95,6 +95,37 @@ func (c *Config) String(key, fallback string) string {
 	return fallback
 }
 
+// Encoder applies the device-specific encoder keys without lowering deployment-wide limits.
+func (c *Config) Encoder(raw string) *Config {
+	var local map[string]any
+	if json.Unmarshal([]byte(raw), &local) != nil || len(local) == 0 {
+		return c
+	}
+	values := map[string]any{}
+	if saved := c.saved.Load(); saved != nil {
+		for k, v := range *saved {
+			values[k] = v
+		}
+	}
+	for _, key := range strings.Fields(fields["encoder"]) {
+		if v, ok := local[key]; ok {
+			values[key] = v
+		}
+	}
+	copy := &Config{file: c.file}
+	copy.saved.Store(&values)
+	return copy
+}
+
+// Rate converts fractional megabit settings to bits per second before applying any budget.
+func (c *Config) Rate(key string, fallback int) int {
+	v, e := strconv.ParseFloat(c.String(key, ""), 64)
+	if e == nil && v >= 0.1 && v <= 1000 {
+		return int(v * 1e6)
+	}
+	return fallback
+}
+
 // Int returns a decimal setting, falling back on malformed input.
 func (c *Config) Int(key string, fallback int) int {
 	n, e := strconv.Atoi(c.String(key, ""))

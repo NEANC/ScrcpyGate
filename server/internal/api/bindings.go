@@ -189,6 +189,7 @@ func (s *Server) saveGrant(g grant) (int, any) {
 	if tx.Commit() != nil {
 		return 503, "database unavailable"
 	}
+	s.refreshMedia(g.User)
 	return 200, nil
 }
 
