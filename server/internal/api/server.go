@@ -43,6 +43,7 @@ type Server struct {
 	leaseMu   [64]sync.Mutex
 	alasWrite sync.Mutex
 	live      hub
+	records   recordBook
 	gateway   gateway
 	rtcHub    rtc.Hub
 }
@@ -70,6 +71,9 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	if e := s.gateway.init(c.String("ALAS_EMBED_ORIGIN", ""), c.String("PUBLIC_BASE_URL", "")); e != nil {
 		return nil, e
 	}
+	if e := s.initRecords(); e != nil {
+		return nil, e
+	}
 	s.live.init()
 	s.devices = device.New(db, c, root)
 	s.devices.OnChange = s.deviceChange
@@ -81,7 +85,10 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		}
 		return "", ""
 	}
-	s.mirrors.OnStop = func(id string) { s.db.Exec("DELETE FROM control_locks WHERE device_id=?", id) }
+	s.mirrors.OnStop = func(id string) {
+		s.records.streamStopped(id)
+		s.db.Exec("DELETE FROM control_locks WHERE device_id=?", id)
+	}
 	s.Use(s.boundary)
 	for _, path := range []string{"/healthz", "/api/access-status", "/alas/access-status"} {
 		s.Get(path, func(w http.ResponseWriter, r *http.Request) { reply(w, 200, M{"ok": true}) })

@@ -18,6 +18,12 @@ func (s *Server) mirrorRoutes(r chi.Router) {
 		r.Post(d+"mirror/"+op, s.mirrorRequest)
 	}
 	r.Put(d+"mirror/settings", s.mirrorRequest)
+	for _, op := range []string{"online", "status", "history", "history/export"} {
+		r.Get(d+"mirror/record/"+op, s.recordRequest)
+	}
+	for _, op := range []string{"start", "stop", "invite", "respond", "checkpoint", "attach", "delete", "upload", "receive"} {
+		r.Post(d+"mirror/record/"+op, s.recordRequest)
+	}
 	for _, op := range []string{"acquire", "release", "takeover"} {
 		r.Post(d+"control/"+op, s.controlRequest)
 	}
@@ -39,6 +45,10 @@ func (s *Server) MonitorMirrors(ctx context.Context) {
 			return
 		case now := <-tick.C:
 			s.mirrors.Expire(now)
+			s.records.purge(now)
+			if now.Unix()%3600 == 0 {
+				s.records.history.Purge()
+			}
 		}
 	}
 }

@@ -74,7 +74,7 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 	} else {
 		c.SetReadLimit(192 << 10)
 	}
-	p := &page{user: u.Name, hash: u.Hash, device: d.ID, control: control, revoked: make(chan struct{})}
+	p := &page{user: u.Name, hash: u.Hash, device: d.ID, control: control, notices: make(chan M, 16), revoked: make(chan struct{})}
 	if !s.live.register(p) {
 		return
 	}
@@ -116,6 +116,10 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 		}
 		defer session.Leave(v)
 		client = v.ID
+		if !v.Grid {
+			s.records.join(p, client, query.Get("browser_id"), u.ip, r.UserAgent())
+			defer s.records.leave(client)
+		}
 		frames = v.Frames
 		stopped = v.Done
 		snap := s.snapshot(d.ID, session)
@@ -157,6 +161,10 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if answer := connection.finish(result, session, v); answer != nil && send(answer) != nil {
+				return
+			}
+		case msg := <-p.notices:
+			if !valid() || send(msg) != nil {
 				return
 			}
 		case <-p.revoked:
