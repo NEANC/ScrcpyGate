@@ -48,6 +48,8 @@ type Session struct {
 	frames               []stamp
 	last                 Frame
 	total                uint64
+	lastKey              int64
+	peak                 int
 }
 type Viewer struct {
 	ID, User, Token string
@@ -201,6 +203,8 @@ func (s *Session) closeSource(restart bool) {
 	s.frames = nil
 	s.last = Frame{}
 	s.total = 0
+	s.lastKey = 0
+	s.peak = 0
 	src.Close()
 	m := s.manager
 	m.mu.Lock()
@@ -329,16 +333,24 @@ func (s *Session) Disconnect(user, id, token string, idle bool) bool {
 
 // Change defers disruptive restarts while another viewer is connected or reserved.
 func (s *Session) Change(d device.Device, o Options, user, client string) M {
+	return s.change(d, o, user, client, false)
+}
+
+// Restart allows one viewer to stay on the same transport and defers shared streams.
+func (s *Session) Restart(d device.Device, o Options) M { return s.change(d, o, "", "", true) }
+
+// change checks viewer counts and switches the source under one session lock.
+func (s *Session) change(d device.Device, o Options, user, client string, force bool) M {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.purge(time.Now())
 	count := len(s.viewers) + len(s.pending)
 	result := M{"ok": true, "effective": o, "restarted": false, "deferred": false, "viewer_count": count}
-	if s.source == nil || o == s.options {
+	if s.source == nil || !force && o == s.options {
 		return result
 	}
 	v := s.viewers[client]
-	if count != 0 && (count != 1 || v == nil || v.User != user) {
+	if count > 1 || len(s.pending) > 0 || !force && count == 1 && (v == nil || v.User != user) {
 		result["deferred"] = true
 		result["effective"] = s.options
 		return result
@@ -365,7 +377,7 @@ func (s *Session) Watchers() []M {
 	defer s.mu.Unlock()
 	out := []M{}
 	for _, v := range s.viewers {
-		out = append(out, M{"username": v.User, "client_id": v.ID, "id": v.ID, "grid": v.Grid, "connected_at": v.Joined.Unix(), "drops": v.Drops(), "queue_size": len(v.Frames)})
+		out = append(out, M{"username": v.User, "client_id": v.ID, "id": v.ID, "grid": v.Grid, "connected_at": v.Joined.Unix(), "drops": v.Drops(), "queue_size": len(v.Frames), "queue_bytes": v.queued.Load(), "needs_keyframe": v.waiting})
 	}
 	return out
 }
@@ -517,6 +529,7 @@ func (s *Session) publish(src *Source, f Frame) {
 		}
 	}
 	if f.Key {
+		s.lastKey = start.Unix()
 		s.cache = nil
 		s.cached = 0
 		if f.Legacy && s.legacySPS != nil && s.legacyPPS != nil {
@@ -555,6 +568,7 @@ func (s *Session) publish(src *Source, f Frame) {
 		v.queued.Add(int64(len(data)))
 		v.Frames <- data
 	}
+	s.peak = max(s.peak, s.cached)
 	s.total += uint64(len(data))
 	f.Data = nil
 	s.last = f
@@ -628,5 +642,5 @@ func (s *Session) Snapshot(public string) M {
 	}
 	return M{"device_id": public, "running": s.source != nil, "clients": count, "viewer_count": count, "pending_viewers": len(s.pending), "client_drops": drops, "client_queue_bytes": queued,
 		"stream_mode": s.options.Mode, "stream_health": health, "video": actual, "video_options": actual, "frame_sequence": s.last.Seq, "config_generation": s.last.Generation,
-		"published_frame_count": s.last.Seq, "stream_started_at": s.started.Unix(), "epoch": s.epoch, "width": s.last.Width, "height": s.last.Height}
+		"last_keyframe_at": s.lastKey, "cache_peak_bytes": s.peak, "published_frame_count": s.last.Seq, "stream_started_at": s.started.Unix(), "epoch": s.epoch, "width": s.last.Width, "height": s.last.Height}
 }

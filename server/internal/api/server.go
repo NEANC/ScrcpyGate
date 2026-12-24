@@ -32,20 +32,21 @@ import (
 type M = map[string]any
 type Server struct {
 	*chi.Mux
-	db        *storage.Store
-	cfg       *config.Config
-	events    *audit.Log
-	guard     *auth.Guard
-	cookie    string
-	root      string
-	devices   *device.Manager
-	mirrors   *mirror.Manager
-	leaseMu   [64]sync.Mutex
-	alasWrite sync.Mutex
-	live      hub
-	records   recordBook
-	gateway   gateway
-	rtcHub    rtc.Hub
+	db         *storage.Store
+	cfg        *config.Config
+	events     *audit.Log
+	guard      *auth.Guard
+	cookie     string
+	root       string
+	devices    *device.Manager
+	mirrors    *mirror.Manager
+	leaseMu    [64]sync.Mutex
+	alasWrite  sync.Mutex
+	settingsMu sync.Mutex
+	live       hub
+	records    recordBook
+	gateway    gateway
+	rtcHub     rtc.Hub
 }
 type requestKey struct{}
 type request struct {
@@ -120,6 +121,14 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Use(s.authorize)
 		s.mirrorRoutes(r)
 		s.adminReports(r)
+		r.Get("/api/admin/video/runtime", s.runtimeEditor)
+		r.Put("/api/admin/video/runtime", s.runtimeEditor)
+		r.Get("/api/admin/video/status", s.videoStatus)
+		r.Post("/api/admin/video/restart", s.videoStatus)
+		r.Post("/api/admin/video/presets", s.preset)
+		r.Put("/api/admin/video/presets/{preset_id}", s.preset)
+		r.Delete("/api/admin/video/presets/{preset_id}", s.preset)
+		r.Post("/api/admin/video/presets/{preset_id}/reset", s.preset)
 		for _, route := range []string{"/alas/embed", "/alas/embed/"} {
 			r.Get(route, s.panelPage)
 		}

@@ -29,6 +29,11 @@ func TurnEnabled(c *config.Config, address string) bool {
 			return false
 		}
 	}
+	return TurnConfigured(c)
+}
+
+// TurnConfigured reports deployment readiness without returning any credential.
+func TurnConfigured(c *config.Config) bool {
 	return keyID.MatchString(os.Getenv("SG_TURN_KEY_ID")) && strings.TrimSpace(os.Getenv("SG_TURN_KEY_API_TOKEN")) != "" && slices.Contains([]string{"auto", "tls"}, c.String("SG_TURN_TRANSPORT", "auto"))
 }
 

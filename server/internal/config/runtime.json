@@ -1,0 +1,571 @@
+[
+  {
+    "name": "REMEMBER_ENABLED",
+    "group": "sessions",
+    "area": "security",
+    "kind": "bool",
+    "zh": "允许保持登录",
+    "en": "Allow persistent login",
+    "default": true,
+    "rule": null
+  },
+  {
+    "name": "SESSION_IDLE_HOURS",
+    "group": "sessions",
+    "area": "security",
+    "kind": "int",
+    "zh": "普通登录空闲时限（小时）",
+    "en": "Idle timeout (hours)",
+    "default": 12,
+    "rule": [
+      1,
+      168
+    ]
+  },
+  {
+    "name": "SESSION_MAX_DAYS",
+    "group": "sessions",
+    "area": "security",
+    "kind": "int",
+    "zh": "普通登录最长时间（天）",
+    "en": "Maximum session (days)",
+    "default": 7,
+    "rule": [
+      1,
+      90
+    ]
+  },
+  {
+    "name": "REMEMBER_USER_DAYS",
+    "group": "sessions",
+    "area": "security",
+    "kind": "int",
+    "zh": "用户保持登录（天）",
+    "en": "User persistence (days)",
+    "default": 30,
+    "rule": [
+      1,
+      365
+    ]
+  },
+  {
+    "name": "REMEMBER_ADMIN_DAYS",
+    "group": "sessions",
+    "area": "security",
+    "kind": "int",
+    "zh": "管理员保持登录（天）",
+    "en": "Admin persistence (days)",
+    "default": 7,
+    "rule": [
+      1,
+      90
+    ]
+  },
+  {
+    "name": "MAX_SESSIONS_PER_USER",
+    "group": "sessions",
+    "area": "security",
+    "kind": "int",
+    "zh": "每人会话上限（0 不限）",
+    "en": "Sessions per user (0 unlimited)",
+    "default": 5,
+    "rule": [
+      0,
+      500
+    ]
+  },
+  {
+    "name": "site_title",
+    "group": "login",
+    "area": "site",
+    "kind": "str",
+    "zh": "站点名称",
+    "en": "Site name",
+    "default": "ScrcpyGate",
+    "rule": 40
+  },
+  {
+    "name": "login_notice",
+    "group": "login",
+    "area": "site",
+    "kind": "str",
+    "zh": "登录公告",
+    "en": "Login notice",
+    "default": "",
+    "rule": 240
+  },
+  {
+    "name": "show_version",
+    "group": "login",
+    "area": "site",
+    "kind": "bool",
+    "zh": "显示版本号",
+    "en": "Show version",
+    "default": true,
+    "rule": null
+  },
+  {
+    "name": "SCRCPY_BITRATE_MODE",
+    "group": "encoder",
+    "area": "quality",
+    "kind": "str",
+    "zh": "码率模式",
+    "en": "Bitrate mode",
+    "default": "auto",
+    "rule": [
+      "auto",
+      "cbr",
+      "vbr"
+    ]
+  },
+  {
+    "name": "SG_AUTO_UPLINK_MBPS",
+    "group": "encoder",
+    "area": "quality",
+    "kind": "float",
+    "zh": "自动档每台设备上行预算 (Mbps)",
+    "en": "Auto uplink budget per device (Mbps)",
+    "default": 10.0,
+    "rule": [
+      0.5,
+      1000
+    ]
+  },
+  {
+    "name": "SG_AUTO_RATE_POLICY",
+    "group": "encoder",
+    "area": "quality",
+    "kind": "str",
+    "zh": "自动档反馈策略（共享 / 控制者优先）",
+    "en": "Auto feedback (shared / controller first)",
+    "default": "shared",
+    "rule": [
+      "shared",
+      "controller_first"
+    ]
+  },
+  {
+    "name": "max_mbps",
+    "group": "encoder",
+    "area": "quality",
+    "kind": "float",
+    "zh": "码率上限 (Mbps)",
+    "en": "Bitrate ceiling (Mbps)",
+    "default": 10.0,
+    "rule": [
+      0.1,
+      10
+    ]
+  },
+  {
+    "name": "SCRCPY_I_FRAME_INTERVAL",
+    "group": "encoder",
+    "area": "quality",
+    "kind": "int",
+    "zh": "关键帧间隔 (秒)",
+    "en": "Keyframe interval (s)",
+    "default": 1,
+    "rule": [
+      1,
+      60
+    ]
+  },
+  {
+    "name": "SCRCPY_LOW_LATENCY_ENCODER_HINTS",
+    "group": "encoder",
+    "area": "quality",
+    "kind": "bool",
+    "zh": "低延迟提示",
+    "en": "Low latency hints",
+    "default": true,
+    "rule": null
+  },
+  {
+    "name": "SCRCPY_CODEC_PROBE",
+    "group": "adb",
+    "area": "quality",
+    "kind": "bool",
+    "zh": "自动检测编码能力",
+    "en": "Probe encoder capabilities",
+    "default": true,
+    "rule": null
+  },
+  {
+    "name": "cache_seconds",
+    "group": "adb",
+    "area": "quality",
+    "kind": "int",
+    "zh": "能力缓存 (秒)",
+    "en": "Capability cache (s)",
+    "default": 86400,
+    "rule": [
+      60,
+      604800
+    ]
+  },
+  {
+    "name": "retry_seconds",
+    "group": "adb",
+    "area": "quality",
+    "kind": "int",
+    "zh": "探测失败重试间隔 (秒)",
+    "en": "Probe retry interval (s)",
+    "default": 300,
+    "rule": [
+      10,
+      86400
+    ]
+  },
+  {
+    "name": "probe_timeout",
+    "group": "adb",
+    "area": "quality",
+    "kind": "int",
+    "zh": "探测执行超时 (秒)",
+    "en": "Probe execution timeout (s)",
+    "default": 4,
+    "rule": [
+      1,
+      30
+    ]
+  },
+  {
+    "name": "ADB_AUTOCONNECT",
+    "group": "adb",
+    "area": "quality",
+    "kind": "bool",
+    "zh": "自动连接",
+    "en": "Auto-connect",
+    "default": true,
+    "rule": null
+  },
+  {
+    "name": "ADB_HEARTBEAT_INTERVAL",
+    "group": "adb",
+    "area": "quality",
+    "kind": "int",
+    "zh": "心跳间隔 (秒)",
+    "en": "Heartbeat (s)",
+    "default": 15,
+    "rule": [
+      3,
+      3600
+    ]
+  },
+  {
+    "name": "ADB_CONNECT_TIMEOUT",
+    "group": "adb",
+    "area": "quality",
+    "kind": "int",
+    "zh": "连接超时 (秒)",
+    "en": "Connection timeout (s)",
+    "default": 8,
+    "rule": [
+      2,
+      60
+    ]
+  },
+  {
+    "name": "ADB_RECONNECT_BACKOFF",
+    "group": "adb",
+    "area": "quality",
+    "kind": "int",
+    "zh": "重连退避 (秒)",
+    "en": "Reconnect backoff (s)",
+    "default": 5,
+    "rule": [
+      1,
+      300
+    ]
+  },
+  {
+    "name": "ADB_HEARTBEAT_CONCURRENCY",
+    "group": "adb",
+    "area": "quality",
+    "kind": "int",
+    "zh": "并发检测数",
+    "en": "Concurrent checks",
+    "default": 4,
+    "rule": [
+      1,
+      32
+    ]
+  },
+  {
+    "name": "ADB_ROTATION_RESTART_FALLBACK",
+    "group": "adb",
+    "area": "quality",
+    "kind": "bool",
+    "zh": "转屏重启兼容模式",
+    "en": "Rotation restart fallback",
+    "default": false,
+    "rule": null
+  },
+  {
+    "name": "ADB_ROTATION_POLL_INTERVAL",
+    "group": "adb",
+    "area": "quality",
+    "kind": "int",
+    "zh": "转屏轮询 (秒，0 关闭)",
+    "en": "Rotation poll (s, 0 disables)",
+    "default": 3,
+    "rule": [
+      0,
+      60
+    ]
+  },
+  {
+    "name": "SG_RTC_ENABLED",
+    "group": "transport",
+    "area": "quality",
+    "kind": "bool",
+    "zh": "WebRTC 全局开关",
+    "en": "WebRTC master switch",
+    "default": true,
+    "rule": null
+  },
+  {
+    "name": "SG_TURN_TRANSPORT",
+    "group": "transport",
+    "area": "quality",
+    "kind": "str",
+    "zh": "Cloudflare TURN 中转",
+    "en": "Cloudflare TURN relay",
+    "default": "auto",
+    "rule": [
+      "off",
+      "auto",
+      "tls"
+    ]
+  },
+  {
+    "name": "SG_RTC_LAN_IP",
+    "group": "transport",
+    "area": "quality",
+    "kind": "str",
+    "zh": "网关内网 IPv4",
+    "en": "Gateway LAN IPv4",
+    "default": "",
+    "rule": 15
+  },
+  {
+    "name": "SG_RTC_PUBLIC_HOST",
+    "group": "transport",
+    "area": "quality",
+    "kind": "str",
+    "zh": "WebRTC 公网地址",
+    "en": "WebRTC public address",
+    "default": "",
+    "rule": 253
+  },
+  {
+    "name": "SG_RTC_PUBLIC_PORT",
+    "group": "transport",
+    "area": "quality",
+    "kind": "int",
+    "zh": "公网 UDP 端口",
+    "en": "Public UDP port",
+    "default": 5001,
+    "rule": [
+      1,
+      65535
+    ]
+  },
+  {
+    "name": "SCRCPY_SERVER_VERSION",
+    "group": "transport",
+    "area": "quality",
+    "kind": "str",
+    "zh": "普通投屏的 scrcpy 版本",
+    "en": "scrcpy version for standard streams",
+    "default": "3.1",
+    "rule": [
+      "3.1",
+      "5.1"
+    ]
+  },
+  {
+    "name": "VIDEO_QUEUE_MAXSIZE",
+    "group": "transport",
+    "area": "quality",
+    "kind": "int",
+    "zh": "队列容量 (项)",
+    "en": "Queue capacity",
+    "default": 24,
+    "rule": [
+      8,
+      256
+    ]
+  },
+  {
+    "name": "VIDEO_QUEUE_SOFT_LIMIT",
+    "group": "transport",
+    "area": "quality",
+    "kind": "int",
+    "zh": "软限制 (项，0 跟随容量)",
+    "en": "Soft limit (0 uses capacity)",
+    "default": 8,
+    "rule": [
+      0,
+      255
+    ]
+  },
+  {
+    "name": "VIDEO_QUEUE_MAX_BYTES",
+    "group": "transport",
+    "area": "quality",
+    "kind": "int",
+    "zh": "队列字节上限",
+    "en": "Queue byte limit",
+    "default": 8388608,
+    "rule": [
+      262144,
+      67108864
+    ]
+  },
+  {
+    "name": "MAX_VIDEO_CONNECTIONS_PER_USER",
+    "group": "transport",
+    "area": "quality",
+    "kind": "int",
+    "zh": "每用户视频连接上限",
+    "en": "Video connections per user",
+    "default": 12,
+    "rule": [
+      1,
+      128
+    ]
+  },
+  {
+    "name": "VIDEO_SEND_TIMEOUT_SECONDS",
+    "group": "transport",
+    "area": "quality",
+    "kind": "float",
+    "zh": "视频发送超时 (秒)",
+    "en": "Send timeout (s)",
+    "default": 3.0,
+    "rule": [
+      1,
+      60
+    ]
+  },
+  {
+    "name": "VIDEO_RESET_COOLDOWN",
+    "group": "transport",
+    "area": "quality",
+    "kind": "float",
+    "zh": "重置冷却 (秒)",
+    "en": "Reset cooldown (s)",
+    "default": 0.75,
+    "rule": [
+      0.1,
+      60
+    ]
+  },
+  {
+    "name": "SCRCPY_STREAM_START_RESPONSE_TIMEOUT",
+    "group": "transport",
+    "area": "quality",
+    "kind": "float",
+    "zh": "启动等待 (秒)",
+    "en": "Startup wait (s)",
+    "default": 0.5,
+    "rule": [
+      0.25,
+      30
+    ]
+  },
+  {
+    "name": "MIRROR_VIEWER_DISCONNECT_GRACE",
+    "group": "transport",
+    "area": "quality",
+    "kind": "float",
+    "zh": "断线宽限 (秒)",
+    "en": "Disconnect grace (s)",
+    "default": 5.0,
+    "rule": [
+      1,
+      600
+    ]
+  },
+  {
+    "name": "LOG_LEVEL",
+    "group": "logs",
+    "area": "logs",
+    "kind": "str",
+    "zh": "应用日志级别",
+    "en": "Application log level",
+    "default": "INFO",
+    "rule": [
+      "DEBUG",
+      "INFO",
+      "WARNING",
+      "ERROR"
+    ]
+  },
+  {
+    "name": "SCRCPY_SERVER_LOG_LEVEL",
+    "group": "logs",
+    "area": "logs",
+    "kind": "str",
+    "zh": "设备端日志级别（下次起流）",
+    "en": "Device log level (next stream)",
+    "default": "VERBOSE",
+    "rule": [
+      "VERBOSE",
+      "DEBUG",
+      "INFO",
+      "WARN",
+      "ERROR"
+    ]
+  },
+  {
+    "name": "LOG_FILE_ENABLED",
+    "group": "logs",
+    "area": "logs",
+    "kind": "bool",
+    "zh": "写入日志文件",
+    "en": "File logging",
+    "default": true,
+    "rule": null
+  },
+  {
+    "name": "LOG_MAX_BYTES",
+    "group": "logs",
+    "area": "logs",
+    "kind": "int",
+    "zh": "单文件字节上限",
+    "en": "Log file byte limit",
+    "default": 5242880,
+    "rule": [
+      262144,
+      1073741824
+    ]
+  },
+  {
+    "name": "LOG_BACKUP_COUNT",
+    "group": "logs",
+    "area": "logs",
+    "kind": "int",
+    "zh": "日志备份份数",
+    "en": "Rotated files",
+    "default": 5,
+    "rule": [
+      1,
+      50
+    ]
+  },
+  {
+    "name": "VIEWER_WATCH_RETENTION_DAYS",
+    "group": "logs",
+    "area": "logs",
+    "kind": "int",
+    "zh": "观看记录保留天数（0 永久）",
+    "en": "Watch history days (0 forever)",
+    "default": 180,
+    "rule": [
+      0,
+      3650
+    ]
+  }
+]

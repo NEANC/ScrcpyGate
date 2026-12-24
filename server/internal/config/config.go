@@ -60,14 +60,7 @@ func Load() (*Config, error) {
 	return c, nil
 }
 
-var fields = map[string]string{
-	"adb":       "SCRCPY_CODEC_PROBE cache_seconds retry_seconds probe_timeout ADB_AUTOCONNECT ADB_HEARTBEAT_INTERVAL ADB_CONNECT_TIMEOUT ADB_RECONNECT_BACKOFF ADB_HEARTBEAT_CONCURRENCY ADB_ROTATION_RESTART_FALLBACK ADB_ROTATION_POLL_INTERVAL",
-	"encoder":   "SCRCPY_BITRATE_MODE SG_AUTO_UPLINK_MBPS SG_AUTO_RATE_POLICY max_mbps SCRCPY_I_FRAME_INTERVAL SCRCPY_LOW_LATENCY_ENCODER_HINTS",
-	"login":     "site_title login_notice show_version",
-	"logs":      "LOG_LEVEL SCRCPY_SERVER_LOG_LEVEL LOG_FILE_ENABLED LOG_MAX_BYTES LOG_BACKUP_COUNT VIEWER_WATCH_RETENTION_DAYS",
-	"sessions":  "REMEMBER_ENABLED SESSION_IDLE_HOURS SESSION_MAX_DAYS REMEMBER_USER_DAYS REMEMBER_ADMIN_DAYS MAX_SESSIONS_PER_USER",
-	"transport": "SG_RTC_ENABLED SG_TURN_TRANSPORT SG_RTC_LAN_IP SG_RTC_PUBLIC_HOST SG_RTC_PUBLIC_PORT SCRCPY_SERVER_VERSION VIDEO_QUEUE_MAXSIZE VIDEO_QUEUE_SOFT_LIMIT VIDEO_QUEUE_MAX_BYTES MAX_VIDEO_CONNECTIONS_PER_USER VIDEO_SEND_TIMEOUT_SECONDS VIDEO_RESET_COOLDOWN SCRCPY_STREAM_START_RESPONSE_TIMEOUT MIRROR_VIEWER_DISCONNECT_GRACE",
-}
+var fields = map[string]string{}
 
 // Apply publishes an immutable runtime_options_v1 snapshot to concurrent readers.
 func (c *Config) Apply(raw []byte) error {
@@ -124,6 +117,15 @@ func (c *Config) Rate(key string, fallback int) int {
 		return int(v * 1e6)
 	}
 	return fallback
+}
+
+// Float preserves fractional timeout settings.
+func (c *Config) Float(key string, fallback float64) float64 {
+	value, e := strconv.ParseFloat(c.String(key, ""), 64)
+	if e != nil {
+		return fallback
+	}
+	return value
 }
 
 // Int returns a decimal setting, falling back on malformed input.

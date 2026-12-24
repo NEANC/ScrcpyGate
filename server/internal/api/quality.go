@@ -458,6 +458,10 @@ func (s *Server) quality(w http.ResponseWriter, r *http.Request) {
 	user := current(r).Name
 	admin := strings.HasPrefix(r.URL.Path, "/api/admin/")
 	if admin {
+		if r.Method == "PUT" {
+			s.settingsMu.Lock()
+			defer s.settingsMu.Unlock()
+		}
 		user = ""
 	}
 	q, e := s.loadQuality(user)
