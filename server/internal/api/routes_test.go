@@ -46,7 +46,7 @@ func TestRouteInventory(t *testing.T) {
 		}
 	}
 	t.Logf("Unported method patterns: %d\n%s", len(missing), strings.Join(missing, "\n"))
-	if strings.Join(missing, "\n") != read("routes-go-pending.txt") {
+	if len(missing) != 0 {
 		t.Fatal("Go route coverage changed")
 	}
 }

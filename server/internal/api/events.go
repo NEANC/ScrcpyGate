@@ -50,6 +50,7 @@ func (s *Server) Close() {
 	h.mu.Lock()
 	h.closing = true
 	h.mu.Unlock()
+	s.geoCancel()
 	h.revoke("", "")
 	s.mirrors.Close()
 	h.pending.Wait()

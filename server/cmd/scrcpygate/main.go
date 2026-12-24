@@ -192,6 +192,7 @@ func serve(s *storage.Store, c *config.Config) error {
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	defer stop()
+	workers.Go(func() { mux.MonitorGeo(ctx) })
 	workers.Go(func() { mux.MonitorALAS(ctx) })
 	workers.Go(func() { mux.MonitorDevices(ctx) })
 	workers.Go(func() { mux.MonitorMirrors(ctx) })

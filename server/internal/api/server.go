@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -48,6 +49,9 @@ type Server struct {
 	records    recordBook
 	logs       logFiles
 	geoMu      sync.Mutex
+	geoCtx     context.Context
+	geoCancel  context.CancelFunc
+	geoRunning atomic.Bool
 	gateway    gateway
 	rtcHub     rtc.Hub
 }
@@ -82,6 +86,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	if e := s.initRecords(); e != nil {
 		return nil, e
 	}
+	s.geoCtx, s.geoCancel = context.WithCancel(context.Background())
 	s.logs.server = s
 	s.live.init()
 	s.devices = device.New(db, c, root)
@@ -136,6 +141,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 			r.Put("/api/admin/geo/"+op, s.geoManage)
 		}
 		r.Delete("/api/admin/geo/credentials", s.geoManage)
+		r.Post("/api/admin/geo/check", s.geoCheck)
 		r.Post("/api/admin/geo/upload", s.geoFiles)
 		r.Delete("/api/admin/geo/databases/{edition}", s.geoFiles)
 		r.Get("/api/admin/geo/status", s.geoRequest)
