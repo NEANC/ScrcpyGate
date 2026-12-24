@@ -1,0 +1,516 @@
+package mirror
+
+import (
+	"context"
+	"errors"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
+	"math"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type M = map[string]any
+type Manager struct {
+	mu       sync.Mutex
+	cfg      *config.Config
+	open     func(context.Context, device.Device, Options) (*Source, error)
+	ctx      context.Context
+	cancel   context.CancelFunc
+	readers  sync.WaitGroup
+	sessions map[string]*Session
+	targets  map[string]*Session
+	users    map[string]int
+	OnStop   func(string)
+}
+type reservation struct {
+	user  string
+	until time.Time
+}
+type Session struct {
+	mu                   sync.Mutex
+	manager              *Manager
+	id, target           string
+	source               *Source
+	options              Options
+	viewers              map[string]*Viewer
+	pending              map[string]reservation
+	idle, started        time.Time
+	epoch                uint64
+	cache                [][]byte
+	cached               int
+	legacySPS, legacyPPS []byte
+	frames               []stamp
+	last                 Frame
+	total                uint64
+}
+type Viewer struct {
+	ID, User, Token string
+	Grid            bool
+	Frames          chan []byte
+	Done            chan struct{}
+	drops           atomic.Uint64
+	queued          atomic.Int64
+	waiting         bool
+}
+type stamp struct {
+	at   time.Time
+	work time.Duration
+	pts  uint64
+	seq  uint32
+}
+
+var unavailable = errors.New("stream unavailable")
+var ErrLimit = errors.New("too many video connections")
+
+// NewManager owns capture lifetimes independently of the HTTP requests that start them.
+func NewManager(c *config.Config, open func(context.Context, device.Device, Options) (*Source, error)) *Manager {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Manager{ctx: ctx, cancel: cancel, cfg: c, open: open, sessions: map[string]*Session{}, targets: map[string]*Session{}, users: map[string]int{}}
+}
+
+// Session returns the existing slot without creating one on a read-only request.
+func (m *Manager) Session(id string) *Session {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sessions[id]
+}
+
+// all copies slot references without holding the global mutex during device I/O.
+func (m *Manager) all() []*Session {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	slots := make([]*Session, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		slots = append(slots, s)
+	}
+	return slots
+}
+
+// Start reserves a viewer and serializes launches only for the affected target.
+func (m *Manager) Start(d device.Device, o Options, user string) (string, error) {
+	if !d.Enabled || d.ID == "" || d.Address == "" {
+		return "", unavailable
+	}
+	m.mu.Lock()
+	if m.ctx.Err() != nil {
+		m.mu.Unlock()
+		return "", unavailable
+	}
+	s := m.sessions[d.ID]
+	if s == nil {
+		s = &Session{manager: m, id: d.ID, viewers: map[string]*Viewer{}, pending: map[string]reservation{}}
+		m.sessions[d.ID] = s
+	}
+	m.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	s.purge(now)
+	if len(s.pending) >= 256 {
+		return "", ErrLimit
+	}
+	if s.source != nil && (s.target != strings.ToLower(d.Address) || len(s.viewers)+len(s.pending) == 0 && s.options != o) {
+		s.stopLocked()
+	}
+	if s.source == nil {
+		if e := s.launch(d, o); e != nil {
+			return "", e
+		}
+	}
+	token := storage.Token(24)
+	s.pending[token] = reservation{user, time.Now().Add(time.Duration(max(1, m.cfg.Int("MIRROR_VIEWER_RESERVATION_TTL", 15))) * time.Second)}
+	s.idle = time.Time{}
+	return token, nil
+}
+
+// launch claims the physical address until both sockets and the ADB forward have been released.
+func (s *Session) launch(d device.Device, o Options) error {
+	m := s.manager
+	key := strings.ToLower(d.Address)
+	m.mu.Lock()
+	if m.ctx.Err() != nil || m.targets[key] != nil {
+		m.mu.Unlock()
+		return unavailable
+	}
+	m.targets[key] = s
+	m.mu.Unlock()
+	src, e := m.open(m.ctx, d, o)
+	if e != nil {
+		m.mu.Lock()
+		delete(m.targets, key)
+		m.mu.Unlock()
+		return e
+	}
+	s.target = key
+	s.source = src
+	s.options = o
+	s.epoch++
+	s.started = time.Now()
+	m.readers.Go(func() {
+		ReadStream(src.Video, src.Version, src.Options.Mode, func(f Frame) { s.publish(src, f) })
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.source == src {
+			s.stopLocked()
+		}
+	})
+	return nil
+}
+
+// stopLocked invalidates the old source before allowing another launch.
+func (s *Session) stopLocked() {
+	if s.source == nil {
+		return
+	}
+	src := s.source
+	s.source = nil
+	for _, v := range s.viewers {
+		s.leave(v)
+	}
+	clear(s.pending)
+	s.cache = nil
+	s.cached = 0
+	s.legacySPS = nil
+	s.legacyPPS = nil
+	s.frames = nil
+	s.last = Frame{}
+	s.total = 0
+	src.Close()
+	m := s.manager
+	m.mu.Lock()
+	delete(m.targets, s.target)
+	m.mu.Unlock()
+	if m.OnStop != nil {
+		m.OnStop(s.id)
+	}
+}
+
+// Stop terminates this capture, including outstanding viewer reservations.
+func (s *Session) Stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopLocked()
+}
+
+// Close cancels startup handshakes and drains the video readers.
+func (m *Manager) Close() {
+	m.cancel()
+	for _, s := range m.all() {
+		s.Stop()
+	}
+	m.readers.Wait()
+}
+
+// Running reports the active transport state.
+func (s *Session) Running() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.source != nil }
+
+// purge expires only unused registrations, preserving a fresh page's right to attach.
+func (s *Session) purge(now time.Time) {
+	for token, r := range s.pending {
+		if !r.until.After(now) {
+			delete(s.pending, token)
+		}
+	}
+}
+
+// Expire enforces the disconnect grace and start reservation deadlines.
+func (m *Manager) Expire(now time.Time) {
+	grace := time.Duration(max(0, m.cfg.Int("MIRROR_VIEWER_DISCONNECT_GRACE", 5))) * time.Second
+	for _, s := range m.all() {
+		if !s.mu.TryLock() {
+			continue
+		}
+		s.purge(now)
+		if len(s.viewers)+len(s.pending) == 0 && (s.idle.IsZero() || now.Sub(s.idle) >= grace) {
+			s.stopLocked()
+		}
+		s.mu.Unlock()
+	}
+}
+
+// Join consumes the matching token exactly once and primes the new queue with a contiguous GOP.
+func (s *Session) Join(user, token string, grid bool) (*Viewer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.purge(time.Now())
+	if s.source == nil || token != "" && s.pending[token].user != user {
+		return nil, unavailable
+	}
+	m := s.manager
+	m.mu.Lock()
+	if n := m.cfg.Int("MAX_VIDEO_CONNECTIONS_PER_USER", 12); n > 0 && m.users[user] >= n {
+		m.mu.Unlock()
+		return nil, ErrLimit
+	}
+	m.users[user]++
+	m.mu.Unlock()
+	delete(s.pending, token)
+	v := &Viewer{ID: storage.Token(16), User: user, Token: token, Grid: grid, Frames: make(chan []byte, min(2048, max(1, m.cfg.Int("VIDEO_QUEUE_MAXSIZE", 24)))), Done: make(chan struct{}), waiting: true}
+	s.viewers[v.ID] = v
+	s.idle = time.Time{}
+	s.prime(v)
+	return v, nil
+}
+
+// leave releases the per-user quota once and wakes any blocked sender.
+func (s *Session) leave(v *Viewer) {
+	if s.viewers[v.ID] != v {
+		return
+	}
+	delete(s.viewers, v.ID)
+	close(v.Done)
+	m := s.manager
+	m.mu.Lock()
+	m.users[v.User]--
+	if m.users[v.User] == 0 {
+		delete(m.users, v.User)
+	}
+	m.mu.Unlock()
+	if len(s.viewers) == 0 {
+		s.idle = time.Now()
+	}
+}
+
+// Leave is safe to call after an administrator disconnected a viewer.
+func (s *Session) Leave(v *Viewer) { s.mu.Lock(); defer s.mu.Unlock(); s.leave(v) }
+
+// Disconnect removes one matching viewer or pending reservation, optionally stopping an empty session.
+func (s *Session) Disconnect(user, id, token string, idle bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.purge(time.Now())
+	found := false
+	if token != "" && s.pending[token].user == user {
+		delete(s.pending, token)
+		found = true
+	}
+	for _, v := range s.viewers {
+		if (user == "" || user == v.User) && (id != "" && v.ID == id || token != "" && id == "" && v.Token == token) && (token == "" || v.Token == token) {
+			s.leave(v)
+			found = true
+			break
+		}
+	}
+	if idle {
+		if len(s.viewers)+len(s.pending) > 0 {
+			return false
+		}
+		s.stopLocked()
+		return true
+	}
+	return found
+}
+
+// Change defers disruptive restarts while another viewer is connected or reserved.
+func (s *Session) Change(d device.Device, o Options, user, client string) M {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.purge(time.Now())
+	count := len(s.viewers) + len(s.pending)
+	result := M{"ok": true, "effective": o, "restarted": false, "deferred": false, "viewer_count": count}
+	if s.source == nil || o == s.options {
+		return result
+	}
+	v := s.viewers[client]
+	if count != 0 && (count != 1 || v == nil || v.User != user) {
+		result["deferred"] = true
+		result["effective"] = s.options
+		return result
+	}
+	s.stopLocked()
+	if e := s.launch(d, o); e != nil {
+		result["ok"] = false
+		return result
+	}
+	s.idle = time.Now()
+	result["restarted"] = true
+	return result
+}
+
+// Send writes a validated user control message only to the current transport.
+func (s *Session) Send(data []byte) error {
+	if !ValidControl(data) {
+		return errors.New("invalid control message")
+	}
+	s.mu.Lock()
+	src := s.source
+	s.mu.Unlock()
+	if src == nil {
+		return unavailable
+	}
+	return src.Send(data)
+}
+
+// Drops reports this viewer's independent queue overflows.
+func (v *Viewer) Drops() uint64 { return v.drops.Load() }
+
+// Consumed accounts for a frame removed by the socket writer.
+func (v *Viewer) Consumed(b []byte) { v.queued.Add(-int64(len(b))) }
+
+// drain discards an incomplete decode chain before waiting for the next IDR.
+func (v *Viewer) drain() {
+	v.waiting = true
+	for {
+		select {
+		case b := <-v.Frames:
+			v.Consumed(b)
+		default:
+			return
+		}
+	}
+}
+
+// prime assumes the caller holds the session lock and only enqueues a complete cache.
+func (s *Session) prime(v *Viewer) {
+	v.drain()
+	if len(s.cache) == 0 || len(s.cache) > cap(v.Frames) {
+		return
+	}
+	for _, data := range s.cache {
+		v.queued.Add(int64(len(data)))
+		v.Frames <- data
+	}
+	v.waiting = false
+}
+
+// Prime handles a decoder reset without disrupting anyone else's queue.
+func (s *Session) Prime(v *Viewer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.viewers[v.ID] == v {
+		s.prime(v)
+	}
+}
+
+// publish encodes once per picture. No network writes or blocking producers run under this lock.
+func (s *Session) publish(src *Source, f Frame) {
+	start := time.Now()
+	data := f.Encode()
+	if len(data) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.source != src {
+		return
+	}
+	cfg := s.manager.cfg
+	maxBytes := max(1, cfg.Int("VIDEO_QUEUE_MAX_BYTES", 8<<20))
+	limit := min(2048, max(1, cfg.Int("VIDEO_QUEUE_MAXSIZE", 24)))
+	soft := cfg.Int("VIDEO_QUEUE_SOFT_LIMIT", 8)
+	if f.Legacy && f.Config {
+		_, size := marker(data)
+		if size < len(data) && data[size]&31 == 7 {
+			s.legacySPS = data
+		} else {
+			s.legacyPPS = data
+		}
+	}
+	if f.Key {
+		s.cache = nil
+		s.cached = 0
+		if f.Legacy && s.legacySPS != nil && s.legacyPPS != nil {
+			s.cache = [][]byte{s.legacySPS, s.legacyPPS}
+			s.cached = len(s.legacySPS) + len(s.legacyPPS)
+		}
+	}
+	if f.Key || len(s.cache) > 0 {
+		if len(s.cache) < limit && s.cached+len(data) <= maxBytes {
+			s.cache = append(s.cache, data)
+			s.cached += len(data)
+		} else {
+			s.cache = nil
+			s.cached = 0
+		}
+	}
+	for _, v := range s.viewers {
+		if f.Key && (v.waiting || f.Reset || len(v.Frames) >= min(limit, cap(v.Frames)) || soft > 0 && len(v.Frames) >= soft) {
+			s.prime(v)
+			continue
+		}
+		if v.waiting {
+			continue
+		}
+		if len(v.Frames) >= min(limit, cap(v.Frames)) || soft > 0 && len(v.Frames) >= soft || v.queued.Load()+int64(len(data)) > int64(maxBytes) {
+			v.drops.Add(1)
+			v.drain()
+			if f.Key {
+				s.prime(v)
+			}
+			continue
+		}
+		v.queued.Add(int64(len(data)))
+		v.Frames <- data
+	}
+	s.total += uint64(len(data))
+	f.Data = nil
+	s.last = f
+	if len(s.frames) >= 1024 {
+		s.frames = s.frames[1:]
+	}
+	s.frames = append(s.frames, stamp{start, time.Since(start), f.PTS, f.Seq})
+}
+
+// Cadence pairs the largest arrival gap with the PTS difference of that exact frame pair.
+func (s *Session) Cadence(now time.Time, windowMS int) M {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	from := now.Add(-time.Duration(min(3000, max(100, windowMS))) * time.Millisecond)
+	ms := func(t time.Duration) float64 { return math.Round(float64(t)/1e5) / 10 }
+	var last stamp
+	var gap, work time.Duration
+	count := 0
+	result := M{}
+	for _, v := range s.frames {
+		if v.at.Before(from) || v.at.After(now) {
+			continue
+		}
+		if count == 1 || count > 1 && v.at.Sub(last.at) > gap {
+			gap = v.at.Sub(last.at)
+			result["gatewayGapMs"] = ms(gap)
+			result["gatewayGapAgeMs"] = ms(now.Sub(v.at))
+			result["gatewaySeq"] = v.seq
+			delete(result, "sourcePtsGapMs")
+			if v.pts > last.pts && v.pts-last.pts <= 3000000 {
+				result["sourcePtsGapMs"] = ms(time.Duration(v.pts-last.pts) * time.Microsecond)
+			}
+		}
+		work = max(work, v.work)
+		last = v
+		count++
+	}
+	result["gatewayFrames"] = count
+	if count > 0 {
+		result["gatewayAgeMs"] = ms(now.Sub(last.at))
+		result["gatewayWorkMs"] = ms(work)
+	}
+	return result
+}
+
+// Snapshot exposes only session statistics and no private device endpoint.
+func (s *Session) Snapshot(public string) M {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.purge(time.Now())
+	count := len(s.viewers)
+	var drops uint64
+	var queued int64
+	for _, v := range s.viewers {
+		drops += v.Drops()
+		queued += v.queued.Load()
+	}
+	health := "stopped"
+	if s.source != nil {
+		health = "starting"
+		if s.last.Generation != 0 {
+			health = "healthy"
+		}
+	}
+	return M{"device_id": public, "running": s.source != nil, "clients": count, "viewer_count": count, "pending_viewers": len(s.pending), "client_drops": drops, "client_queue_bytes": queued,
+		"stream_mode": s.options.Mode, "stream_health": health, "video": s.options, "video_options": s.options, "frame_sequence": s.last.Seq, "config_generation": s.last.Generation,
+		"published_frame_count": s.last.Seq, "stream_started_at": s.started.Unix(), "epoch": s.epoch, "width": s.last.Width, "height": s.last.Height}
+}
