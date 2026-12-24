@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en-US">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#111315">
+  <meta name="scrcpygate-icons" content="/static/icons/lucide.svg?v=cb7d1235489f">
+  <title>SG_TITLE</title>
+  <script src="/static/js/theme-init.js?v=fd7b6ddc6cde"></script>
+  <link rel="stylesheet" href="/static/css/ui-tokens.css?v=0b50d7eab843">
+  <link rel="stylesheet" href="/static/css/ui-components.css?v=54474b070308">
+  <link rel="stylesheet" href="/static/css/alas-shell.css?v=24cda76894eb">
+  <script type="application/json" id="scrcpygate-i18n">{"locale":"en-US","supported_locales":["zh-CN","en-US"],"storage_key":"scrcpygate:locale","cookie_name":"scrcpygate_locale","messages":{"meta":{"language_name":"English"},"common":{"theme":{"label":"Theme","dark":"Dark","light":"Light","system":"Use system setting","current":"Theme: {theme}"},"language":{"label":"Language","current":"Language: {language}","zh_cn":"Simplified Chinese","en_us":"English","switching":"Switching language…"},"actions":{"refresh":"Refresh","retry":"Retry","back":"Back","cancel":"Cancel","open_new_window":"Open in new window","return_scrcpygate":"Return to ScrcpyGate","close_notification":"Dismiss notification"},"feedback":{"completed":"Operation completed","failed":"Operation failed","processing":"Processing","loading":"Loading","data_load_failed":"Failed to load data","unknown_error":"Unknown error"},"status":{"unknown":"Unknown","online":"Online","offline":"Offline","running":"Running","stopped":"Stopped","idle":"Idle","starting":"Starting","healthy":"Healthy","error":"Error","disabled":"Disabled","disconnected":"Disconnected","unbound":"No configuration assigned"},"units":{"unlimited":"Unlimited","fps":"fps","mbps":"Mbps","just_now":"Just now","seconds_ago":"{value} seconds ago","minutes_ago":"{value} minutes ago","hours_ago":"{value} hours ago"},"roles":{"admin":"Administrator","user":"User"}},"alas":{"shell":{"toolbar_label":"ALAS page actions","connecting":"Connecting","connected":"Connected","connection_failed":"Connection failed","load_timeout_status":"Load timed out","loading_title":"Loading ALAS","loading_detail":"Connecting to ALAS Runtime. Please wait.","timeout_title":"ALAS load timed out","timeout_detail":"Runtime has not responded. Retry or check the ALAS service and network connection.","unreachable_title":"ALAS Runtime unreachable","unreachable_load_detail":"Unable to load the upstream page. Confirm that Runtime is running and the address is correct, then try again.","unreachable_read_detail":"Unable to read the upstream page. Confirm that Runtime is running and the address is correct, then try again.","unreachable_browser_detail":"The browser could not load the upstream page. Check the service status and try again.","noscript_title":"Loading status unavailable","noscript_detail":"Enable JavaScript or open the ALAS page in a new window.","admin_title":"ALAS upstream page","admin_message":"Full administrator access","user_title":"ALAS – {config}","bound_message":"Only the assigned configuration is accessible: {config}"},"denied":{"default_message":"ALAS access denied","page_title":"ALAS access restricted","heading":"This entry is not accessible","return_alas":"Return to my ALAS page","auto_return":"Returning automatically in {seconds} seconds.","reason":{"missing_binding":"No ALAS configuration is assigned. Ask an administrator to assign one.","missing_request_config":"The request must explicitly specify the assigned ALAS configuration","missing_device_context":"Open this ALAS configuration from its associated device and try again","invalid_body":"The ALAS request body could not be parsed safely","config_mismatch":"No access to other ALAS configurations","management_path_denied":"Not authorized to access the ALAS management entry","restricted_user_entry_denied":"Not authorized to access the restricted ALAS entry","alas_settings_denied":"Not authorized to access ALAS settings","run_permission_denied":"Not authorized to perform ALAS run operations","edit_permission_denied":"Not authorized to modify ALAS ownership settings","default":"ALAS embed access denied"}}}}}</script>
+  <script src="/static/js/i18n.js?v=fa6da4c7cff5" defer></script>
+  <script src="/static/js/ui-core.js?v=91c760019d88" defer></script>
+  <script src="/static/js/alas-shell.js?v=81705ff4ac28" defer></script>
+</head>
+<body>
+  <header class="alas-shell-bar">
+    <div class="alas-shell-identity">
+      <span class="alas-shell-brand" aria-hidden="true">SG</span>
+      <div class="alas-shell-title-wrap">
+        <strong class="alas-shell-title">SG_TITLE</strong>
+        <span class="alas-shell-message">SG_MESSAGE</span>
+      </div>
+    </div>
+    <div class="alas-shell-toolbar" aria-label="ALAS page actions">
+      <span id="loadStatus" class="alas-shell-status" data-state="loading" role="status" aria-live="polite">Connecting</span>
+      <div class="ui-locale-picker compact-locale-picker" title="Language">
+        <svg class="ui-icon ui-locale-mark" aria-hidden="true"><use href="/static/icons/lucide.svg?v=cb7d1235489f#languages"></use></svg>
+        <span class="ui-sr-only">Language</span>
+        <select id="localeSelect" data-ui-locale-select aria-label="Language">
+          <option value="zh-CN">Simplified Chinese</option>
+          <option value="en-US" selected>English</option>
+        </select>
+      </div>
+      <button id="refreshFrame" class="alas-shell-button" type="button">Refresh</button>
+      <a class="alas-shell-button" href="" target="_blank" rel="noopener noreferrer">Open in new window</a>
+      <a class="alas-shell-button" href="/">Back</a>
+    </div>
+  </header>
+  <main class="alas-shell-stage">
+    <iframe
+      id="alasFrame"
+      class="alas-shell-frame"
+      src="SG_URL"
+      title="SG_TITLE"
+      loading="eager"
+      aria-busy="true"
+    ></iframe>
+    <section
+      id="alasState"
+      class="alas-shell-state is-visible"
+      data-kind="loading"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      <div class="alas-shell-state-card">
+        <div class="alas-shell-spinner" aria-hidden="true"></div>
+        <h1 id="stateTitle">Loading ALAS</h1>
+        <p id="stateDetail">Connecting to ALAS Runtime. Please wait.</p>
+        <div id="stateActions" class="alas-shell-state-actions" hidden>
+          <button id="retryFrame" class="alas-shell-button primary" type="button">Retry</button>
+          <a class="alas-shell-button" href="/">Return to ScrcpyGate</a>
+        </div>
+      </div>
+    </section>
+    <noscript>
+      <section class="alas-shell-state is-visible" role="alert">
+        <div class="alas-shell-state-card">
+          <h1>Loading status unavailable</h1>
+          <p>Enable JavaScript or open the ALAS page in a new window.</p>
+          <div class="alas-shell-state-actions">
+            <a class="alas-shell-button primary" href="SG_URL" target="_blank" rel="noopener noreferrer">Open in new window</a>
+            <a class="alas-shell-button" href="/">Return to ScrcpyGate</a>
+          </div>
+        </div>
+      </section>
+    </noscript>
+  </main>
+</body>
+</html>

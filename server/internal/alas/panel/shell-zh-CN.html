@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#111315">
+  <meta name="scrcpygate-icons" content="/static/icons/lucide.svg?v=cb7d1235489f">
+  <title>SG_TITLE</title>
+  <script src="/static/js/theme-init.js?v=fd7b6ddc6cde"></script>
+  <link rel="stylesheet" href="/static/css/ui-tokens.css?v=0b50d7eab843">
+  <link rel="stylesheet" href="/static/css/ui-components.css?v=54474b070308">
+  <link rel="stylesheet" href="/static/css/alas-shell.css?v=24cda76894eb">
+  <script type="application/json" id="scrcpygate-i18n">{"locale":"zh-CN","supported_locales":["zh-CN","en-US"],"storage_key":"scrcpygate:locale","cookie_name":"scrcpygate_locale","messages":{"meta":{"language_name":"简体中文"},"common":{"theme":{"label":"界面主题","dark":"深色","light":"浅色","system":"跟随系统","current":"界面主题：{theme}"},"language":{"label":"界面语言","current":"界面语言：{language}","zh_cn":"简体中文","en_us":"English","switching":"正在切换语言…"},"actions":{"refresh":"刷新","retry":"重试","back":"返回","cancel":"取消","open_new_window":"新窗口打开","return_scrcpygate":"返回 ScrcpyGate","close_notification":"关闭通知"},"feedback":{"completed":"操作已完成","failed":"操作失败","processing":"处理中","loading":"正在加载","data_load_failed":"数据加载失败","unknown_error":"未知错误"},"status":{"unknown":"未知","online":"在线","offline":"离线","running":"运行中","stopped":"已停止","idle":"空闲","starting":"启动中","healthy":"正常","error":"异常","disabled":"未启用","disconnected":"未连接","unbound":"未绑定配置"},"units":{"unlimited":"不限","fps":"fps","mbps":"Mbps","just_now":"刚刚","seconds_ago":"{value} 秒前","minutes_ago":"{value} 分钟前","hours_ago":"{value} 小时前"},"roles":{"admin":"管理员","user":"普通用户"}},"alas":{"shell":{"toolbar_label":"ALAS 页面操作","connecting":"正在连接","connected":"已连接","connection_failed":"连接失败","load_timeout_status":"加载超时","loading_title":"正在加载 ALAS","loading_detail":"正在连接 ALAS Runtime，请稍候。","timeout_title":"ALAS 加载超时","timeout_detail":"Runtime 仍未响应。你可以重试，或确认 ALAS 服务与网络连接是否正常。","unreachable_title":"ALAS Runtime 不可达","unreachable_load_detail":"无法载入上游页面。请确认 Runtime 已启动、地址配置正确，然后重试。","unreachable_read_detail":"无法读取上游页面。请确认 Runtime 已启动、地址配置正确，然后重试。","unreachable_browser_detail":"浏览器无法载入上游页面，请检查服务状态后重试。","noscript_title":"无法显示加载状态","noscript_detail":"请启用 JavaScript，或在新窗口中打开 ALAS 页面。","admin_title":"ALAS 原页面","admin_message":"管理员完整访问","user_title":"ALAS - {config}","bound_message":"当前仅允许访问绑定配置：{config}"},"denied":{"default_message":"ALAS 访问被限制","page_title":"ALAS 访问受限","heading":"此入口不可访问","return_alas":"返回我的 ALAS 页面","auto_return":"{seconds} 秒后自动返回。","reason":{"missing_binding":"未绑定 ALAS 配置，请联系管理员绑定 ALAS 配置","missing_request_config":"业务请求必须显式指定绑定的 ALAS 配置","missing_device_context":"此 ALAS 配置必须从关联设备入口打开，请返回设备后重试","invalid_body":"ALAS 请求正文无法安全解析","config_mismatch":"无权访问其它 ALAS 配置","management_path_denied":"无权访问 ALAS 管理入口","restricted_user_entry_denied":"无权访问 ALAS 受限入口","alas_settings_denied":"无权访问 ALAS 设置页","run_permission_denied":"无权执行 ALAS 运行类操作","edit_permission_denied":"无权修改 ALAS 绑定配置设置","default":"ALAS 嵌入访问被拒绝"}}}}}</script>
+  <script src="/static/js/i18n.js?v=fa6da4c7cff5" defer></script>
+  <script src="/static/js/ui-core.js?v=91c760019d88" defer></script>
+  <script src="/static/js/alas-shell.js?v=81705ff4ac28" defer></script>
+</head>
+<body>
+  <header class="alas-shell-bar">
+    <div class="alas-shell-identity">
+      <span class="alas-shell-brand" aria-hidden="true">SG</span>
+      <div class="alas-shell-title-wrap">
+        <strong class="alas-shell-title">SG_TITLE</strong>
+        <span class="alas-shell-message">SG_MESSAGE</span>
+      </div>
+    </div>
+    <div class="alas-shell-toolbar" aria-label="ALAS 页面操作">
+      <span id="loadStatus" class="alas-shell-status" data-state="loading" role="status" aria-live="polite">正在连接</span>
+      <div class="ui-locale-picker compact-locale-picker" title="界面语言">
+        <svg class="ui-icon ui-locale-mark" aria-hidden="true"><use href="/static/icons/lucide.svg?v=cb7d1235489f#languages"></use></svg>
+        <span class="ui-sr-only">界面语言</span>
+        <select id="localeSelect" data-ui-locale-select aria-label="界面语言">
+          <option value="zh-CN" selected>简体中文</option>
+          <option value="en-US">English</option>
+        </select>
+      </div>
+      <button id="refreshFrame" class="alas-shell-button" type="button">刷新</button>
+      <a class="alas-shell-button" href="" target="_blank" rel="noopener noreferrer">新窗口打开</a>
+      <a class="alas-shell-button" href="/">返回</a>
+    </div>
+  </header>
+  <main class="alas-shell-stage">
+    <iframe
+      id="alasFrame"
+      class="alas-shell-frame"
+      src="SG_URL"
+      title="SG_TITLE"
+      loading="eager"
+      aria-busy="true"
+    ></iframe>
+    <section
+      id="alasState"
+      class="alas-shell-state is-visible"
+      data-kind="loading"
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
+      <div class="alas-shell-state-card">
+        <div class="alas-shell-spinner" aria-hidden="true"></div>
+        <h1 id="stateTitle">正在加载 ALAS</h1>
+        <p id="stateDetail">正在连接 ALAS Runtime，请稍候。</p>
+        <div id="stateActions" class="alas-shell-state-actions" hidden>
+          <button id="retryFrame" class="alas-shell-button primary" type="button">重试</button>
+          <a class="alas-shell-button" href="/">返回 ScrcpyGate</a>
+        </div>
+      </div>
+    </section>
+    <noscript>
+      <section class="alas-shell-state is-visible" role="alert">
+        <div class="alas-shell-state-card">
+          <h1>无法显示加载状态</h1>
+          <p>请启用 JavaScript，或在新窗口中打开 ALAS 页面。</p>
+          <div class="alas-shell-state-actions">
+            <a class="alas-shell-button primary" href="SG_URL" target="_blank" rel="noopener noreferrer">新窗口打开</a>
+            <a class="alas-shell-button" href="/">返回 ScrcpyGate</a>
+          </div>
+        </div>
+      </section>
+    </noscript>
+  </main>
+</body>
+</html>

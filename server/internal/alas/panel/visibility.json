@@ -1,0 +1,291 @@
+{
+  "hardcoded": true,
+  "rules": {
+    "labels": [
+      "配置",
+      "配置列表",
+      "config",
+      "configs",
+      "configlist",
+      "管理",
+      "admin",
+      "manage",
+      "management",
+      "更新器",
+      "检查更新",
+      "update",
+      "updater",
+      "checkupdate",
+      "upgrade",
+      "远程控制",
+      "remote",
+      "remotecontrol"
+    ],
+    "route_markers": [
+      "configlist",
+      "admin",
+      "manage",
+      "management",
+      "updater",
+      "checkupdate",
+      "selfupdate",
+      "remotecontrol"
+    ],
+    "field_prefixes": [],
+    "settings_markers": [],
+    "settings_tasks": [
+      "alas",
+      "alas设置",
+      "alassettings"
+    ]
+  },
+  "entry_groups": [
+    {
+      "id": "nav",
+      "label": "导航入口（整页）",
+      "hint": "普通用户在 ALAS 左侧看不到这些入口，直接访问对应地址也会被拒绝（403）。"
+    },
+    {
+      "id": "tasks",
+      "label": "管理员专用任务",
+      "hint": "普通用户的任务列表里不出现这些任务，也无法通过接口触发。"
+    },
+    {
+      "id": "settings",
+      "label": "模拟器与录制设置",
+      "hint": "普通用户在 ALAS 设置页看不到这些项。"
+    },
+    {
+      "id": "editor",
+      "label": "配置编辑器",
+      "hint": "「Alas 设置」任务本身 —— 打开后能直接编辑 ALAS 的配置文件。"
+    }
+  ],
+  "entries": [
+    {
+      "id": "nav_config_list",
+      "group": "nav",
+      "label": "配置列表",
+      "hint": "列出并切换 ALAS 配置（/configlist）",
+      "tokens": {
+        "labels": [
+          "配置",
+          "配置列表",
+          "config",
+          "configs",
+          "configlist"
+        ],
+        "route_markers": [
+          "configlist"
+        ]
+      }
+    },
+    {
+      "id": "nav_manage",
+      "group": "nav",
+      "label": "管理",
+      "hint": "ALAS 后台管理入口（/admin、/manage）",
+      "tokens": {
+        "labels": [
+          "管理",
+          "admin",
+          "manage",
+          "management"
+        ],
+        "route_markers": [
+          "admin",
+          "manage",
+          "management"
+        ]
+      }
+    },
+    {
+      "id": "nav_updater",
+      "group": "nav",
+      "label": "更新器",
+      "hint": "检查并执行 ALAS 更新（/updater、/checkupdate）",
+      "tokens": {
+        "labels": [
+          "更新器",
+          "检查更新",
+          "update",
+          "updater",
+          "checkupdate",
+          "upgrade"
+        ],
+        "route_markers": [
+          "updater",
+          "checkupdate",
+          "selfupdate"
+        ]
+      }
+    },
+    {
+      "id": "nav_remote",
+      "group": "nav",
+      "label": "远程控制",
+      "hint": "远程操控 ALAS（/remotecontrol）",
+      "tokens": {
+        "labels": [
+          "远程控制",
+          "remote",
+          "remotecontrol"
+        ],
+        "route_markers": [
+          "remotecontrol"
+        ]
+      }
+    },
+    {
+      "id": "nav_toolbox",
+      "group": "nav",
+      "label": "工具",
+      "hint": "脚本工具箱页面（/toolbox）",
+      "tokens": {
+        "labels": [
+          "工具",
+          "tool",
+          "tools",
+          "toolbox"
+        ],
+        "route_markers": [
+          "toolbox"
+        ]
+      }
+    },
+    {
+      "id": "task_daemon",
+      "group": "tasks",
+      "label": "半自动点击",
+      "hint": "daemon_ 系列任务（模拟点击辅助）",
+      "tokens": {
+        "field_prefixes": [
+          "daemon_"
+        ]
+      }
+    },
+    {
+      "id": "task_opsi_daemon",
+      "group": "tasks",
+      "label": "大世界半自动",
+      "hint": "opsidaemon_ 系列任务",
+      "tokens": {
+        "field_prefixes": [
+          "opsidaemon_"
+        ]
+      }
+    },
+    {
+      "id": "task_event_story",
+      "group": "tasks",
+      "label": "活动剧情",
+      "hint": "eventstory_ 系列任务",
+      "tokens": {
+        "field_prefixes": [
+          "eventstory_"
+        ]
+      }
+    },
+    {
+      "id": "task_benchmark",
+      "group": "tasks",
+      "label": "性能测试",
+      "hint": "benchmark_ 系列任务",
+      "tokens": {
+        "field_prefixes": [
+          "benchmark_"
+        ]
+      }
+    },
+    {
+      "id": "task_uncensored",
+      "group": "tasks",
+      "label": "反和谐",
+      "hint": "AzurLaneUncensored（azurlaneuncensored_）",
+      "tokens": {
+        "field_prefixes": [
+          "azurlaneuncensored_"
+        ]
+      }
+    },
+    {
+      "id": "task_game_manager",
+      "group": "tasks",
+      "label": "游戏管理器",
+      "hint": "GameManager（gamemanager_，ALAS 里尚未完成）",
+      "tokens": {
+        "field_prefixes": [
+          "gamemanager_"
+        ]
+      }
+    },
+    {
+      "id": "setting_emulator",
+      "group": "settings",
+      "label": "模拟器",
+      "hint": "alas.emulator（模拟器路径与启动参数）",
+      "tokens": {
+        "settings_markers": [
+          "alas.emulator"
+        ]
+      }
+    },
+    {
+      "id": "setting_restart_emulator",
+      "group": "settings",
+      "label": "重启模拟器",
+      "hint": "alas.restartemulator",
+      "tokens": {
+        "settings_markers": [
+          "alas.restartemulator"
+        ]
+      }
+    },
+    {
+      "id": "setting_optimization",
+      "group": "settings",
+      "label": "性能优化",
+      "hint": "alas.optimization",
+      "tokens": {
+        "settings_markers": [
+          "alas.optimization"
+        ]
+      }
+    },
+    {
+      "id": "setting_drop_record",
+      "group": "settings",
+      "label": "录屏",
+      "hint": "alas.droprecord（战斗录屏）",
+      "tokens": {
+        "settings_markers": [
+          "alas.droprecord"
+        ]
+      }
+    },
+    {
+      "id": "setting_emulator_serial",
+      "group": "settings",
+      "label": "模拟器序列号",
+      "hint": "emulator.serial（绑定模拟器实例）",
+      "tokens": {
+        "settings_markers": [
+          "emulator.serial"
+        ]
+      }
+    },
+    {
+      "id": "settings_task_alas",
+      "group": "editor",
+      "label": "Alas 设置（配置编辑器）",
+      "hint": "任务 alas / Alas设置 / AlasSettings",
+      "tokens": {
+        "settings_tasks": [
+          "alas",
+          "alas设置",
+          "alassettings"
+        ]
+      }
+    }
+  ]
+}

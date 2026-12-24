@@ -1,0 +1,523 @@
+<style data-scrcpygate-native-layout>
+@media (max-width: 950px) {
+  #pywebio-scope-ROOT #pywebio-scope-overview {
+    grid-auto-flow:row; grid-template-columns:minmax(0,1fr); grid-template-rows:100% 100%;
+  }
+  #pywebio-scope-ROOT #pywebio-scope-_groups { grid-template-columns:minmax(0,1fr); }
+  #pywebio-scope-ROOT #pywebio-scope-navigator { display:none; }
+  #pywebio-scope-ROOT #pywebio-scope-content { min-width:0; padding:.375rem; }
+  #pywebio-scope-ROOT [id^="pywebio-scope-arg_container-"] {
+    grid-auto-flow:row; grid-template-columns:minmax(0,1fr);
+  }
+  #pywebio-scope-ROOT [id^="pywebio-scope-arg_container-checkbox-"] {
+    grid-auto-flow:column; grid-template-columns:minmax(0,1fr) auto;
+  }
+}
+@media (max-width: 680px) {
+  #pywebio-scope-menu.container-menu-collapsed,
+  #pywebio-scope-content.container-content-collapsed { display:none; }
+  #pywebio-scope-ROOT #pywebio-scope-menu { flex:1 1 auto; min-width:0; }
+  #pywebio-scope-ROOT #pywebio-scope-aside { max-width:24vw; overflow-wrap:anywhere; }
+  #pywebio-scope-ROOT #pywebio-scope-header_title { min-width:0; }
+}
+</style>
+<script data-scrcpygate-native-config>
+(function() {
+  var current = "SG_CONFIG";
+  var bound = true;
+  var get = Storage.prototype.getItem, set = Storage.prototype.setItem;
+  Storage.prototype.getItem = function(key) {
+    if (key === "aside" && this === window.localStorage) return current;
+    return get.apply(this, arguments);
+  };
+  Storage.prototype.setItem = function(key, value) {
+    if (key === "aside" && this === window.localStorage) {
+      if (!bound) current = String(value);
+      return;
+    }
+    return set.apply(this, arguments);
+  };
+})();
+</script>
+<script data-scrcpygate-alas-ready>
+(function() {
+  var readyType = "scrcpygate:alas-ready";
+  function validHttpOrigin(value) {
+    var text = String(value || "");
+    if (!text) return "";
+    try {
+      var parsed = new URL(text, window.location.href);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+      if (parsed.origin === "null") return "";
+      return parsed.origin;
+    } catch (_) {
+      return "";
+    }
+  }
+  function contextParentOrigin() {
+    var origin = validHttpOrigin(document.referrer);
+    if (origin) return origin;
+    try {
+      var ancestors = window.location.ancestorOrigins || [];
+      for (var index = 0; index < ancestors.length; index += 1) {
+        origin = validHttpOrigin(ancestors[index]);
+        if (origin) return origin;
+      }
+    } catch (_) {}
+    return "";
+  }
+  var ready = false;
+  function notifyParent(targetOrigin) {
+    if (!ready) return;
+    try {
+      if (window.parent && window.parent !== window) {
+        var origin = validHttpOrigin(targetOrigin) || contextParentOrigin();
+        if (!origin) return;
+        window.parent.postMessage({type: readyType}, origin);
+      }
+    } catch (_) {}
+  }
+  window.addEventListener("message", function(event) {
+    if (event.source !== window.parent || !event.data ||
+        event.data.type !== readyType + "-request") return;
+    var origin = validHttpOrigin(event.origin);
+    if (origin) notifyParent(origin);
+  });
+  function watchNativePage() {
+    // PyWebIO builds the selected configuration asynchronously after HTML load.
+    var scoped = document.querySelector("script[data-scrcpygate-native-config]");
+    var observer;
+    function check() {
+      if (scoped && !document.querySelector("#pywebio-scope-overview, #scrcpygate-access-stopped")) return;
+      if (observer) observer.disconnect();
+      ready = true;
+      document.documentElement.dataset.alasReady = "true";
+      notifyParent();
+    }
+    if (scoped) {
+      observer = new MutationObserver(check);
+      observer.observe(document.body, {childList:true, subtree:true});
+    }
+    check();
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", watchNativePage, {once: true});
+  } else {
+    watchNativePage();
+  }
+})();
+</script>
+<script data-scrcpygate-access-guard>
+(function() {
+  var Native = window.WebSocket, fetchStatus = window.fetch && window.fetch.bind(window);
+  if (!Native) return;
+  var failures = 0, stopped = false, pending = null;
+  function notify(message) {
+    stopped = true;
+    function show() {
+      if (document.getElementById('scrcpygate-access-stopped')) return;
+      var box = document.createElement('div');
+      box.id = 'scrcpygate-access-stopped'; box.setAttribute('role', 'alert');
+      box.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#202020;color:white;padding:32px;font:16px sans-serif';
+      box.textContent = message || '连接已停止 / Connection stopped. ';
+      var retry = document.createElement('button'); retry.textContent = '重试 / Retry';
+      retry.onclick = function() { location.reload(); };
+      box.appendChild(retry); document.body.appendChild(box);
+    }
+    if (document.body) show(); else document.addEventListener('DOMContentLoaded', show, {once:true});
+  }
+  function diagnose() {
+    if (!fetchStatus || pending) return;
+    var controller = new AbortController();
+    var timer = setTimeout(function() { controller.abort(); }, 5000);
+    pending = fetchStatus('/alas/access-status', {credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{Accept:'application/json'}})
+      .then(function(response) {
+        if ([401,403,429,503].indexOf(response.status) < 0) return;
+        return response.json().catch(function() { return {}; }).then(function(data) {
+          notify(typeof data.detail === 'string' ? data.detail : '访问被拒绝 / Access denied. ');
+        });
+      }).catch(function() {}).then(function() { clearTimeout(timer); pending = null; });
+  }
+  window.WebSocket = function(url, protocols) {
+    if (stopped || failures >= 6) { notify(); throw new Error('access_connection_stopped'); }
+    var socket = protocols === undefined ? new Native(url) : new Native(url, protocols);
+    var opened = 0;
+    socket.addEventListener('open', function() { opened = Date.now(); });
+    socket.addEventListener('close', function(event) {
+      if (opened && event.wasClean && (event.code === 1000 || event.code === 1001)) {
+        failures = 0;
+        return;
+      }
+      if (opened && Date.now() - opened > 60000) failures = 0;
+      failures += 1;
+      if (event.code === 4403 || event.code === 1006) diagnose();
+      if (failures >= 6) notify();
+    });
+    return socket;
+  };
+  window.WebSocket.prototype = Native.prototype;
+  Object.setPrototypeOf(window.WebSocket, Native);
+})();
+</script>
+
+<script data-scrcpygate-alas-features>
+(function() {
+  var targets = SG_FEATURES;
+  if (!targets.length || typeof document === "undefined") return;
+  function compact(value) { return String(value || "").replace(/\s+/g, ""); }
+  function skip(node) {
+    var parent = node.parentElement;
+    if (!parent) return true;
+    var tag = parent.tagName;
+    if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT") return true;
+    return !!(parent.closest && parent.closest("[data-scrcpygate-alas-features]"));
+  }
+  function hide(element) {
+    if (!element || element.nodeType !== 1) return;
+    if (element.hasAttribute("data-scrcpygate-feature-hidden")) return;
+    // 只打标记，靠注入的样式表隐藏：直接改 element.style 会重写 style 属性，
+    // 把 ALAS 自己的 --menu-<Task>-- 标记抹掉（那是它菜单逻辑用的）。
+    element.setAttribute("data-scrcpygate-feature-hidden", "1");
+  }
+  function ensureStyle() {
+    if (document.getElementById("scrcpygate-alas-feature-style")) return;
+    var style = document.createElement("style");
+    style.id = "scrcpygate-alas-feature-style";
+    style.textContent = "[data-scrcpygate-feature-hidden]{display:none !important;}";
+    (document.head || document.documentElement).appendChild(style);
+  }
+  function containerFor(node, needle) {
+    var element = node.parentElement;
+    var best = element;
+    var limit = needle.length * 6 + 60;
+    while (element && element !== document.body) {
+      if (compact(element.textContent).length > limit) break;
+      best = element;
+      element = element.parentElement;
+    }
+    return best;
+  }
+  // ALAS 每行任务带 --menu-<Task>-- 标记，直接命中该行即可，不会误伤同名前缀项。
+  function hideByKey(key) {
+    if (!key) return false;
+    var rows = document.querySelectorAll('[style*="--menu-' + key + '--"]');
+    if (!rows.length) return false;
+    for (var index = 0; index < rows.length; index += 1) hide(rows[index]);
+    return true;
+  }
+  function scanText(match) {
+    if (!match) return;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
+    var pending = [];
+    var node;
+    while ((node = walker.nextNode())) {
+      var text = compact(node.nodeValue);
+      if (!text || skip(node)) continue;
+      if (text.indexOf(match) >= 0) pending.push(node);
+    }
+    for (var index = 0; index < pending.length; index += 1) hide(containerFor(pending[index], match));
+  }
+  function scan() {
+    if (!document.body || !document.createTreeWalker) return;
+    ensureStyle();
+    for (var index = 0; index < targets.length; index += 1) {
+      var target = targets[index];
+      // 标记缺失（例如 ALAS 换版）时回退到文字匹配，保证仍能隐藏。
+      if (hideByKey(target.key)) continue;
+      scanText(target.match);
+    }
+  }
+  var timer = null;
+  function schedule() {
+    if (timer) return;
+    timer = setTimeout(function () { timer = null; try { scan(); } catch (_) {} }, 120);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", schedule, {once: true});
+  else schedule();
+  function observe() {
+    try { new MutationObserver(schedule).observe(document.documentElement, {childList: true, subtree: true}); } catch (_) {}
+  }
+  if (document.documentElement) observe();
+  else document.addEventListener("DOMContentLoaded", observe, {once: true});
+})();
+</script>
+<style data-scrcpygate-native-loading>
+@media (max-width:680px) {
+  #pywebio-scope-aside .btn-aside-active::after {
+    display:block; content:"☰ 菜单"; font-size:12px; margin-top:4px; font-weight:500;
+  }
+}
+body:has(#pywebio-scope-menu [style*="--menu-HomePage--"]) :is(#pywebio-scope-content, #pywebio-scope-menu) {visibility:hidden}
+</style>
+<script data-scrcpygate-alas-bind>
+(function() {
+  var boundConfig = "SG_CONFIG";
+  var readOnly = false;
+  var canRun = true;
+  var deviceContext = "SG_DEVICE";
+  var gatewayContext = "SG_CONTEXT";
+  var hiddenEndpointText = "已隐藏";
+  var proxyPrefix = "/alas/embed/proxy";
+  var gatewayOrigin = window.location.origin;
+  var configKeys = ["config", "name", "config_name"];
+  var restrictedLabels = ["admin", "checkupdate", "config", "configlist", "configs", "manage", "management", "remote", "remotecontrol", "update", "updater", "upgrade", "更新器", "检查更新", "管理", "远程控制", "配置", "配置列表"];
+  var settingsTokens = ["alas", "alassettings", "alas设置"];
+  var adbEndpointPattern = /(?:\d{1,3}\.){3}\d{1,3}:\d{2,5}/g;
+  function hasConfig(url) {
+    return configKeys.some(function(key) { return url.searchParams.has(key); });
+  }
+  function shouldProxyPath(pathname) {
+    return pathname.indexOf(proxyPrefix) === 0 ||
+      pathname.indexOf("/pywebio") === 0 ||
+      pathname.indexOf("/api") === 0 ||
+      pathname.indexOf("/ajax") === 0 ||
+      pathname.indexOf("/static/") === 0 ||
+      pathname.indexOf("/assets/") === 0 ||
+      pathname === "/favicon.ico";
+  }
+  function isSameScrcpyGateHost(url) {
+    if (url.origin === gatewayOrigin || url.origin === window.location.origin) return true;
+    if (url.host !== window.location.host) return false;
+    if (window.location.protocol === "https:" && url.protocol === "wss:") return true;
+    if (window.location.protocol === "http:" && url.protocol === "ws:") return true;
+    return false;
+  }
+  function patchUrl(value) {
+    var raw = value && value.url ? value.url : value;
+    if (typeof raw !== "string") return value;
+    try {
+      var url = new URL(raw, window.location.href);
+      if (!isSameScrcpyGateHost(url) || !shouldProxyPath(url.pathname)) return value;
+      if (url.pathname.indexOf(proxyPrefix) !== 0) {
+        url.pathname = proxyPrefix + (url.pathname.charAt(0) === "/" ? url.pathname : "/" + url.pathname);
+      }
+      if (!hasConfig(url)) url.searchParams.append("config", boundConfig);
+      if (deviceContext) url.searchParams.set("device_id", deviceContext);
+      if (gatewayContext) url.searchParams.set("sg_ctx", gatewayContext);
+      if (typeof Request !== "undefined" && value instanceof Request) return new Request(url.href, value);
+      return url.href;
+    } catch (err) {
+      return value;
+    }
+  }
+  if (window.fetch) {
+    var nativeFetch = window.fetch;
+    window.fetch = function(input, init) { return nativeFetch.call(this, patchUrl(input), init); };
+  }
+  if (window.XMLHttpRequest) {
+    var nativeOpen = window.XMLHttpRequest.prototype.open;
+    window.XMLHttpRequest.prototype.open = function(method, url) {
+      arguments[1] = patchUrl(url);
+      return nativeOpen.apply(this, arguments);
+    };
+  }
+  if (window.WebSocket) {
+    var NativeWebSocket = window.WebSocket;
+    window.WebSocket = function(url, protocols) {
+      return protocols === undefined ? new NativeWebSocket(patchUrl(url)) : new NativeWebSocket(patchUrl(url), protocols);
+    };
+    window.WebSocket.prototype = NativeWebSocket.prototype;
+  }
+  if (window.EventSource) {
+    var NativeEventSource = window.EventSource;
+    window.EventSource = function(url, options) { return new NativeEventSource(patchUrl(url), options); };
+    window.EventSource.prototype = NativeEventSource.prototype;
+  }
+  function compactText(value) {
+    return String(value || "").replace(/[^0-9a-zA-Z\u4e00-\u9fff]+/g, "").toLowerCase();
+  }
+  var actionableSelector = [
+    "a", "button", "li", "[onclick]", "[tabindex]",
+    "[role='button']", "[role='menuitem']", "[role='option']", "[role='radio']", "[role='tab']", "[role='treeitem']",
+    ".ant-menu-item", ".ant-select-item-option", ".ant-radio-wrapper", ".el-menu-item", ".v-list-item", ".q-item", ".menu-item"
+  ].join(",");
+  function textTargetsAlasSettings(value) {
+    var text = compactText(value);
+    if (!text || !settingsTokens.length) return false;
+    for (var i = 0; i < settingsTokens.length; i += 1) {
+      var token = settingsTokens[i];
+      var isLabel = token.indexOf("设置") !== -1 || token.indexOf("setting") !== -1 || token.indexOf("設定") !== -1;
+      if (isLabel && text === token) return true;
+    }
+    return text.indexOf("alas") !== -1 &&
+      (text.indexOf("设置") !== -1 || text.indexOf("setting") !== -1 || text.indexOf("設定") !== -1);
+  }
+  function textTargetsRestrictedUserEntry(value) {
+    var text = compactText(value);
+    if (!text || !restrictedLabels.length) return false;
+    return restrictedLabels.indexOf(text) !== -1;
+  }
+  function shallowElementText(element) {
+    if (!element || !element.childNodes) return "";
+    var parts = [];
+    for (var i = 0; i < element.childNodes.length; i += 1) {
+      var child = element.childNodes[i];
+      if (child && child.nodeType === 3 && child.nodeValue) parts.push(child.nodeValue);
+    }
+    return parts.join(" ");
+  }
+  function collectElementSignal(element) {
+    if (!element) return "";
+    var parts = [
+      shallowElementText(element) || element.innerText || element.textContent || "",
+      element.value || "",
+      element.getAttribute && element.getAttribute("placeholder") || "",
+      element.getAttribute && element.getAttribute("title") || "",
+      element.getAttribute && element.getAttribute("aria-label") || "",
+      element.getAttribute && element.getAttribute("data-key") || "",
+      element.getAttribute && element.getAttribute("data-value") || "",
+      element.getAttribute && element.getAttribute("data-name") || "",
+      element.getAttribute && element.getAttribute("href") || "",
+      element.getAttribute && element.getAttribute("onclick") || "",
+      element.id || "",
+      typeof element.className === "string" ? element.className : ""
+    ];
+    return parts.join(" ");
+  }
+  function elementFromEvent(event) {
+    var target = event && event.target;
+    if (!target) return null;
+    return target.nodeType === 1 ? target : target.parentElement;
+  }
+  function closestActionable(element) {
+    if (!element) return null;
+    try {
+      return element.closest ? element.closest(actionableSelector) : null;
+    } catch (err) {
+      return null;
+    }
+  }
+  function isCompactActionable(element) {
+    if (!element || !element.getBoundingClientRect) return false;
+    var rect = element.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return true;
+    return rect.width <= Math.max(280, window.innerWidth * 0.45) && rect.height <= 140;
+  }
+  function sanitizeSensitiveValue(value) {
+    if (typeof value !== "string") return value;
+    if (!adbEndpointPattern.test(value)) {
+      adbEndpointPattern.lastIndex = 0;
+      return value;
+    }
+    adbEndpointPattern.lastIndex = 0;
+    var sanitized = value.replace(adbEndpointPattern, hiddenEndpointText);
+    adbEndpointPattern.lastIndex = 0;
+    return sanitized;
+  }
+  function maskTextNode(node) {
+    if (!node || !node.nodeValue) return;
+    var sanitized = sanitizeSensitiveValue(node.nodeValue);
+    if (sanitized !== node.nodeValue) node.nodeValue = sanitized;
+  }
+  function maskSensitiveField(field) {
+    if (!field || !("value" in field) || typeof field.value !== "string") return;
+    var sanitized = sanitizeSensitiveValue(field.value);
+    if (sanitized !== field.value) field.value = sanitized;
+  }
+  function installSensitiveValueGuard(prototype) {
+    if (!prototype || !Object.getOwnPropertyDescriptor || !Object.defineProperty) return;
+    var descriptor = Object.getOwnPropertyDescriptor(prototype, "value");
+    if (!descriptor || !descriptor.get || !descriptor.set || descriptor.set.scrcpyGateGuard) return;
+    var guardedSetter = function(value) {
+      descriptor.set.call(this, sanitizeSensitiveValue(value));
+    };
+    guardedSetter.scrcpyGateGuard = true;
+    try {
+      Object.defineProperty(prototype, "value", {
+        configurable: descriptor.configurable,
+        enumerable: descriptor.enumerable,
+        get: descriptor.get,
+        set: guardedSetter
+      });
+    } catch (err) {
+      // Input/change listeners and mutation cleanup remain as fallbacks.
+    }
+  }
+  function maskSensitiveText(root) {
+    if (!root) return;
+    if (root.nodeType === 3) {
+      maskTextNode(root);
+      return;
+    }
+    if (root.matches && root.matches("input,textarea")) maskSensitiveField(root);
+    if (document.createTreeWalker) {
+      var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      var textNode = walker.nextNode();
+      while (textNode) {
+        maskTextNode(textNode);
+        textNode = walker.nextNode();
+      }
+    }
+    if (!root.querySelectorAll) return;
+    var fields = root.querySelectorAll("input,textarea");
+    for (var i = 0; i < fields.length; i += 1) maskSensitiveField(fields[i]);
+  }
+  function blocksSensitiveEvent(event) {
+    var item = closestActionable(elementFromEvent(event));
+    if (!item || !isCompactActionable(item)) return false;
+    var signal = collectElementSignal(item);
+    return textTargetsAlasSettings(signal) ||
+      textTargetsRestrictedUserEntry(signal);
+  }
+  document.addEventListener("click", function(event) {
+    if (!blocksSensitiveEvent(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  document.addEventListener("touchstart", function(event) {
+    if (!blocksSensitiveEvent(event)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+  function runScrcpyGateFilters(root) {
+    maskSensitiveText(root || document.body || document.documentElement);
+    if (!canRun && root && root.querySelectorAll) {
+      var runSelector = "#pywebio-scope-scheduler_btn button";
+      function disableRun(button) {
+        button.disabled = true;
+        button.title = "当前配置没有启停权限";
+      }
+      if (root.matches && root.matches(runSelector)) disableRun(root);
+      root.querySelectorAll(runSelector).forEach(disableRun);
+    }
+    if (readOnly && root && root.querySelectorAll) {
+      var selector = "#pywebio-scope-content :is(input,textarea,select)[name]";
+      function disable(field) {
+        field.disabled = true;
+        field.title = "只读 · 当前配置没有编辑权限";
+      }
+      if (root.matches && root.matches(selector)) disable(root);
+      root.querySelectorAll(selector).forEach(disable);
+    }
+  }
+  installSensitiveValueGuard(window.HTMLInputElement && window.HTMLInputElement.prototype);
+  installSensitiveValueGuard(window.HTMLTextAreaElement && window.HTMLTextAreaElement.prototype);
+  runScrcpyGateFilters(document.body || document.documentElement);
+  if (window.MutationObserver && document.documentElement) {
+    new MutationObserver(function(mutations) {
+      for (var i = 0; i < mutations.length; i += 1) {
+        var mutation = mutations[i];
+        if (mutation.type === "characterData") {
+          maskTextNode(mutation.target);
+          continue;
+        }
+        if (mutation.type === "attributes") {
+          maskSensitiveField(mutation.target);
+          continue;
+        }
+        for (var j = 0; j < mutation.addedNodes.length; j += 1) {
+          runScrcpyGateFilters(mutation.addedNodes[j]);
+        }
+      }
+    }).observe(document.documentElement, {
+      childList:true,
+      subtree:true,
+      characterData:true,
+      attributes:true,
+      attributeFilter:["value"]
+    });
+  }
+  document.addEventListener("input", function(event) { maskSensitiveField(event.target); }, true);
+  document.addEventListener("change", function(event) { maskSensitiveField(event.target); }, true);
+})();
+</script>
