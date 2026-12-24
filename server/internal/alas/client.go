@@ -227,6 +227,8 @@ func (c Client) Probe(ctx context.Context, legacy bool) Payload {
 	case c.token == "":
 		out["state"] = "token_missing"
 	default:
+		// A challenged endpoint has already received the credential. Never continue to a different port.
+		out["state"] = "invalid_response"
 		data, status = c.request(ctx, tr, "GET", op, nil, nil)
 		out["status_code"] = status
 		if status == 401 || status == 403 {

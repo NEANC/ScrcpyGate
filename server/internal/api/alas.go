@@ -71,13 +71,32 @@ func (v runtimeSettings) public() M {
 	return M{"enabled": v.enabled, "base_url": v.base, "token_set": v.token != "" || v.keyFailed, "workbench_alas_visible": v.visible}
 }
 
-// connectRuntime stores a new credential only after an authenticated health probe.
-func (s *Server) connectRuntime(ctx context.Context, raw, token string, changes map[string]string) M {
-	c, e := alas.NewClient(raw, token)
-	if e != nil || token == "" {
+// probeRuntime keeps a saved token on its exact endpoint. A fresh token is tried only after a challenge.
+func probeRuntime(ctx context.Context, candidates []string, savedBase, token string) M {
+	result := M{"ok": false, "state": "invalid_url"}
+	for _, dest := range candidates {
+		secret := ""
+		if savedBase == "" || dest == savedBase {
+			secret = token
+		}
+		client, e := alas.NewClient(dest, secret)
+		if e != nil {
+			break
+		}
+		result = client.Probe(ctx, dest == savedBase)
+		if ctx.Err() != nil || result["state"] != "unreachable" && result["state"] != "http_error" {
+			break
+		}
+	}
+	return result
+}
+
+// connectRuntime saves only the authenticated candidate, including the port reached by the wizard.
+func (s *Server) connectRuntime(ctx context.Context, candidates []string, token string, changes map[string]string) M {
+	if token == "" {
 		return M{"state": "invalid"}
 	}
-	result := c.Probe(ctx, false)
+	result := probeRuntime(ctx, candidates, "", token)
 	if result["ok"] != true {
 		switch result["state"] {
 		case "token_invalid":
@@ -92,7 +111,7 @@ func (s *Server) connectRuntime(ctx context.Context, raw, token string, changes 
 		return M{"state": "key_missing"}
 	}
 	changes["alas_token"] = sealed
-	changes["alas_base_url"] = c.Base
+	changes["alas_base_url"] = result["base_url"].(string)
 	changes["alas_setup_skipped"] = "true"
 	if s.db.Save(changes) != nil {
 		return M{"state": "unavailable"}
@@ -131,7 +150,7 @@ func (s *Server) alasSetup(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(w, 200, M{"state": "skipped"})
 	case "connect":
-		reply(w, 200, s.connectRuntime(r.Context(), p.URL, p.Token, map[string]string{"alas_enabled": "true"}))
+		reply(w, 200, s.connectRuntime(r.Context(), alas.Candidates(p.URL), p.Token, map[string]string{"alas_enabled": "true"}))
 	case "detect", "install", "start", "link":
 		reply(w, 200, localSetup(r.Context(), p.Action, p.Ticket))
 	default:
@@ -161,22 +180,7 @@ func (s *Server) alasCheck(w http.ResponseWriter, r *http.Request) {
 	if raw == "" {
 		raw = v.base
 	}
-	result := M{"ok": false, "state": "invalid_url"}
-	for _, dest := range alas.Candidates(raw) {
-		token := ""
-		if dest == v.client.Base {
-			token = v.token
-		}
-		c, e := alas.NewClient(dest, token)
-		if e != nil {
-			break
-		}
-		result = c.Probe(r.Context(), dest == v.client.Base)
-		if result["state"] != "unreachable" && result["state"] != "http_error" {
-			break
-		}
-	}
-	reply(w, 200, result)
+	reply(w, 200, probeRuntime(r.Context(), alas.Candidates(raw), v.client.Base, v.token))
 }
 
 // updateRuntime serializes credential replacement and partial settings changes.
@@ -222,18 +226,19 @@ func (s *Server) updateRuntime(w http.ResponseWriter, r *http.Request) bool {
 		}
 		changes["alas_current_config"] = n
 	}
+	candidates := []string{v.client.Base}
 	dest := v.client.Base
 	if p.URL != nil {
 		raw := strings.TrimSpace(*p.URL)
 		if raw == "" {
 			raw = alas.DefaultURL
 		}
-		c, e := alas.NewClient(raw, "")
-		if e != nil {
+		candidates = alas.Candidates(raw)
+		if len(candidates) == 0 {
 			fail(w, 400, "Invalid ALAS URL")
 			return false
 		}
-		dest = c.Base
+		dest = candidates[0]
 		changes["alas_base_url"] = dest
 	}
 	current(r).action = "alas_settings"
@@ -241,7 +246,7 @@ func (s *Server) updateRuntime(w http.ResponseWriter, r *http.Request) bool {
 	case p.Clear:
 		changes["alas_token"] = ""
 	case p.Token != "":
-		result := s.connectRuntime(r.Context(), dest, strings.TrimSpace(p.Token), changes)
+		result := s.connectRuntime(r.Context(), candidates, strings.TrimSpace(p.Token), changes)
 		if result["ok"] != true {
 			fail(w, 400, "ALAS authentication failed")
 			return false

@@ -2,12 +2,47 @@ package api
 
 import (
 	"fmt"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/alas"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
+
+// TestRuntimeCandidates models a domain whose first web endpoint does not run the companion.
+func TestRuntimeCandidates(t *testing.T) {
+	if got := strings.Join(alas.Candidates("demo.test"), ","); got != "http://demo.test:80,https://demo.test:443,http://demo.test:22267" {
+		t.Fatal(got)
+	}
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Alas-Gyre-Token") != "" {
+			t.Error("credential at unrelated endpoint")
+		}
+		http.NotFound(w, r)
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Alas-Gyre-Token") != "example" {
+			w.WriteHeader(401)
+			return
+		}
+		fmt.Fprint(w, `{"ok":true,"overlay":true}`)
+	}))
+	defer second.Close()
+	s, db := fixture(t)
+	if e := db.Provision(); e != nil {
+		t.Fatal(e)
+	}
+	urls := []string{first.URL, second.URL}
+	result := s.connectRuntime(t.Context(), urls, "example", map[string]string{})
+	if result["ok"] != true || db.Setting("alas_base_url", "") != second.URL {
+		t.Fatal(result)
+	}
+	if got := probeRuntime(t.Context(), urls, first.URL, "example"); got["state"] != "token_missing" {
+		t.Fatal("saved credential changed target", got)
+	}
+}
 
 // TestRemoteSetup covers both the remote setup wizard and legacy settings editor.
 func TestRemoteSetup(t *testing.T) {
