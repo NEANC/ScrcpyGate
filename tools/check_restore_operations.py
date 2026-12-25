@@ -126,12 +126,18 @@ exec /bin/cp "$@"
         self.assertEqual(self.service_mutations(), [])
 
     def test_no_restart_keeps_owned_service_stopped_and_preserves_previous_archive(self):
+        data = self.current.parent
+        write_db(data / "mirror-history.sqlite3", "history")
+        (data / ".android").mkdir()
+        (data / ".android/adbkey").write_bytes(b"identity")
         result = self.restore("running", "--no-restart")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.value(), "restored")
         self.assertEqual(self.service_mutations(), [["compose", "stop"]])
         previous, = (self.root / "backups").glob("scrcpygate-pre-restore-*.tar.gz")
         with tarfile.open(previous) as archive:
+            self.assertEqual(archive.extractfile("./data/.android/adbkey").read(), b"identity")
+            self.assertIn("./data/mirror-history.sqlite3", archive.getnames())
             db = self.root / "pre-restore.sqlite"
             db.write_bytes(archive.extractfile("./data/webscrcpy.db").read())
         with sqlite3.connect(db) as conn:

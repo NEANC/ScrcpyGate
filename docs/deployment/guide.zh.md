@@ -202,9 +202,11 @@ docker compose -f compose.host.yaml up -d --pull always --wait
 ### 备份与恢复
 
 > [!IMPORTANT]
-> **请将已有的 `.env` 和 `data/config.yaml` 单独备份到数据目录以外。** 当前备份归档不包含这两个文件。恢复时会替换整个数据目录，原有的 YAML 配置可能丢失。
+> **请单独保存 `.env`、外部密钥和自定义路径的配置文件。** 恢复会替换整个数据目录。旧归档可能缺少 YAML 配置、ADB 身份或投屏历史，恢复前请核对 `MANIFEST`。
 
-请将 SQLite 数据库与配套的 `.alas-token-encryption-key` 一起保存。备份含有敏感信息，应限制访问并在其他主机上保留副本。在线快照或传输失败时，命令会中止，不发布归档，也不清理旧备份。可先重试；必要时先停服，确认没有其他进程写数据库后再备份。文件复制仅适用于服务已停止或不存在时，不能替代在线 SQLite 快照。若用容器内的 ADB 与设备配对，请另外妥善备份 `data/.android/`；应用归档不包含配对密钥。
+归档包含主库 `webscrcpy.db`，并在文件存在时保存投屏历史库 `mirror-history.sqlite3`、`config.yaml`、`.alas-token-encryption-key`、地域库下载配置，以及容器内的 `.android/adbkey` 和 `.android/adbkey.pub`。备份含有敏感信息，请限制访问并在其他主机上保留副本。使用宿主机 ADB 服务时，需单独备份宿主机的身份文件。
+
+在线备份会逐库创建快照。任一快照或传输失败时，命令都会中止，保留旧备份。如果需要两个数据库对应同一时刻，请先停止所有写入进程再备份。
 
 恢复前先核对归档和校验和，并另外保存当前数据与配置。执行 `./deploy.sh --restore /path/to/backup.tar.gz` 时，将示例路径替换为实际归档路径。如需先放回 YAML 配置，请加上 `--no-restart`，恢复配置后再启动服务。`--data-only` 只用于服务已停止时；它会检查 Docker 中是否还有写入进程，即使复制失败也不会启停服务。确认配置及设备访问正常后再清理旧副本。
 

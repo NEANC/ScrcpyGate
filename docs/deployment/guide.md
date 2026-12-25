@@ -250,18 +250,18 @@ installer-managed bridge deployment.
 ### Backups and recovery
 
 > [!IMPORTANT]
-> Save **`.env` and `data/config.yaml` separately** if present. The current backup
-> archive omits both files. A restore replaces the data directory and can remove
-> a YAML configuration stored there. Keep a separate copy outside that directory.
+> Save **`.env`, external secrets and any custom configuration files separately**.
+> Restoring an archive replaces the data directory. Check `MANIFEST` before restoring
+> an older archive. It may lack the YAML file, pairing keys or history.
 
-Keep the SQLite database and its matching `.alas-token-encryption-key` together.
-Protect backups like credentials and copy them off the deployment host. If an
-online snapshot or transfer fails, the command exits without publishing an archive
-or pruning prior backups. Retry; if necessary stop the service, confirm no other
-process is writing to the database, then make a fresh backup. A file copy is for
-a stopped/absent service, not a substitute for a live SQLite snapshot. If devices
-were paired using the container's ADB server, back up `data/.android/` privately
-as well; the application archive does not include its pairing identity.
+The archive includes `webscrcpy.db` and, when present, `mirror-history.sqlite3`,
+`config.yaml`, `.alas-token-encryption-key`, GeoIP settings and the container's
+`.android/adbkey` and `.android/adbkey.pub`. Keep a private off-host copy of the
+archive. A host ADB server keeps its own identity outside this directory.
+
+Online backups snapshot each database separately. If a snapshot or transfer fails,
+the command leaves earlier backups intact. For a single point in time across both
+databases, stop all writers before running the backup.
 
 To restore, verify the archive and its checksum, preserve the current data and
 configuration, then run `./deploy.sh --restore /path/to/backup.tar.gz`. Use

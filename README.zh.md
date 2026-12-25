@@ -93,7 +93,7 @@ flowchart LR
 | 参与开发 | [本地运行](docs/deployment/guide.zh.md#本地开发) · [贡献指南](CONTRIBUTING.md) · [持续集成与发布](docs/deployment/ci-cd.zh.md) |
 
 > [!IMPORTANT]
-> 恢复会替换数据目录。当前备份归档不包含 `.env` 和 `data/config.yaml`，请事先将这两个文件另存到数据目录以外。
+> 恢复会替换数据目录。请另存 `.env` 和外部密钥。使用旧归档前请核对清单中是否包含 `config.yaml`、ADB 身份和投屏历史。
 
 ## 反馈与致谢
 

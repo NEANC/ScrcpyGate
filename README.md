@@ -113,7 +113,7 @@ the official scrcpy server on the next stream.
 | Contribute | [Local development](docs/deployment/guide.md#development-uvicorn) · [Contributing](CONTRIBUTING.md) · [CI and releases](docs/deployment/ci-cd.md) |
 
 > [!IMPORTANT]
-> Restoring a backup replaces the data directory. Keep separate copies of `.env` and `data/config.yaml` outside that directory. The current backup archive omits both files.
+> Restoring a backup replaces the data directory. Keep `.env` and external secrets separately. Check the archive manifest for `config.yaml`, ADB identity and mirror history before restoring older backups.
 
 ## Support and credits
 

@@ -378,7 +378,7 @@ SCRCPYGATE_UPDATE_IMAGE，避免更新通道被猜测。源码安装必须显式
 
 备份与恢复:
   ./deploy.sh --backup [路径|目录] [--keep N]
-      备份数据目录（在线 SQLite 快照 + ALAS 密钥 + 清单 + 校验和）；
+      备份主库和投屏历史、config.yaml、密钥与 ADB 身份，附清单和校验和。
       --keep N 只保留最近 N 份（默认值可用 SCRCPYGATE_BACKUP_KEEP 设置）
   ./deploy.sh --list-backups        列出备份与恢复前归档（含类别与创建时间）
   ./deploy.sh --restore <归档> [--yes] [--no-restart] [--data-only]
@@ -4007,7 +4007,9 @@ export_running_sqlite() {
   # （此前 `destination` 就踩过：调用方刚算好的归档路径被这里冲掉，tar 于是写错了目标）。
   sqlite_export_target=$1
   sqlite_container_path="/tmp/.scrcpygate-backup-$$.db"
-  if ! docker exec scrcpygate python -c "import sqlite3, sys; source = sqlite3.connect('file:/app/data/webscrcpy.db?mode=ro', uri=True); target = sqlite3.connect(sys.argv[1]); source.backup(target); target.close(); source.close()" "$sqlite_container_path" >/dev/null 2>&1 ||
+  sqlite_source_name=${sqlite_export_target##*/}
+  case "$sqlite_source_name" in webscrcpy.db|mirror-history.sqlite3) : ;; *) return 1 ;; esac
+  if ! docker exec scrcpygate python -c "import sqlite3, sys; source = sqlite3.connect('file:/app/data/' + sys.argv[2] + '?mode=ro', uri=True); target = sqlite3.connect(sys.argv[1]); source.backup(target); target.close(); source.close()" "$sqlite_container_path" "$sqlite_source_name" >/dev/null 2>&1 ||
      ! docker cp "scrcpygate:$sqlite_container_path" "$sqlite_export_target" >/dev/null 2>&1; then
     docker exec scrcpygate rm -f "$sqlite_container_path" >/dev/null 2>&1 || true
     return 1
@@ -4039,46 +4041,46 @@ create_backup_archive() {
   if [ "$bk_kind" != pre-restore ]; then
     case "$bk_state" in
       running)
-        export_running_sqlite "$bk_staging/data/webscrcpy.db" && [ -s "$bk_staging/data/webscrcpy.db" ] ||
-          die "无法取得一致的在线数据库快照；未创建归档、未清理旧备份。请重试或先停服再备份"
         bk_sqlite_mode="online-backup"
         ;;
       absent|created|exited|dead) : ;;
       *) die "容器状态不稳定，拒绝直接复制数据库；请确认服务已停止再备份" ;;
     esac
   fi
-  if [ "$bk_sqlite_mode" = file-copy ]; then
-    [ -f "$bk_source_dir/webscrcpy.db" ] || die "未找到数据库文件: $bk_source_dir/webscrcpy.db"
-    cp -p "$bk_source_dir/webscrcpy.db" "$bk_staging/data/webscrcpy.db" || die "无法复制数据库文件"
-    for bk_sidecar in webscrcpy.db-wal webscrcpy.db-shm; do
-      if [ -f "$bk_source_dir/$bk_sidecar" ]; then
-        cp -p "$bk_source_dir/$bk_sidecar" "$bk_staging/data/$bk_sidecar" || die "无法复制 $bk_sidecar"
-      fi
-    done
-  fi
+  for bk_db in webscrcpy.db mirror-history.sqlite3; do
+    [ ! -L "$bk_source_dir/$bk_db" ] || die "数据库不能是符号链接: $bk_db"
+    if [ "$bk_db" = mirror-history.sqlite3 ] && [ ! -e "$bk_source_dir/$bk_db" ]; then
+      continue
+    fi
+    [ -f "$bk_source_dir/$bk_db" ] || die "未找到数据库文件: $bk_source_dir/$bk_db"
+    if [ "$bk_sqlite_mode" = online-backup ]; then
+      export_running_sqlite "$bk_staging/data/$bk_db" && [ -s "$bk_staging/data/$bk_db" ] ||
+        die "无法取得 $bk_db 的在线快照；未创建归档、未清理旧备份。请重试或先停服再备份"
+    else
+      for bk_file in "$bk_db" "$bk_db-wal" "$bk_db-shm"; do
+        [ ! -L "$bk_source_dir/$bk_file" ] || die "数据库文件不能是符号链接: $bk_file"
+        if [ -f "$bk_source_dir/$bk_file" ]; then
+          cp -p "$bk_source_dir/$bk_file" "$bk_staging/data/$bk_file" || die "无法复制 $bk_file"
+        fi
+      done
+    fi
+  done
 
-  # Back up write-only GeoIP credentials with the private data, never with source releases.
-  if [ -L "$bk_source_dir/.geo-downloads.json" ]; then
-    die "地域下载配置不能是符号链接"
-  fi
-  if [ -f "$bk_source_dir/.geo-downloads.json" ]; then
-    cp -p "$bk_source_dir/.geo-downloads.json" "$bk_staging/data/.geo-downloads.json" || die "无法复制地域下载配置"
-    chmod 600 "$bk_staging/data/.geo-downloads.json" || die "无法保护地域下载配置备份"
-  fi
-  if [ -L "$bk_source_dir/.geo-credentials.json" ]; then
-    die "地域下载凭据不能是符号链接"
-  fi
-  if [ -f "$bk_source_dir/.geo-credentials.json" ]; then
-    cp -p "$bk_source_dir/.geo-credentials.json" "$bk_staging/data/.geo-credentials.json" || die "无法复制地域下载凭据"
-    chmod 600 "$bk_staging/data/.geo-credentials.json" || die "无法保护地域下载凭据备份"
-  fi
-
+  # Use an explicit list so unrelated Android files and operator .env files stay private.
+  [ ! -L "$bk_source_dir/.android" ] || die "ADB 目录不能是符号链接"
+  bk_private="config.yaml .android/adbkey .android/adbkey.pub .alas-token-encryption-key .geo-credentials.json .geo-downloads.json"
   bk_key_included=false
-  if [ -f "$bk_source_dir/.alas-token-encryption-key" ]; then
-    cp -p "$bk_source_dir/.alas-token-encryption-key" "$bk_staging/data/.alas-token-encryption-key" || die "无法复制 ALAS 令牌密钥"
-    chmod 600 "$bk_staging/data/.alas-token-encryption-key" 2>/dev/null || true
-    bk_key_included=true
-  fi
+  for bk_file in $bk_private; do
+    [ ! -L "$bk_source_dir/$bk_file" ] || die "备份文件不能是符号链接: $bk_file"
+    [ -e "$bk_source_dir/$bk_file" ] || continue
+    [ -f "$bk_source_dir/$bk_file" ] || die "备份路径不是普通文件: $bk_file"
+    case "$bk_file" in
+      .android/*) mkdir -p "$bk_staging/data/.android" && chmod 700 "$bk_staging/data/.android" || die "无法创建 ADB 备份目录" ;;
+      .alas-token-encryption-key) bk_key_included=true ;;
+    esac
+    cp -p "$bk_source_dir/$bk_file" "$bk_staging/data/$bk_file" &&
+      chmod 600 "$bk_staging/data/$bk_file" || die "无法备份 $bk_file"
+  done
 
   {
     printf 'format=scrcpygate-backup\n'
@@ -4090,7 +4092,9 @@ create_backup_archive() {
     printf 'sqlite_mode=%s\n' "$bk_sqlite_mode"
     printf 'data_dir_name=%s\n' "$(basename -- "$bk_source_dir")"
     printf 'alas_key_included=%s\n' "$bk_key_included"
-    for bk_name in webscrcpy.db webscrcpy.db-wal webscrcpy.db-shm .alas-token-encryption-key .geo-credentials.json .geo-downloads.json; do
+    for bk_name in webscrcpy.db webscrcpy.db-wal webscrcpy.db-shm \
+      mirror-history.sqlite3 mirror-history.sqlite3-wal mirror-history.sqlite3-shm \
+      $bk_private; do
       if [ -f "$bk_staging/data/$bk_name" ]; then
         bk_file_bytes=$(wc -c < "$bk_staging/data/$bk_name" | tr -d ' ')
         bk_file_sha=$(sha256_of "$bk_staging/data/$bk_name" || printf 'unavailable')

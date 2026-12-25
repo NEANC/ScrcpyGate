@@ -29,10 +29,10 @@ elif args[0] == 'inspect':
 elif args[0] == 'exec': pass
 elif args[0] == 'cp':
     dest = Path(args[-1])
-    if os.environ.get('PARTIAL_COPY'):
+    if os.environ.get('PARTIAL_COPY') or os.environ.get('FAIL_DB') == dest.name:
         dest.write_bytes(b'partial')
         sys.exit(1)
-    shutil.copyfile(root / 'data/webscrcpy.db', dest)
+    shutil.copyfile(root / 'data' / dest.name, dest)
 else: sys.exit(1)
 """
 
@@ -84,6 +84,34 @@ class BackupSnapshotTests(unittest.TestCase):
                 with sqlite3.connect(output) as conn:
                     self.assertEqual(conn.execute("select value from snapshot").fetchone()[0], "usable")
                 self.target.unlink()
+
+    def test_history_and_adb_identity_are_an_all_or_nothing_snapshot(self):
+        """Keep both databases and only the two ADB identity files in each archive."""
+        data = self.dir / "data"
+        history = "mirror-history.sqlite3"
+        (data / history).write_bytes((data / "webscrcpy.db").read_bytes())
+        (data / "config.yaml").write_text("service: {}")
+        (data / ".android").mkdir()
+        for name in ("adbkey", "adbkey.pub", "other"):
+            (data / ".android" / name).write_text(name)
+        self.assertNotEqual(self.backup(FAIL_DB=history).returncode, 0)
+        self.assertFalse(self.target.exists())
+        self.assertTrue(self.old.exists())
+        for state in ("running", "exited"):
+            result = self.backup(CONTAINER_STATE=state)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            with tarfile.open(self.target) as archive:
+                manifest = archive.extractfile("./MANIFEST").read().decode()
+                for name in (history, "config.yaml", ".android/adbkey", ".android/adbkey.pub"):
+                    self.assertIn(f"file={name} bytes=", manifest)
+                    self.assertEqual(archive.extractfile("./data/" + name).read(), (data / name).read_bytes())
+                self.assertNotIn("./data/.android/other", archive.getnames())
+                self.assertEqual(archive.getmember("./data/.android/adbkey").mode & 0o077, 0)
+            self.target.unlink()
+        (data / ".android/adbkey").unlink()
+        (data / ".android/adbkey").symlink_to(data / ".android/other")
+        self.assertNotEqual(self.backup().returncode, 0)
+        self.assertFalse(self.target.exists())
 
     def test_indeterminate_or_mismatched_running_container_fails_closed(self):
         for env in ({"CONTAINER_STATE": "restarting"}, {"STATE_CHECK_FAIL": "1"}, {"WRONG_MOUNT": "1"}):
