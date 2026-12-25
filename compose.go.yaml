@@ -1,0 +1,47 @@
+# Start one isolated preview with docker compose -f compose.go.yaml up --build -d bridge
+name: scrcpygate-go-preview
+
+x-preview: &preview
+  image: sg-go-preview:local
+  build:
+    context: .
+    target: go-preview
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  environment: &settings
+    WEB_SCRCPY_INTERNAL_PORT: "15000"
+    PUBLIC_BASE_URL: http://127.0.0.1:15000
+    SG_RTC_UDP_PORT: "15001"
+    ADB_AUTOCONNECT: "false"
+    GEO_UPDATE_ENABLED: "false"
+    INITIAL_ADMIN_PASSWORD: ${SG_GO_PREVIEW_INITIAL_PASSWORD:-}
+
+services:
+  bridge:
+    <<: *preview
+    profiles: [bridge]
+    ports:
+      - "127.0.0.1:15000:15000"
+      - "127.0.0.1:15001:15001/udp"
+    volumes: [bridge-data:/app/data]
+  host:
+    <<: *preview
+    profiles: [host]
+    network_mode: host
+    environment:
+      <<: *settings
+      WEB_SCRCPY_INTERNAL_BIND: 127.0.0.1
+    volumes: [host-data:/app/data]
+  ws:
+    <<: *preview
+    profiles: [ws]
+    ports: ["127.0.0.1:15000:15000"]
+    environment:
+      <<: *settings
+      SCRCPYGATE_WS_ONLY: "true"
+    volumes: [ws-data:/app/data]
+
+volumes:
+  bridge-data:
+  host-data:
+  ws-data:

@@ -12,6 +12,8 @@ on:
       - 'app/**'
       - 'tools/**'
       - 'Dockerfile'
+      - 'compose.go.yaml'
+      - 'deploy.sh'
       - '.github/workflows/Go-preview.yml'
 
 permissions:
@@ -70,16 +72,36 @@ jobs:
           persist-credentials: false
       - name: Build and exercise the isolated preview
         run: |
-          docker build --target go-preview -t sg-go-preview .
+          # Scope each disposable deployment to the selected preview profile on the CI runner.
+          compose() {
+            docker compose -p sg-go-ci --env-file /dev/null -f compose.go.yaml --profile "$mode" "$@"
+          }
+          mode=bridge
+          compose build bridge
           export PREVIEW_TEST_PASSWORD="$(openssl rand -hex 24)"
-          export INITIAL_ADMIN_PASSWORD="$PREVIEW_TEST_PASSWORD"
-          docker run -d --name preview --env INITIAL_ADMIN_PASSWORD -p 127.0.0.1:15000:5000 sg-go-preview
-          trap 'docker rm -f preview' EXIT
-          python3 -m tools.smoke_go --container-port 15000
-          docker exec preview python -c 'import os, onepush, workers.onepush.sender; assert os.geteuid() != 0'
-          docker exec preview /app/bin/scrcpygate healthcheck
-          docker exec preview python -m app.cli ban-list | python3 -c 'import json, sys; assert json.load(sys.stdin)["ok"]'
-          docker run --rm sg-go-preview python -m app.cli geo-status | python3 -c 'import json, sys; assert json.load(sys.stdin)["ok"]'
-          docker exec preview test -s /app/app/codec/codec-probe.jar
-          docker exec preview test -x /app/bin/sg-bridge
-          docker exec preview test -s /app/build/alas-runtime.zip
+          export SG_GO_PREVIEW_INITIAL_PASSWORD="$PREVIEW_TEST_PASSWORD"
+          for mode in bridge host ws; do
+            compose up -d --no-build --pull never --wait --wait-timeout 100 "$mode"
+            python3 -m tools.smoke_go --container-port 15000
+            compose exec -T "$mode" /app/bin/scrcpygate healthcheck
+            compose exec -T "$mode" python -m app.cli alas-token-status --check | python3 -c 'import json,sys; assert json.load(sys.stdin)["current_key_valid"]'
+            if [ "$mode" = bridge ]; then
+              compose exec -T bridge python -c 'import os, onepush, workers.onepush.sender; assert os.geteuid() != 0'
+              compose exec -T bridge test -s /app/app/codec/codec-probe.jar
+              compose exec -T bridge test -x /app/bin/sg-bridge
+              compose cp bridge:/app/build/alas-runtime.zip "$RUNNER_TEMP/alas-runtime.zip"
+            fi
+            compose stop "$mode"
+          done
+          docker run --rm sg-go-preview:local python -m app.cli geo-status | python3 -c 'import json, sys; assert json.load(sys.stdin)["ok"]'
+          python3 - "$RUNNER_TEMP/alas-runtime.zip" <<'PY'
+          import hashlib, json, pathlib, sys, zipfile
+          source = pathlib.Path("server/internal/alas/bundle")
+          with zipfile.ZipFile(sys.argv[1]) as bundle:
+              hashes = json.loads(bundle.read("manifest.json"))["sha256"]
+              assert set(bundle.namelist()) == set(hashes) | {"manifest.json"}
+              assert {"launcher.py", "overlay/sitecustomize.py", "overlay/scrcpygate_runtime.py"} <= hashes.keys()
+              for name, digest in hashes.items():
+                  data = bundle.read(name)
+                  assert hashlib.sha256(data).hexdigest() == digest and data == (source / name).read_bytes()
+          PY

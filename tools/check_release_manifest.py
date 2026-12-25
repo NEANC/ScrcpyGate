@@ -57,7 +57,7 @@ class ReleaseManifestChecks(unittest.TestCase):
         return {item["path"] for item in json.loads(self.output.read_text())["files"]}
 
     def test_lan_preset_and_build_tools_are_manifest_inputs(self):
-        self.assertTrue(LAN_INPUTS <= self.manifest_paths())
+        self.assertTrue((LAN_INPUTS | {"compose.go.yaml"}) <= self.manifest_paths())
 
     def test_clean_status_does_not_admit_ignored_files(self):
         (self.repo / "app/operator.local").write_text("synthetic local-only marker")

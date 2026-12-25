@@ -21,6 +21,7 @@ ROOT_FILES = (
     "THIRD_PARTY.md",
     "VERSION",
     "adb_manager.py",
+    "compose.go.yaml",
     "compose.host.yaml",
     "compose.unpublished.yaml",
     "compose.ws.yaml",
