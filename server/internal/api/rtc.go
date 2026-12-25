@@ -32,6 +32,7 @@ func (p *peer) bind(session *mirror.Session, requested bool, hello M) {
 	if !requested {
 		return
 	}
+	p.epoch = epoch
 	if stream == nil {
 		if reason != "" {
 			hello["rtc_fallback_reason"] = reason
@@ -39,7 +40,6 @@ func (p *peer) bind(session *mirror.Session, requested bool, hello M) {
 		return
 	}
 	p.stream = stream
-	p.epoch = epoch
 	hello["rtc"] = true
 	hello["rtc_epoch"] = epoch
 }
@@ -58,7 +58,31 @@ func (p *peer) release(session *mirror.Session, v *mirror.Viewer) {
 	if p.playing {
 		session.Playing(v, p.stream, false)
 	}
-	*p = peer{}
+	*p = peer{epoch: p.epoch}
+}
+
+// update advertises a new capture once, even if the preceding capture fell back to WebSocket.
+func (p *peer) update(session *mirror.Session, v *mirror.Viewer, send func(M) error) error {
+	_, epoch, _ := session.Bridge()
+	if p.epoch == epoch {
+		return nil
+	}
+	if p.stream != nil {
+		p.release(session, v)
+		if err := send(M{"type": "rtc_fallback", "rtc_epoch": p.epoch}); err != nil {
+			return err
+		}
+	}
+	ready := M{"type": "rtc_ready"}
+	p.bind(session, true, ready)
+	if p.stream != nil {
+		return send(ready)
+	}
+	if ready["rtc_fallback_reason"] != nil {
+		ready["type"] = "rtc_upstream_fallback"
+		return send(ready)
+	}
+	return nil
 }
 
 // current rejects old SDP and late TURN replies after a quality restart.
@@ -75,7 +99,6 @@ func (p *peer) finish(r peerResult, session *mirror.Session, v *mirror.Viewer) M
 	}
 	p.pending = nil
 	if !p.current(session) {
-		p.release(session, v)
 		return nil
 	}
 	if r.reason != "" {

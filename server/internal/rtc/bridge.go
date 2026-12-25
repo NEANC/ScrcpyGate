@@ -15,6 +15,25 @@ import (
 	"time"
 )
 
+type upstreamError string
+
+const (
+	ErrUpstreamVideo   upstreamError = "upstream_video"
+	errUpstreamICE     upstreamError = "upstream_ice"
+	errUpstreamTimeout upstreamError = "upstream_ice_timeout"
+)
+
+// Error identifies the failed upstream stage without exposing transport details.
+func (e upstreamError) Error() string { return string(e) }
+
+// FallbackReason only returns stable diagnostics understood by the browser.
+func FallbackReason(err error) string {
+	if code, ok := err.(upstreamError); ok {
+		return string(code)
+	}
+	return "upstream_prepare"
+}
+
 type Hub struct {
 	mu     sync.Mutex
 	active *pipe
@@ -142,7 +161,13 @@ func (s *Stream) offer(ctx context.Context, agent *pipe, sdp string) error {
 		return e
 	}
 	_, e = agent.wait(ctx, agent.events, "ice", 4*time.Second)
-	return e
+	if e == context.DeadlineExceeded {
+		return errUpstreamTimeout
+	}
+	if e != nil {
+		return errUpstreamICE
+	}
+	return nil
 }
 
 // Prepare installs only the helper for the device ABI, then launches the native agent over an ADB pipe.
@@ -204,7 +229,7 @@ func (s *Stream) Answer(ctx context.Context, peer, offer string, restart bool, t
 	} else {
 		m["lan"] = s.cfg.String("SG_RTC_LAN_IP", "")
 		m["public"] = s.cfg.String("SG_RTC_PUBLIC_HOST", "")
-		m["public_port"] = s.cfg.Int("SG_RTC_PUBLIC_PORT", 5001)
+		m["public_port"] = s.cfg.Int("SG_RTC_PUBLIC_PORT", s.cfg.Int("SG_RTC_UDP_PORT", 5001))
 	}
 	v, e := s.pipe.request(ctx, m, "answer", ttl)
 	if e != nil || v.Peer != peer || v.SDP == "" {

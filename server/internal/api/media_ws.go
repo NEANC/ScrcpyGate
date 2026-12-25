@@ -240,17 +240,8 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 					c.Close(code, reason)
 					return
 				}
-				if connection.stream != nil && !connection.current(session) {
-					old := connection.epoch
-					connection.release(session, v)
-					if send(M{"type": "rtc_fallback", "rtc_epoch": old}) != nil {
-						return
-					}
-					ready := M{"type": "rtc_ready"}
-					connection.bind(session, requested, ready)
-					if connection.stream != nil && send(ready) != nil {
-						return
-					}
+				if requested && connection.update(session, v, send) != nil {
+					return
 				}
 				if token := session.Probe(v, now); token != "" {
 					if send(M{"type": "rate_probe", "token": token}) != nil {

@@ -158,8 +158,12 @@ func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d 
 	var src *Source
 	var e error
 	attempt := hub != nil && version == "5.1" && o.Mode == "raw" && rtc.Enabled(c, d.Address)
+	fallback := ""
 	if attempt {
 		src, e = startADB(ctx, c, root, adb, d, version, name, mode, o, hub)
+		if e != nil {
+			fallback = rtc.FallbackReason(e)
+		}
 	}
 	if src == nil && ctx.Err() == nil {
 		src, e = startADB(ctx, c, root, adb, d, version, name, mode, o, nil)
@@ -173,9 +177,7 @@ func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d 
 	}
 	if e == nil {
 		src.rate = rate
-		if attempt && src.RTC == nil {
-			src.Fallback = "upstream_prepare"
-		}
+		src.Fallback = fallback
 	}
 	return src, e
 }
@@ -255,7 +257,7 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 	defer done()
 	if stream != nil {
 		if e = stream.Connected(handshake); e != nil {
-			return nil, e
+			return nil, rtc.ErrUpstreamVideo
 		}
 		video = stream.Video
 	} else if video, e = dialForward(handshake, port, true); e != nil {

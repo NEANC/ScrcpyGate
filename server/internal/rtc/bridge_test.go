@@ -2,7 +2,10 @@ package rtc
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -115,5 +118,45 @@ func TestDevicePreference(t *testing.T) {
 	t.Setenv("SCRCPYGATE_WS_ONLY", "true")
 	if Enabled(c, "serial") {
 		t.Fatal("forced websocket")
+	}
+}
+
+// TestBridgeOptions checks the non-default port written to the gateway and safe browser diagnostics.
+func TestBridgeOptions(t *testing.T) {
+	t.Setenv("SG_RTC_UDP_PORT", "15552")
+	t.Setenv("SG_RTC_PUBLIC_PORT", "")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range []int{15552, 16985} {
+		if port != 15552 {
+			t.Setenv("SG_RTC_PUBLIC_PORT", strconv.Itoa(port))
+		}
+		in, out := io.Pipe()
+		p := &pipe{stdin: out, done: make(chan struct{}), pending: map[string]chan event{}}
+		s := &Stream{cfg: cfg, pipe: p, id: "fake"}
+		go func() {
+			defer in.Close()
+			var m Message
+			if json.NewDecoder(in).Decode(&m) != nil {
+				return
+			}
+			if m["public_port"] != float64(port) {
+				t.Error("unexpected mapped port", m["public_port"])
+			}
+			p.mu.Lock()
+			p.pending[m["id"].(string)] <- event{Type: "answer", Peer: "watch", SDP: "ok"}
+			p.mu.Unlock()
+		}()
+		if _, err := s.Answer(t.Context(), "watch", "test", false, nil); err != nil {
+			t.Fatal(err)
+		}
+		out.Close()
+	}
+	for err, want := range map[error]string{errors.New("private device detail"): "upstream_prepare", ErrUpstreamVideo: "upstream_video", errUpstreamICE: "upstream_ice", errUpstreamTimeout: "upstream_ice_timeout"} {
+		if got := FallbackReason(err); got != want {
+			t.Fatal(got)
+		}
 	}
 }
