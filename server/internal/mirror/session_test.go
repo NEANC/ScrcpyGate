@@ -12,6 +12,48 @@ import (
 	"time"
 )
 
+// TestStartWarmup checks that a late first frame stays usable and an invalid stream releases its reservation.
+func TestStartWarmup(t *testing.T) {
+	t.Setenv("SCRCPY_STREAM_START_RESPONSE_TIMEOUT", "0.25")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out net.Conn
+	bad := false
+	m := NewManager(cfg, func(_ context.Context, _ device.Device, o Options) (*Source, error) {
+		in, peer := net.Pipe()
+		out = peer
+		if bad {
+			go peer.Write(make([]byte, 12))
+		}
+		return &Source{Video: in, Version: "3.1", Options: o, Close: func() { in.Close(); peer.Close() }}, nil
+	})
+	defer m.Close()
+	d := device.Device{ID: "test", Address: "usb", Enabled: true}
+	start := time.Now()
+	token, err := m.Start(d, Options{Mode: "raw"}, "admin")
+	s := m.Session(d.ID)
+	if err != nil || token == "" || time.Since(start) < 200*time.Millisecond || s.Snapshot("public")["stream_health"] != "warming" {
+		t.Fatal("failed warm-up", err)
+	}
+	if _, err = out.Write(streamFixture("3.1", "raw")); err != nil {
+		t.Fatal(err)
+	}
+	if s.Snapshot("public")["stream_health"] != "healthy" {
+		t.Fatal("late IDR ignored")
+	}
+	s.Stop()
+	bad = true
+	if token, err = m.Start(d, Options{Mode: "raw"}, "admin"); err == nil || token != "" || s.Running() {
+		t.Fatal("invalid stream returned a usable reservation")
+	}
+	snap := s.Snapshot("public")
+	if snap["parse_failures"] != 1 || snap["last_error"] == "" {
+		t.Fatal(snap)
+	}
+}
+
 // TestSharedCapture exercises parallel starts, reservations, stale token rejection and isolated queue recovery.
 func TestSharedCapture(t *testing.T) {
 	t.Setenv("VIDEO_QUEUE_MAXSIZE", "3")

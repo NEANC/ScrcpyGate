@@ -195,7 +195,8 @@ func (s *Server) videoStatus(w http.ResponseWriter, r *http.Request) {
 	mode, health := "none", "idle"
 	var started, lastKey, queued int64
 	var drops uint64
-	var frames, peak, running int
+	var frames, peak, running, parseFailures, discarded, resyncs int
+	var messages []string
 	var generation, sequence uint32
 	for _, d := range rows {
 		session := s.mirrors.Session(d["real_device_id"].(string))
@@ -205,6 +206,12 @@ func (s *Server) videoStatus(w http.ResponseWriter, r *http.Request) {
 		snap := session.Snapshot(d["public_id"].(string))
 		snap["mode"], snap["health"], snap["queue_bytes"], snap["drops"] = snap["stream_mode"], snap["stream_health"], snap["client_queue_bytes"], snap["client_drops"]
 		devices = append(devices, snap)
+		if msg, _ := snap["last_error"].(string); msg != "" && len(messages) < 5 {
+			messages = append(messages, fmt.Sprintf("%s: %s", d["public_id"], msg))
+		}
+		parseFailures += snap["parse_failures"].(int)
+		discarded += snap["discarded_frames"].(int)
+		resyncs += snap["resync_count"].(int)
 		if snap["running"] != true {
 			continue
 		}
@@ -241,6 +248,16 @@ func (s *Server) videoStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	status := M{"status": health, "ok": health == "healthy", "mode": mode, "clientCount": len(clients), "queueFrames": frames, "queueBytes": float64(queued) / 1024, "queueState": state, "droppedFrames": drops, "cachePeak": float64(peak) / 1024, "generation": generation, "frameSequence": sequence, "message": fmt.Sprintf("%d 路视频流运行中", running), "uptime": 0, "keyframeAge": nil}
+	status["parseFailures"], status["discardedFrames"], status["resyncCount"] = parseFailures, discarded, resyncs
+	text := strings.Join(messages, "；")
+	status["error"], status["errorDetail"], status["recoveryDetail"] = text, text, "指标来自当前运行会话"
+	status["recovery"] = "恢复中"
+	if health == "healthy" {
+		status["recovery"] = "无需恢复"
+	}
+	if running == 0 {
+		status["message"], status["recovery"] = "暂无视频流", "等待视频流"
+	}
 	if started > 0 {
 		status["uptime"] = max(0, now-started)
 	}

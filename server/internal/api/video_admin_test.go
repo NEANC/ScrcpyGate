@@ -27,6 +27,9 @@ func TestRuntimeEditor(t *testing.T) {
 		}
 	}
 	a, b := load("quality"), load("site")
+	if len(b["diagnostics"].([]any)) < 4 || len(a["diagnostics"].([]any)) != 0 {
+		t.Fatal("site deployment diagnostics")
+	}
 	save(a, M{"VIDEO_QUEUE_MAXSIZE": 8, "VIDEO_QUEUE_SOFT_LIMIT": 9}, 422)
 	save(b, M{"SG_RTC_ENABLED": true}, 422)
 	save(a, M{"max_mbps": 2.5}, 200)
@@ -57,7 +60,10 @@ func TestPresetEditor(t *testing.T) {
 	op("POST", "presets/balanced/reset", "{}", 200)
 	op("DELETE", "presets/"+id, "", 200)
 	op("DELETE", "presets/"+id, "", 404)
-	op("GET", "status", "", 200)
+	status := op("GET", "status", "", 200)["status"].(M)
+	if status["recovery"] != "等待视频流" || status["parseFailures"] != float64(0) || status["error"] != "" {
+		t.Fatal(status)
+	}
 	if op("POST", "restart", "{}", 200)["ok"] != true {
 		t.Fatal("restart")
 	}

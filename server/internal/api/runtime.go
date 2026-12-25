@@ -7,8 +7,34 @@ import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/rtc"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"slices"
+	"strconv"
+	"strings"
 )
+
+// deploymentDiagnostics shows the effective transport policy without exposing proxy addresses.
+func (s *Server) deploymentDiagnostics() [][]string {
+	scheme, nets := "—", "—"
+	if u, e := url.Parse(s.cfg.String("PUBLIC_BASE_URL", "")); e == nil && u.Scheme != "" {
+		scheme = strings.ToUpper(u.Scheme)
+	}
+	proxy := s.cfg.Bool("TRUST_PROXY", false)
+	if proxy {
+		count := 0
+		for _, entry := range strings.Split(s.cfg.String("TRUSTED_PROXY_IPS", "127.0.0.1,::1"), ",") {
+			v := strings.TrimSpace(entry)
+			_, ipErr := netip.ParseAddr(v)
+			if _, err := netip.ParsePrefix(v); ipErr == nil || err == nil {
+				count++
+			}
+		}
+		nets = strconv.Itoa(count)
+	}
+	toggle := map[bool]string{true: "ON", false: "OFF"}
+	return [][]string{{"PUBLIC_BASE_URL", scheme}, {"SESSION_COOKIE_SECURE", toggle[s.cookie == "__Host-wsid"]}, {"TRUST_PROXY", toggle[proxy]}, {"TRUSTED_PROXY_IPS", nets}}
+}
 
 // runtimePage binds an edit to its device and page while allowing other pages to change.
 func runtimePage(area, id, raw string, values M, fields map[string]config.Field) (M, string) {
@@ -135,6 +161,9 @@ func (s *Server) runtimeEditor(w http.ResponseWriter, r *http.Request) {
 		selected, revision = runtimePage(area, id, raw, values, fields)
 	}
 	out := M{"fields": list, "values": selected, "revision": revision, "diagnostics": []M{}}
+	if id == "" && (area == "" || area == "site") {
+		out["diagnostics"] = s.deploymentDiagnostics()
+	}
 	if area != "" {
 		out["area"] = area
 	}

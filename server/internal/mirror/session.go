@@ -49,6 +49,12 @@ type Session struct {
 	last                 Frame
 	total                uint64
 	lastKey              int64
+	firstFrame           chan struct{}
+	warmUntil            time.Time
+	lastError            string
+	parseFailures        int
+	discarded            int
+	resyncs              int
 	peak                 int
 }
 type Viewer struct {
@@ -142,8 +148,24 @@ func (m *Manager) Start(d device.Device, o Options, user string) (string, error)
 		}
 	}
 	token := storage.Token(24)
-	s.pending[token] = reservation{user, time.Now().Add(time.Duration(max(1, m.cfg.Int("MIRROR_VIEWER_RESERVATION_TTL", 15))) * time.Second)}
+	ttl := time.Duration(max(1, m.cfg.Int("MIRROR_VIEWER_RESERVATION_TTL", 15))) * time.Second
+	wait := max(0, time.Until(s.warmUntil))
+	s.pending[token] = reservation{user, time.Now().Add(ttl + wait)}
 	s.idle = time.Time{}
+	if ready := s.firstFrame; ready != nil && wait > 0 {
+		// The reader needs this lock to publish the first IDR or report an early failure.
+		s.mu.Unlock()
+		select {
+		case <-ready:
+		case <-time.After(wait):
+		case <-m.ctx.Done():
+		}
+		s.mu.Lock()
+		if _, ok := s.pending[token]; !ok || m.ctx.Err() != nil {
+			return "", unavailable
+		}
+		s.pending[token] = reservation{user, time.Now().Add(ttl)}
+	}
 	return token, nil
 }
 
@@ -170,18 +192,41 @@ func (s *Session) launch(d device.Device, o Options) error {
 	s.options = o
 	s.epoch++
 	s.started = time.Now()
+	s.lastError, s.parseFailures, s.discarded, s.resyncs = "", 0, 0, 0
+	s.warmUntil = s.started
+	// RTC negotiation needs the browser to receive its reservation first.
+	if src.RTC == nil && o.Mode != "legacy" {
+		bound := min(30.0, max(0.25, m.cfg.Float("SCRCPY_STREAM_HEALTH_TIMEOUT", 5)))
+		wait := min(bound, max(0.25, m.cfg.Float("SCRCPY_STREAM_START_RESPONSE_TIMEOUT", 0.5)))
+		s.warmUntil = s.started.Add(time.Duration(wait * float64(time.Second)))
+		s.firstFrame = make(chan struct{})
+	}
 	if src.rate != nil {
 		m.readers.Go(func() { s.monitorRate(src) })
 	}
 	m.readers.Go(func() {
-		ReadStream(src.Video, src.Version, src.Options.Mode, func(f Frame) { s.publish(src, f) })
+		err := ReadStream(src.Video, src.Version, src.Options.Mode, func(f Frame) { s.publish(src, f) })
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if s.source == src {
+			s.lastError = "视频连接已断开"
+			if errors.Is(err, invalidStream) {
+				s.parseFailures++
+				s.discarded++
+				s.lastError = "视频数据格式无效"
+			}
 			s.stopLocked()
 		}
 	})
 	return nil
+}
+
+// signalStartup releases all callers waiting on this capture generation.
+func (s *Session) signalStartup() {
+	if s.firstFrame != nil {
+		close(s.firstFrame)
+		s.firstFrame = nil
+	}
 }
 
 // stopLocked invalidates the old source before allowing another launch.
@@ -193,6 +238,7 @@ func (s *Session) closeSource(restart bool) {
 		return
 	}
 	src := s.source
+	s.signalStartup()
 	s.source = nil
 	if src.rate != nil {
 		close(src.rate.done)
@@ -539,7 +585,15 @@ func (s *Session) publish(src *Source, f Frame) {
 			s.legacyPPS = data
 		}
 	}
+	if !f.Legacy && !f.Key && s.lastKey == 0 {
+		s.discarded++
+		return
+	}
 	if f.Key {
+		s.signalStartup()
+		if s.lastKey != 0 && f.Reset {
+			s.resyncs++
+		}
 		s.lastKey = start.Unix()
 		s.cache = nil
 		s.cached = 0
@@ -647,11 +701,13 @@ func (s *Session) Snapshot(public string) M {
 	health := "stopped"
 	if s.source != nil {
 		health = "starting"
-		if s.last.Generation != 0 {
+		if s.lastKey != 0 {
 			health = "healthy"
+		} else if s.firstFrame != nil && !time.Now().Before(s.warmUntil) {
+			health = "warming"
 		}
 	}
 	return M{"device_id": public, "running": s.source != nil, "clients": count, "viewer_count": count, "pending_viewers": len(s.pending), "client_drops": drops, "client_queue_bytes": queued,
-		"stream_mode": s.options.Mode, "stream_health": health, "video": actual, "video_options": actual, "frame_sequence": s.last.Seq, "config_generation": s.last.Generation,
+		"stream_mode": s.options.Mode, "stream_health": health, "last_error": s.lastError, "parse_failures": s.parseFailures, "discarded_frames": s.discarded, "resync_count": s.resyncs, "video": actual, "video_options": actual, "frame_sequence": s.last.Seq, "config_generation": s.last.Generation,
 		"last_keyframe_at": s.lastKey, "cache_peak_bytes": s.peak, "published_frame_count": s.last.Seq, "stream_started_at": s.started.Unix(), "epoch": s.epoch, "width": s.last.Width, "height": s.last.Height}
 }
