@@ -52,11 +52,23 @@ func (s *Source) Send(payload []byte) error {
 }
 
 // serverArgs builds only validated flags. Neither addresses nor user strings are embedded in Android shell code.
-func serverArgs(c *config.Config, version, jar, scid, encoder, mode, address string, o Options) []string {
+func serverArgs(c *config.Config, version, jar, scid, encoder, mode, address string, o Options, upstream, syncFrame bool) []string {
 	interval := max(1, c.Int("SCRCPY_I_FRAME_INTERVAL", 1))
 	options := fmt.Sprintf("i-frame-interval=%d", interval)
-	if address != "" && address == c.String("SCRCPY_RK_SHORT_GOP_TARGET", "") && version == "5.1" && encoder == "OMX.rk.video_encoder.avc" && o.Mode == "raw" && o.FPS == 30 && interval == 1 {
+	lowLatency := c.Bool("SCRCPY_LOW_LATENCY_ENCODER_HINTS", true)
+	raw := version == "5.1" && o.Mode == "raw"
+	rockchip := raw && address != "" && encoder == "OMX.rk.video_encoder.avc" && o.FPS == 30 && interval == 1
+	if rockchip && address == c.String("SCRCPY_RK_SHORT_GOP_TARGET", "") {
 		options = "i-frame-interval:float=0.5,frame-rate=30"
+		// Only this calibrated uplink needs a one-frame margin at the capture cutoff.
+		if upstream {
+			o.FPS = 31
+		}
+	} else if upstream && raw && lowLatency && o.FPS > 0 && o.FPS < 60 {
+		if rockchip && !o.Auto && address == c.String("SCRCPY_RK_FIXED_GOP_TARGET", "") {
+			options = "i-frame-interval:float=1.04"
+		}
+		options += ",frame-rate=" + strconv.Itoa(o.FPS)
 	}
 	switch mode {
 	case "cbr":
@@ -64,14 +76,21 @@ func serverArgs(c *config.Config, version, jar, scid, encoder, mode, address str
 	case "vbr":
 		options += ",bitrate-mode=1"
 	}
-	if c.Bool("SCRCPY_LOW_LATENCY_ENCODER_HINTS", true) {
+	if lowLatency {
 		options += ",priority=0,latency=1"
 	}
 	level := strings.ToUpper(c.String("SCRCPY_SERVER_LOG_LEVEL", "VERBOSE"))
 	if !slices.Contains([]string{"VERBOSE", "DEBUG", "INFO", "WARN", "ERROR"}, level) {
 		level = "INFO"
 	}
-	args := []string{"shell", "CLASSPATH=" + jar, "app_process", "/", "com.genymobile.scrcpy.Server", version, "scid=" + scid, "tunnel_forward=true", "log_level=" + level, "video_bit_rate=" + strconv.Itoa(o.Bitrate), "video_codec=h264", "video_codec_options=" + options, "audio=false", "clipboard_autosync=false"}
+	args := []string{"shell"}
+	if upstream && syncFrame && lowLatency {
+		args = append(args, "SG_DISPLAY_THREAD=1")
+	}
+	args = append(args, "CLASSPATH="+jar, "app_process", "/", "com.genymobile.scrcpy.Server", version, "scid="+scid, "tunnel_forward=true", "log_level="+level, "video_bit_rate="+strconv.Itoa(o.Bitrate), "video_codec=h264", "video_codec_options="+options, "audio=false", "clipboard_autosync=false")
+	if upstream {
+		args = append(args, "power_on=false", "cleanup=false")
+	}
 	if encoder != "" {
 		args = append(args, "video_encoder="+encoder)
 	}
@@ -230,12 +249,9 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 		return nil, e
 	}
 	remove = cleanup
-	args := append([]string{"-s", d.Address}, serverArgs(c, version, remote, scid, encoder, mode, d.Address, o)...)
-	if stream != nil {
-		args = append(args, "power_on=false", "cleanup=false")
-	}
+	args := append([]string{"-s", d.Address}, serverArgs(c, version, remote, scid, encoder, mode, d.Address, o, stream != nil, syncFrame)...)
 	workers.Go(func() { defer cancel(); adb.Run(ctx, args...) })
-	handshake, done := context.WithTimeout(ctx, time.Duration(max(1, c.Int("SCRCPY_SOCKET_READY_TIMEOUT", 8)))*time.Second)
+	handshake, done := context.WithTimeout(ctx, time.Duration(max(1, c.Float("SCRCPY_SOCKET_READY_TIMEOUT", 8))*float64(time.Second)))
 	defer done()
 	if stream != nil {
 		if e = stream.Connected(handshake); e != nil {

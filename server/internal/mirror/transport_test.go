@@ -97,3 +97,49 @@ func TestTransport(t *testing.T) {
 		}
 	}
 }
+
+// TestEncoderHints keeps tested Rockchip workarounds scoped to the chosen transport and target.
+func TestEncoderHints(t *testing.T) {
+	t.Setenv("SCRCPY_RK_FIXED_GOP_TARGET", "demo")
+	t.Setenv("SCRCPY_RK_SHORT_GOP_TARGET", "")
+	t.Setenv("SCRCPY_LOW_LATENCY_ENCODER_HINTS", "true")
+	t.Setenv("SCRCPY_I_FRAME_INTERVAL", "1")
+	c, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := Options{Mode: "raw", FPS: 30, Bitrate: 3000000}
+	const rk = "OMX.rk.video_encoder.avc"
+	command := func(target, name string, rtc, sync bool) string {
+		return strings.Join(serverArgs(c, "5.1", "test.jar", "01234567", name, "auto", target, o, rtc, sync), " ")
+	}
+	fixed := command("demo", rk, true, true)
+	if !strings.Contains(fixed, "shell SG_DISPLAY_THREAD=1 CLASSPATH=") || !strings.Contains(fixed, "i-frame-interval:float=1.04,frame-rate=30,") || !strings.Contains(fixed, "max_fps=30") {
+		t.Fatal(fixed)
+	}
+	for _, cmd := range []string{command("peer", rk, true, true), command("demo", "", true, true), command("demo", rk, false, false)} {
+		if strings.Contains(cmd, "interval:float") {
+			t.Fatal(cmd)
+		}
+	}
+	o.Auto = true
+	if cmd := command("demo", rk, true, false); !strings.Contains(cmd, "i-frame-interval=1,frame-rate=30,") || strings.Contains(cmd, "SG_DISPLAY_THREAD") {
+		t.Fatal(cmd)
+	}
+	o.Auto = false
+	t.Setenv("SCRCPY_RK_SHORT_GOP_TARGET", "demo")
+	if short := command("demo", rk, true, true); !strings.Contains(short, "interval:float=0.5,frame-rate=30") || !strings.Contains(short, "max_fps=31") {
+		t.Fatal(short)
+	}
+	if fallback := command("demo", rk, false, false); !strings.Contains(fallback, "max_fps=30") || strings.Contains(fallback, "power_on=") {
+		t.Fatal(fallback)
+	}
+	o.FPS = 24
+	if cmd := command("demo", rk, true, false); !strings.Contains(cmd, "frame-rate=24") || strings.Contains(cmd, "interval:float") {
+		t.Fatal(cmd)
+	}
+	t.Setenv("SCRCPY_LOW_LATENCY_ENCODER_HINTS", "false")
+	if cmd := command("demo", rk, true, true); strings.Contains(cmd, "frame-rate=") || strings.Contains(cmd, "SG_DISPLAY_THREAD") {
+		t.Fatal(cmd)
+	}
+}
