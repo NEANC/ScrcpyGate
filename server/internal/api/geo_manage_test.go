@@ -41,8 +41,25 @@ func TestGeoPreferences(t *testing.T) {
 	request("PUT", "downloads", `{"source":"maxmind","editions":["GeoLite2-City"],"proxy_mode":"custom","proxy_url":"http://localhost:8000/path"}`, 400)
 	request("PUT", "downloads", `{"source":"maxmind","editions":["GeoLite2-Country"],"proxy_mode":"custom","proxy_url":"http://localhost:8000"}`, 200)
 	st := request("GET", "status", "", 200)
+	if st["credential_verification"] != "unverified" || st["next_due_ts"] != float64(0) || st["database"].(M)["size_bytes"] != float64(0) || st["progress"].(M)["downloaded_bytes"] != float64(0) {
+		t.Fatal("missing initial update state")
+	}
 	if st["download_settings"].(M)["proxy_url"] != "http://localhost:8000" || st["interval_hours"] != float64(4) {
 		t.Fatal("missing settings")
+	}
+	pair, _ := s.geoCredentials()
+	d, _ := s.geoDownloadSettings()
+	state := M{}
+	pair.recordVerification(state, d, "")
+	if err := s.saveGeoState(state); err != nil {
+		t.Fatal(err)
+	}
+	if request("GET", "status", "", 200)["credential_verification"] != "verified" {
+		t.Fatal("verified receipt")
+	}
+	request("PUT", "credentials", `{"account_id":"46","license_key":"updated-value"}`, 200)
+	if request("GET", "status", "", 200)["credential_verification"] != "unverified" {
+		t.Fatal("reused previous account status")
 	}
 	t.Setenv("GEO_ACCOUNT_ID", "1")
 	if request("GET", "status", "", 200)["license_key_present"] != false {

@@ -59,6 +59,17 @@ func TestGeoUpdater(t *testing.T) {
 	if code := fetch(); code != "" {
 		t.Fatal(code)
 	}
+	if s.geoBytes.Load() != int64(len(raw)) || s.geoSize.Load() != int64(len(raw)) {
+		t.Fatal("missing transfer progress")
+	}
+	limited := &http.Client{Transport: geoSourceStub(func(r *http.Request) *http.Response {
+		return &http.Response{StatusCode: 429, Body: http.NoBody, Request: r}
+	})}
+	state := M{}
+	_, code := geoGET(t.Context(), limited, geoRelease, geoPair{}, state)
+	if detail := state["last_http_error"].(M); code != "upstream_rate_limited" || len(detail) != 3 || detail["status"] != 429 || detail["endpoint"] != "github" {
+		t.Fatal("unexpected error details")
+	}
 	digest = strings.Repeat("0", 64)
 	if code := fetch(); code != "download_size_mismatch" {
 		t.Fatal("digest", code)

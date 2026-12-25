@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/audit"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 )
 
 const geoRelease = "https://api.github.com/repos/P3TERX/GeoLite.mmdb/releases/latest"
@@ -48,7 +49,7 @@ func geoClient(d geoDownloads) *http.Client {
 }
 
 // geoGET never reports upstream bodies, signed URLs, credentials or socket errors to callers.
-func geoGET(ctx context.Context, c *http.Client, addr string, pair geoPair) (io.ReadCloser, string) {
+func geoGET(ctx context.Context, c *http.Client, addr string, pair geoPair, state M) (*http.Response, string) {
 	req, e := http.NewRequestWithContext(ctx, "GET", addr, nil)
 	if e != nil {
 		return nil, "download_destination_rejected"
@@ -65,9 +66,16 @@ func geoGET(ctx context.Context, c *http.Client, addr string, pair geoPair) (io.
 		return nil, "network_error"
 	}
 	if res.StatusCode == 200 {
-		return res.Body, ""
+		return res, ""
 	}
 	res.Body.Close()
+	endpoint := "github"
+	if res.Request.URL.Host == "download.maxmind.com" {
+		endpoint = "maxmind"
+	} else if res.Request.URL.Host != req.URL.Host {
+		endpoint = "storage"
+	}
+	state["last_http_error"] = M{"status": res.StatusCode, "method": "GET", "endpoint": endpoint}
 	if res.StatusCode == 429 {
 		return nil, "upstream_rate_limited"
 	}
@@ -83,12 +91,12 @@ func geoGET(ctx context.Context, c *http.Client, addr string, pair geoPair) (io.
 }
 
 // geoAsset pins a single stable release by filename, exact URL, byte length and published checksum.
-func geoAsset(ctx context.Context, c *http.Client, edition string) (string, int64, string, string) {
-	stream, code := geoGET(ctx, c, geoRelease, geoPair{})
+func geoAsset(ctx context.Context, c *http.Client, edition string, state M) (string, int64, string, string) {
+	res, code := geoGET(ctx, c, geoRelease, geoPair{}, state)
 	if code != "" {
 		return "", 0, "", code
 	}
-	defer stream.Close()
+	defer res.Body.Close()
 	var r struct {
 		Tag               string `json:"tag_name"`
 		Draft, Prerelease bool
@@ -98,7 +106,7 @@ func geoAsset(ctx context.Context, c *http.Client, edition string) (string, int6
 			URL          string `json:"browser_download_url"`
 		}
 	}
-	raw, e := io.ReadAll(io.LimitReader(stream, 1<<20+1))
+	raw, e := io.ReadAll(io.LimitReader(res.Body, 1<<20+1))
 	const invalid = "release_metadata_invalid"
 	if e != nil || len(raw) > 1<<20 || json.Unmarshal(raw, &r) != nil || r.Draft || r.Prerelease || !releaseTag.MatchString(r.Tag) || r.Tag == "." || r.Tag == ".." {
 		return "", 0, "", invalid
@@ -126,18 +134,73 @@ func (s *Server) fetchGeo(ctx context.Context, c *http.Client, pair geoPair, sou
 	var size int64
 	addr := geoVendor + "/geoip/databases/" + edition + "/download?suffix=tar.gz"
 	if source == "github" {
-		addr, size, digest, code = geoAsset(ctx, c, edition)
+		addr, size, digest, code = geoAsset(ctx, c, edition, state)
 		if code != "" {
 			return code
 		}
 	}
-	stream, code := geoGET(ctx, c, addr, pair)
+	res, code := geoGET(ctx, c, addr, pair, state)
 	if code != "" {
 		return code
 	}
-	defer stream.Close()
-	_, code = s.installGeo(stream, edition, source, source == "maxmind", size, digest, state)
+	defer res.Body.Close()
+	s.geoSize.Store(max(size, res.ContentLength))
+	_, code = s.installGeo(io.TeeReader(res.Body, geoProgress{s}), edition, source, source == "maxmind", size, digest, state)
 	return code
+}
+
+type geoProgress struct{ server *Server }
+
+// Write counts bytes as the existing bounded installer consumes the response.
+func (p geoProgress) Write(data []byte) (int, error) {
+	p.server.geoBytes.Add(int64(len(data)))
+	p.server.geoUpdated.Store(time.Now().UnixMilli())
+	return len(data), nil
+}
+
+// recordVerification binds the result to the same account and editions as the Python updater.
+func (p geoPair) recordVerification(state M, d geoDownloads, code string) {
+	if d.Source != "maxmind" {
+		return
+	}
+	now := time.Now().Unix()
+	state["credential_fingerprint"] = storage.Digest(p.Account + "\x00" + p.License)
+	state["credential_edition"] = strings.Join(d.Editions, ",")
+	state["credential_checked_ts"], state["credential_verified_ts"] = now, 0
+	switch code {
+	case "":
+		state["credential_verification"], state["credential_verified_ts"] = "verified", now
+	case "license_rejected", "license_forbidden":
+		state["credential_verification"] = "rejected"
+	default:
+		state["credential_verification"] = "unavailable"
+	}
+}
+
+// verification filters persisted receipts, including when credentials have changed outside the app.
+func (p geoPair) verification(status, state M, d geoDownloads) {
+	status["credential_checked_ts"], status["credential_verified_ts"] = 0, 0
+	switch {
+	case d.Source == "github":
+		status["credential_verification"] = "not_required"
+	case p.Account == "" || p.License == "":
+		status["credential_verification"] = "unconfigured"
+	default:
+		status["credential_verification"] = "unverified"
+		if state["credential_fingerprint"] != storage.Digest(p.Account+"\x00"+p.License) || state["credential_edition"] != strings.Join(d.Editions, ",") {
+			return
+		}
+		switch state["credential_verification"] {
+		case "verified", "rejected", "unavailable":
+			status["credential_verification"] = state["credential_verification"]
+			status["credential_checked_ts"], status["credential_verified_ts"] = geoNumber(state, "credential_checked_ts"), geoNumber(state, "credential_verified_ts")
+		}
+	}
+}
+
+// geoJitter keeps the scheduler and admin readback on the same bounded delay.
+func (s *Server) geoJitter() int {
+	return min(86400, max(0, s.cfg.Int("GEO_UPDATE_JITTER_SECONDS", 1800)))
 }
 
 // geoNumber reads counters from old JSON as well as the active job.
@@ -205,12 +268,20 @@ func (s *Server) geoReadiness(state, creds M, d geoDownloads, code string) M {
 	case "completed", "unchanged":
 		stage, pct = "done", 100
 	}
-	status := M{"enabled": enabled, "can_update_now": code == "", "blocked_reason": code, "running": job == "running", "job_state": job, "attempts_today": attempts, "downloads_today": downloads, "retry_after_seconds": after, "min_manual_interval_seconds": 600, "retry_interval_seconds": 30, "max_downloads_per_day": 30, "last_error": last, "edition": "GeoLite2-City", "progress": M{"stage": stage, "percent": pct}, "events": []M{}, "download_base": geoVendor}
-	for _, name := range strings.Fields("last_attempt_ts last_success_ts last_download_ts last_error_ts database_epoch database_size_bytes") {
+	status := M{"enabled": enabled, "can_update_now": code == "", "blocked_reason": code, "running": job == "running", "job_state": job, "attempts_today": attempts, "downloads_today": downloads, "retry_after_seconds": after, "min_manual_interval_seconds": 600, "retry_interval_seconds": 30, "max_downloads_per_day": 30, "last_error": last, "edition": "GeoLite2-City", "progress": M{"stage": stage, "percent": pct, "downloaded_bytes": s.geoBytes.Load(), "total_bytes": s.geoSize.Load(), "updated_ts": float64(s.geoUpdated.Load()) / 1000}, "events": []M{}, "download_base": geoVendor}
+	for _, name := range strings.Fields("last_attempt_ts last_success_ts last_download_ts last_error_ts database_epoch database_size_bytes removed_old_databases") {
 		status[name] = geoNumber(state, name)
 	}
-	if enabled && len(d.Editions) > 0 {
-		status["next_due_ts"] = geoNumber(state, "last_success_ts") + int64(s.geoHours())*3600
+	status["jitter_seconds"], status["old_database_max_age_days"], status["next_due_ts"] = s.geoJitter(), 30, 0
+	status["last_http_error"] = M{}
+	if details, ok := state["last_http_error"].(M); ok {
+		n := geoNumber(details, "status")
+		if n >= 100 && n <= 599 && (details["method"] == "GET" || details["method"] == "HEAD") && (details["endpoint"] == "github" || details["endpoint"] == "maxmind" || details["endpoint"] == "storage") {
+			status["last_http_error"] = M{"status": n, "method": details["method"], "endpoint": details["endpoint"]}
+		}
+	}
+	if lastRun := max(geoNumber(state, "last_success_ts"), geoNumber(state, "last_attempt_ts")); enabled && len(d.Editions) > 0 && lastRun > 0 {
+		status["next_due_ts"] = lastRun + int64(s.geoHours())*3600
 	}
 	return status
 }
@@ -233,7 +304,7 @@ func (s *Server) beginGeo(actor, trigger string) (M, string) {
 		return nil, "updater_disabled"
 	}
 	now := time.Now().UTC()
-	maps.Copy(state, M{"last_attempt_ts": now.Unix(), "day": now.Format("2006-01-02"), "trigger": trigger, "attempts": geoNumber(status, "attempts_today") + 1, "downloads": geoNumber(status, "downloads_today"), "last_error": "", "job_state": "running", "retry_configuration_changed": false})
+	maps.Copy(state, M{"last_http_error": M{}, "last_attempt_ts": now.Unix(), "day": now.Format("2006-01-02"), "trigger": trigger, "attempts": geoNumber(status, "attempts_today") + 1, "downloads": geoNumber(status, "downloads_today"), "last_error": "", "job_state": "running", "retry_configuration_changed": false})
 	if s.saveGeoState(state) != nil {
 		s.live.pending.Done()
 		s.geoMu.Unlock()
@@ -256,6 +327,9 @@ func (s *Server) runGeo(actor string, d geoDownloads, pair geoPair, state M) {
 	defer c.CloseIdleConnections()
 	code := ""
 	for _, edition := range d.Editions {
+		s.geoBytes.Store(0)
+		s.geoSize.Store(0)
+		s.geoUpdated.Store(time.Now().UnixMilli())
 		state["downloads"] = geoNumber(state, "downloads") + 1
 		if s.saveGeoState(state) != nil {
 			code = "state_persist_failed"
@@ -266,6 +340,7 @@ func (s *Server) runGeo(actor string, d geoDownloads, pair geoPair, state M) {
 		}
 		state["last_download_ts"] = time.Now().Unix()
 	}
+	pair.recordVerification(state, d, code)
 	result := 200
 	if code == "" {
 		state["job_state"], state["last_success_ts"], state["last_error_ts"] = "completed", time.Now().Unix(), 0
@@ -304,7 +379,7 @@ func (s *Server) geoCheck(w http.ResponseWriter, r *http.Request) {
 
 // MonitorGeo avoids a startup download burst and rechecks a changed schedule once per minute.
 func (s *Server) MonitorGeo(ctx context.Context) {
-	jitter := min(86400, max(0, s.cfg.Int("GEO_UPDATE_JITTER_SECONDS", 1800)))
+	jitter := s.geoJitter()
 	timer := time.NewTimer(time.Duration(120+rand.IntN(jitter+1)) * time.Second)
 	defer timer.Stop()
 	for {

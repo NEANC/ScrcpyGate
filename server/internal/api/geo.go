@@ -22,7 +22,7 @@ func (s *Server) geoDirectory() string {
 // openGeo validates the selected MMDB type and build timestamp before using it for access decisions.
 func (s *Server) openGeo() (*maxmind.Reader, M) {
 	dir := s.geoDirectory()
-	meta := M{"directory": dir, "available": false, "error": "database_missing", "max_age_days": 30, "epoch": int64(0), "city_available": false}
+	meta := M{"file": "", "size_bytes": 0, "type": "", "modified_ts": 0, "built_ts": 0, "directory": dir, "available": false, "error": "database_missing", "max_age_days": 30, "epoch": int64(0), "city_available": false}
 	entries, _ := os.ReadDir(dir)
 	var latest os.FileInfo
 	for _, item := range entries {
@@ -196,7 +196,7 @@ func (s *Server) geoSafe(w http.ResponseWriter, ip string, changes map[string]st
 
 // geoRequest serves metadata and policy simulations without exposing updater credentials.
 func (s *Server) geoRequest(w http.ResponseWriter, r *http.Request) {
-	_, status := s.geoCredentials()
+	pair, status := s.geoCredentials()
 	present := status["license_key_present"]
 	if strings.HasSuffix(r.URL.Path, "/status") {
 		db, meta := s.openGeo()
@@ -208,6 +208,7 @@ func (s *Server) geoRequest(w http.ResponseWriter, r *http.Request) {
 		d, code := s.geoDownloadSettings()
 		state := s.geoStateRead()
 		maps.Copy(status, s.geoReadiness(state, status, d, code))
+		pair.verification(status, state, d)
 		maps.Copy(status, M{"interval_hours": s.geoHours(), "download_settings": d.summary(code, true), "database": meta, "policy": pub, "simulation_supported": true, "license_key_present": present, "max_allowed_countries": 250, "max_allow_cidrs": 64, "databases": s.geoInventory(meta, state), "upload_max_bytes": maxGeoUpload, "upload_archive_max_bytes": maxGeoArchive})
 		reply(w, 200, status)
 		return

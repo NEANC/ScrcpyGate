@@ -52,6 +52,9 @@ type Server struct {
 	geoCtx     context.Context
 	geoCancel  context.CancelFunc
 	geoRunning atomic.Bool
+	geoBytes   atomic.Int64
+	geoSize    atomic.Int64
+	geoUpdated atomic.Int64
 	gateway    gateway
 	rtcHub     rtc.Hub
 }
