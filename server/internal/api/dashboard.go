@@ -219,5 +219,14 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "audit unavailable")
 		return
 	}
-	reply(w, 200, M{"user": u.Public(), "devices": devices, "sessions": deviceSessions(devices), "active_sessions": viewers, "users": users, "alas": alas, "alerts": alerts, "attention": attention(users, devices, alas), "recent_activities": auditRows(activities), "logging_health": s.events.Health(), "updated_at": time.Now().Unix()})
+	for _, row := range activities {
+		row["action_label"], row["device_id"], row["device_name"] = row["action"], "", ""
+		for _, d := range devices {
+			if row["target_id"] == d["real_device_id"] || row["target_id"] == d["public_id"] {
+				row["device_id"], row["device_name"] = d["public_id"], d["name"]
+				break
+			}
+		}
+	}
+	reply(w, 200, M{"user": u.Public(), "devices": devices, "sessions": deviceSessions(devices), "active_sessions": viewers, "users": users, "alas": alas, "alerts": alerts, "attention": attention(users, devices, alas), "recent_activities": auditRows(activities), "logging_health": s.logs.health(), "updated_at": time.Now().Unix()})
 }

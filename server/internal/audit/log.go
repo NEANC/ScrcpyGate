@@ -3,6 +3,7 @@ package audit
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"log/slog"
@@ -113,13 +114,21 @@ func (l *Log) append(e Event) error {
 		outcome, severity = "denied", "warning"
 	}
 	id := storage.Token(18)
-	payload := map[string]any{"event_id": id, "ts": now, "username": e.User, "actor_role": e.Role, "action": e.Action, "target_type": "", "target_id": e.Target, "outcome": outcome, "reason": e.Reason, "severity": severity, "request_id": e.RequestID, "source_ip": e.IP, "user_agent": e.Agent, "detail": "", "metadata_json": "{}", "schema_version": 2, "dedupe_key": ""}
+	metadata := "{}"
+	if e.Method != "" {
+		b, err := json.Marshal(map[string]any{"http_method": e.Method, "http_status_code": e.Status})
+		if err != nil {
+			return err
+		}
+		metadata = string(b)
+	}
+	payload := map[string]any{"event_id": id, "ts": now, "username": e.User, "actor_role": e.Role, "action": e.Action, "target_type": "", "target_id": e.Target, "outcome": outcome, "reason": e.Reason, "severity": severity, "request_id": e.RequestID, "source_ip": e.IP, "user_agent": e.Agent, "detail": "", "metadata_json": metadata, "schema_version": 2, "dedupe_key": ""}
 	digest, err := eventHash(prev, payload)
 	if err != nil {
 		return err
 	}
-	result, err := tx.Exec(`INSERT INTO audit_log(event_id,ts,username,actor_role,action,target_id,outcome,reason,severity,request_id,source_ip,user_agent,schema_version,prev_hash,event_hash)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,2,?,?)`, id, now, e.User, e.Role, e.Action, e.Target, outcome, e.Reason, severity, e.RequestID, e.IP, e.Agent, prev, digest)
+	result, err := tx.Exec(`INSERT INTO audit_log(event_id,ts,username,actor_role,action,target_id,outcome,reason,severity,request_id,source_ip,user_agent,metadata_json,schema_version,prev_hash,event_hash)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,2,?,?)`, id, now, e.User, e.Role, e.Action, e.Target, outcome, e.Reason, severity, e.RequestID, e.IP, e.Agent, metadata, prev, digest)
 	if err != nil {
 		return err
 	}
@@ -131,7 +140,7 @@ func (l *Log) append(e Event) error {
 		return err
 	}
 	if severity == "warning" {
-		if _, err = tx.Exec("INSERT INTO audit_alerts(event_id,audit_id,ts,username,actor_role,action,target_id,outcome,reason,severity,request_id,source_ip) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", id, row, now, e.User, e.Role, e.Action, e.Target, outcome, e.Reason, severity, e.RequestID, e.IP); err != nil {
+		if _, err = tx.Exec("INSERT INTO audit_alerts(event_id,audit_id,ts,username,actor_role,action,target_id,outcome,reason,severity,request_id,source_ip,metadata_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", id, row, now, e.User, e.Role, e.Action, e.Target, outcome, e.Reason, severity, e.RequestID, e.IP, metadata); err != nil {
 			return err
 		}
 	}

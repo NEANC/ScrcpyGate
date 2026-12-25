@@ -9,7 +9,7 @@ import (
 
 // TestAccessAdministration checks self-ban confirmation, socket withdrawal and scoped export.
 func TestAccessAdministration(t *testing.T) {
-	s, _ := fixture(t)
+	s, db := fixture(t)
 	sid, k := adminSession(t, s)
 	op := func(method, path, data string, code int) M {
 		t.Helper()
@@ -41,6 +41,16 @@ func TestAccessAdministration(t *testing.T) {
 	result := op("GET", "access/summary?ban_state=active", "", 200)
 	if result["stats"].(M)["denied_ban"] != float64(1) || result["items"].([]any)[0].(M)["geo_lookup_status"] != "private" {
 		t.Fatal(result)
+	}
+	if stats := result["stats"].(M); stats["sampled"] != false || stats["dropped"] != float64(0) {
+		t.Fatal("unavailable sample details", stats)
+	}
+	if _, err := db.Exec(`INSERT INTO access_ip_summary(bucket_ts,source_ip,first_seen_ts,last_seen_ts,dropped) VALUES(unixepoch()/3600*3600,'',unixepoch(),unixepoch(),3)`); err != nil {
+		t.Fatal(err)
+	}
+	stats := op("GET", "access/summary", "", 200)["stats"].(M)
+	if stats["sampled"] != true || stats["dropped"] != nil || stats["dropped_in_overlapping_hours"] != float64(3) || stats["drop_count_scope"] != "overlapping_hours" {
+		t.Fatal("missing dropped requests", stats)
 	}
 	out := op("POST", "access/export", `{"source_ip":"192.0.2.23","format":"json"}`, 200)
 	raw, _ := json.Marshal(out)

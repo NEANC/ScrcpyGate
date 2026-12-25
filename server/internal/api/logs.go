@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,6 +25,8 @@ const logBase = "webscrcpy.log"
 type logFiles struct {
 	mu, exporting sync.Mutex
 	server        *Server
+	failed        map[string]int
+	writeError    bool
 }
 type logPart struct {
 	path, id string
@@ -82,7 +85,7 @@ func (l *logFiles) WithAttrs([]slog.Attr) slog.Handler { return l }
 func (l *logFiles) WithGroup(string) slog.Handler { return l }
 
 // Handle serializes append and rotation with the file snapshot operations.
-func (l *logFiles) Handle(_ context.Context, r slog.Record) error {
+func (l *logFiles) Handle(_ context.Context, r slog.Record) (err error) {
 	level := strings.ToLower(r.Level.String())
 	if level == "warn" {
 		level = "warning"
@@ -95,6 +98,15 @@ func (l *logFiles) Handle(_ context.Context, r slog.Record) error {
 	raw = append(raw, '\n')
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	defer func() {
+		l.writeError = err != nil
+		if err != nil {
+			if l.failed == nil {
+				l.failed = map[string]int{}
+			}
+			l.failed[level]++
+		}
+	}()
 	path := filepath.Join(l.server.db.Dir, logBase)
 	f, p, e := checkedLog(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE)
 	if e != nil {
@@ -225,6 +237,58 @@ func (s *Server) PruneLogs(now time.Time) {
 	}
 }
 
+// health reports the synchronous JSON writer separately from the asynchronous audit queue.
+func (l *logFiles) health() M {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	enabled := l.server.cfg.Bool("LOG_FILE_ENABLED", true)
+	counts := map[string]int{}
+	total := 0
+	for level, n := range l.failed {
+		counts[level] = n
+		total += n
+	}
+	return M{"configured": true, "format": "json", "listener_alive": !l.writeError, "queue_depth": 0, "queue_capacity": 0,
+		"dropped_records": total, "dropped_records_by_level": counts, "file_configured": enabled, "file_active": enabled && !l.writeError}
+}
+
+// logFacets counts only displayable identifiers on the current filtered page.
+func logFacets(entries []M) M {
+	result := M{}
+	for kind, keys := range map[string][]string{"loggers": {"logger"}, "events": {"event_name"}, "users": {"username", "user", "user_id", "userId", "actor"}, "devices": {"device_id", "device", "device_ref", "deviceId"}} {
+		counts := map[string]int{}
+		label := "name"
+		if kind == "users" {
+			label = "username"
+		}
+		for _, entry := range entries {
+			src := entry
+			if kind == "users" || kind == "devices" {
+				src, _ = entry["attributes"].(M)
+			}
+			for _, k := range keys {
+				name, _ := src[k].(string)
+				name = strings.TrimSpace(name)
+				if name == "" {
+					continue
+				}
+				if !logSensitive.MatchString(name) && !slices.Contains([]string{"—", "-", "none", "null", "<redacted>", "[redacted]"}, name) {
+					counts[clip(name, 160)]++
+				}
+				break
+			}
+		}
+		names := slices.Sorted(maps.Keys(counts))
+		slices.SortStableFunc(names, func(a, b string) int { return counts[b] - counts[a] })
+		rows := []M{}
+		for _, name := range names[:min(200, len(names))] {
+			rows = append(rows, M{"id": name, label: name, "count": counts[name]})
+		}
+		result[kind] = rows
+	}
+	return result
+}
+
 // runtimeLogs reads one bounded, cursor-checked page and preserves its original line separators.
 func (s *Server) runtimeLogs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -285,12 +349,14 @@ func (s *Server) runtimeLogs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	scanned := len(block)
+	partial := false
 	if start > 0 {
 		idx := bytes.IndexByte(block, '\n')
 		if idx < 0 || idx == len(block)-1 {
 			fail(w, 422, "oversized record")
 			return
 		}
+		partial = idx > 0
 		block = block[idx+1:]
 	}
 	count := 0
@@ -306,7 +372,13 @@ func (s *Server) runtimeLogs(w http.ResponseWriter, r *http.Request) {
 	next := end - int64(len(block))
 	logs := []string{}
 	entries := []M{}
+	severities := map[string]int{"unknown": 0}
+	for _, level := range logLevels {
+		severities[level] = 0
+	}
+	formats := map[string]int{"json": 0, "text": 0, "legacy": 0, "unknown": 0}
 	for line := range strings.Lines(string(block)) {
+		format := "json"
 		raw := strings.TrimRight(line, "\r\n")
 		entry := M{}
 		if json.Unmarshal([]byte(raw), &entry) != nil || entry == nil {
@@ -318,15 +390,28 @@ func (s *Server) runtimeLogs(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			entry = M{"severity": severity, "message": raw}
+			format = "text"
 		}
 		entry["raw"] = raw
 		logs = append(logs, raw)
 		sev := strings.ToLower(fmt.Sprint(entry["severity"]))
+		if _, ok := severities[sev]; !ok || sev == "unknown" {
+			sev = "unknown"
+			format = "unknown"
+		}
+		entry["format"], entry["severity"], entry["parse_failed"] = format, sev, format == "unknown"
+		severities[sev]++
+		formats[format]++
 		if slices.Index(logLevels, sev) >= rank {
 			entries = append(entries, entry)
 		}
 	}
 	meta := M{"file_id": p.id, "next_end": next, "file_size_bytes": size, "returned_entries": len(entries), "matching_entries": len(entries), "min_severity": level, "truncated": next > 0, "byte_limit_hit": start > 0, "line_limit_hit": count == limit, "tail_bytes_read": scanned, "queue_flush_completed": true, "audit_queue": s.events.Health(), "file_enabled": s.cfg.Bool("LOG_FILE_ENABLED", true)}
+	maps.Copy(meta, s.logs.health())
+	meta["scanned_lines"], meta["parsed_entries"], meta["unclassified_lines"] = len(logs), len(logs), formats["unknown"]
+	meta["format_counts"], meta["severity_counts"], meta["facets"] = formats, severities, logFacets(entries)
+	meta["partial_first_line"], meta["pending_queue"] = partial, 0
+	w.Header().Set("Cache-Control", "no-store")
 	reply(w, 200, M{"entries": entries, "logs": logs, "raw_text": string(block), "meta": meta})
 }
 

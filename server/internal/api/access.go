@@ -267,7 +267,7 @@ func (s *Server) accessHints(end int64, window int, poll bool) (M, error) {
 		}
 		hints = append(hints, M{"source_ip": row["source_ip"], "window_seconds": window, "total_requests": row["total"], "basis": row, "reasons": reasons})
 	}
-	return M{"hints": hints, "thresholds": thresholds, "window": M{"from_ts": end - int64(window), "to_ts": end, "seconds": window}, "scanned_rows_limit": 20000}, nil
+	return M{"hints": hints, "thresholds": thresholds, "window": M{"from_ts": end - int64(window), "to_ts": end, "seconds": window}, "scanned_rows_limit": 20000, "note": "线索只描述统计特征，不能据此判断是否发生入侵。"}, nil
 }
 
 // access returns bounded per-IP summaries, paginated request rows or an administrator export.
@@ -350,15 +350,14 @@ func (s *Server) access(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	var dropped, last int64
-	if s.db.QueryRow("SELECT coalesce(sum(dropped),0),coalesce(max(last_seen_ts),0) FROM access_ip_summary WHERE dropped>0").Scan(&dropped, &last) != nil {
+	var dropped, last, overlapping int64
+	if s.db.QueryRow("SELECT coalesce(sum(dropped),0),coalesce(max(last_seen_ts),0),coalesce(sum(dropped) FILTER(WHERE bucket_ts BETWEEN ? AND ?),0) FROM access_ip_summary WHERE dropped>0", start-start%3600, end).Scan(&dropped, &last, &overlapping) != nil {
 		fail(w, 503, "access unavailable")
 		return
 	}
 	observation := M{"enabled": enabled, "retention_days": retention, "row_cap": 200000, "sampled": dropped > 0, "dropped_total": dropped, "last_drop_ts": last}
 	if op == "status" {
 		health := s.events.Health()
-		health["running"] = true
 		observation["writer"] = health
 		observation["degraded"] = dropped > 0 || health["ok"] != true
 		observation["dropped"] = M{"sampled": dropped > 0, "dropped_total": dropped, "last_drop_ts": last}
@@ -410,5 +409,11 @@ func (s *Server) access(w http.ResponseWriter, r *http.Request) {
 		row["ban_permanent"] = row["ban_permanent"] == int64(1)
 	}
 	stats[0]["window"] = window
+	// Drops are counted by hour for all IPs, so a filtered request count cannot be inferred.
+	stats[0]["dropped"], stats[0]["sampled"] = nil, overlapping > 0
+	if overlapping == 0 {
+		stats[0]["dropped"] = 0
+	}
+	stats[0]["dropped_in_overlapping_hours"], stats[0]["drop_count_scope"] = overlapping, "overlapping_hours"
 	reply(w, 200, M{"items": rows[:min(len(rows), limit)], "page": M{"has_more": len(rows) > limit, "limit": limit, "offset": offset}, "window": window, "stats": stats[0], "hints": hints, "observation": observation, "settings": M{"accessLogEnabled": enabled, "accessRetentionDays": retention}})
 }

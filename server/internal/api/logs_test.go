@@ -39,6 +39,13 @@ func TestLogAdministration(t *testing.T) {
 	if len(out["entries"].([]any)) != 1 || strings.Contains(out["raw_text"].(string), "private-value") {
 		t.Fatal("log filter")
 	}
+	meta := out["meta"].(M)
+	if meta["scanned_lines"] != float64(3) || meta["file_active"] != true || meta["format"] != "json" || meta["parsed_entries"] != float64(3) {
+		t.Fatal("missing log diagnostics", meta)
+	}
+	if meta["severity_counts"].(M)["warning"] != float64(1) || meta["format_counts"].(M)["json"] != float64(3) || meta["audit_queue"].(M)["running"] != true || meta["facets"].(M)["loggers"].([]any)[0].(M)["count"] != float64(1) {
+		t.Fatal("filters changed sample statistics", meta)
+	}
 	op("GET", "runtime-logs?segment=1&end=5&identity=stale", "", 422)
 	info := op("GET", "logs/storage", "", 200)
 	if info["rotated_count"] != float64(1) || info["active_bytes"] == float64(0) {

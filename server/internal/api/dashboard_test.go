@@ -17,7 +17,7 @@ func TestDashboardAndAudit(t *testing.T) {
 			t.Fatal(path, w.Code)
 		}
 	}
-	s.events.Write(audit.Event{Action: "mirror_start", User: "viewer", Status: 403})
+	s.events.Write(audit.Event{Action: "mirror_start", User: "viewer", Method: "POST", Status: 403})
 	read := func(method, path, payload string) M {
 		t.Helper()
 		w := call(s, method, "/api/admin/"+path, payload, sid, key)
@@ -31,7 +31,14 @@ func TestDashboardAndAudit(t *testing.T) {
 	if doc["updated_at"] == nil || len(doc["users"].([]any)) != 2 || doc["alas"].(M)["enabled"] != false {
 		t.Fatal(doc)
 	}
+	if doc["logging_health"].(M)["format"] != "json" || doc["users"].([]any)[0].(M)["must_change_password"] != float64(0) {
+		t.Fatal("dashboard contract")
+	}
 	logs := read("GET", "logs?category=dev&actor=viewer", "")
+	meta := logs["logs"].([]any)[0].(M)["metadata"].(M)
+	if meta["http_method"] != "POST" || meta["http_status_code"] != float64(403) {
+		t.Fatal("event context", meta)
+	}
 	if logs["page"].(M)["total"] != float64(1) {
 		t.Fatal(logs)
 	}

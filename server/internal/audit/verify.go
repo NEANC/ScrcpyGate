@@ -28,7 +28,14 @@ func (l *Log) Barrier(ctx context.Context) bool {
 
 // Health exposes counters only, never request content.
 func (l *Log) Health() map[string]any {
-	return map[string]any{"pending_queue": len(l.events), "queue_capacity": cap(l.events), "write_errors": l.failures.Load(), "ok": l.failures.Load() == 0}
+	running := true
+	select {
+	case <-l.done:
+		running = false
+	default:
+	}
+	failed, depth := l.failures.Load(), len(l.events)
+	return map[string]any{"running": running, "queue_size": depth, "dropped_total": failed, "pending_queue": depth, "queue_capacity": cap(l.events), "write_errors": failed, "ok": failed == 0}
 }
 
 // eventHash matches the original sorted UTF-8 JSON representation, including non-ASCII separators.

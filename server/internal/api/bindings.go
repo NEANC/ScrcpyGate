@@ -215,10 +215,12 @@ func (s *Server) adminUsers() ([]M, error) {
 		var u auth.Session
 		var created, qq string
 		var enabled bool
-		if e = rows.Scan(&u.Name, &u.Role, &created, &u.MustChange, &u.Expires, &enabled, &u.Visible, &u.Login, &u.IP, &u.Reminder, &qq); e != nil {
+		var must, reminder int
+		if e = rows.Scan(&u.Name, &u.Role, &created, &must, &u.Expires, &enabled, &u.Visible, &u.Login, &u.IP, &reminder, &qq); e != nil {
 			return nil, e
 		}
 		item := u.Public()
+		item["must_change_password"], item["password_reminder_pending"] = must, reminder
 		item["enabled"] = enabled
 		item["is_active"] = enabled && u.Active()
 		item["created_at"] = created
