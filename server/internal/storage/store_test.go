@@ -16,7 +16,7 @@ func TestStore(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = db.InitAdmin("regression-password"); e != nil {
+	if _, e = db.InitAdmin("regression-password", false); e != nil {
 		t.Fatal(e)
 	}
 	var hash, mode string
@@ -41,7 +41,7 @@ func TestStore(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer db.Close()
-	if e = db.InitAdmin("different-value"); e != nil {
+	if _, e = db.InitAdmin("different-value", false); e != nil {
 		t.Fatal(e)
 	}
 	if db.Setting("10", "") != "saved" || db.Setting("max_fps", "") != "30" {

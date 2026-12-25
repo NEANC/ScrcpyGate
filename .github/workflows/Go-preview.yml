@@ -77,6 +77,9 @@ jobs:
           trap 'docker rm -f preview' EXIT
           python3 -m tools.smoke_go --container-port 15000
           docker exec preview python -c 'import os, onepush, workers.onepush.sender; assert os.geteuid() != 0'
+          docker exec preview /app/bin/scrcpygate healthcheck
+          docker exec preview python -m app.cli ban-list | python3 -c 'import json, sys; assert json.load(sys.stdin)["ok"]'
+          docker run --rm sg-go-preview python -m app.cli geo-status | python3 -c 'import json, sys; assert json.load(sys.stdin)["ok"]'
           docker exec preview test -s /app/app/codec/codec-probe.jar
           docker exec preview test -x /app/bin/sg-bridge
           docker exec preview test -s /app/build/alas-runtime.zip

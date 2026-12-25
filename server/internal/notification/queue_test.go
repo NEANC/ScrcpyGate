@@ -23,7 +23,7 @@ func TestDelivery(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer s.Close()
-	if e = s.InitAdmin("example-admin-password"); e != nil {
+	if _, e = s.InitAdmin("example-admin-password", false); e != nil {
 		t.Fatal(e)
 	}
 	if e = s.Provision(); e != nil {

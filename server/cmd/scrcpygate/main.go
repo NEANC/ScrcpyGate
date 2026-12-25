@@ -36,6 +36,16 @@ func main() {
 
 // run validates CLI intent before provisioning any state.
 func run(args []string) error {
+	// Compose run passes the legacy command after the Go image entrypoint.
+	if len(args) >= 3 && args[0] == "python" && args[1] == "-m" && args[2] == "app.cli" {
+		args = args[3:]
+		if len(args) == 0 {
+			args = []string{"initial-password"}
+		}
+		if args[0] == "serve" {
+			return errors.New("unknown legacy command")
+		}
+	}
 	cmd := "serve"
 	if len(args) > 0 {
 		cmd, args = args[0], args[1:]
@@ -77,18 +87,15 @@ func run(args []string) error {
 		if e != nil {
 			return e
 		}
-		if e = s.InitAdmin(pass); e != nil {
+		created, e := s.InitAdmin(pass, c.Bool("SCRCPYGATE_ADMIN_PASSWORD_FILE", true))
+		if e != nil {
 			return e
 		}
 		if cmd != "serve" {
-			if pass != "" {
-				return nil
+			if created == "" && cmd == "initial-password" {
+				return errors.New("no new initial password")
 			}
-			b, e := os.ReadFile(filepath.Join(dir, "initial_admin_password.txt"))
-			if e != nil {
-				return e
-			}
-			fmt.Println(strings.TrimSpace(string(b)))
+			fmt.Println(created)
 			return nil
 		}
 		if e = c.Apply([]byte(s.Setting("runtime_options_v1", "{}"))); e != nil {
@@ -267,6 +274,7 @@ func serve(s *storage.Store, c *config.Config) error {
 		case e := <-result:
 			return e
 		case <-ticker.C:
+			s.PruneInitialPassword(time.Now())
 			mux.PruneLogs(time.Now())
 			if e := audit.Maintain(s, time.Now()); e != nil {
 				slog.Error("maintenance", "error", e)

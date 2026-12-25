@@ -21,7 +21,7 @@ func fixture(t *testing.T) (*Server, *storage.Store) {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { db.Close() })
-	if e = db.InitAdmin("demo-login-password"); e != nil {
+	if _, e = db.InitAdmin("demo-login-password", false); e != nil {
 		t.Fatal(e)
 	}
 	t.Setenv("LOGIN_CAPTCHA_BITS_BASE", "8")

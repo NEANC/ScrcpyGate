@@ -2,12 +2,14 @@ package main
 
 import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestCommands checks reset revocation, restricted password output and ban state.
@@ -70,5 +72,63 @@ func TestHealthcheck(t *testing.T) {
 	}
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatal("healthcheck provisioned data")
+	}
+}
+
+// TestLegacyCLI models compose run and ensures an existing account never reveals a password.
+func TestLegacyCLI(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("WEB_SCRCPY_DATA_DIR", dir)
+	t.Setenv("INITIAL_ADMIN_PASSWORD", "")
+	t.Setenv("INITIAL_ADMIN_PASSWORD_FILE", "")
+	t.Setenv("SCRCPYGATE_SHOW_GENERATED_PASSWORD", "true")
+	t.Setenv("SCRCPYGATE_ADMIN_PASSWORD_FILE", "false")
+	execCLI := func(args ...string) (string, error) {
+		t.Helper()
+		out, err := os.CreateTemp(t.TempDir(), "cli")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Close()
+		prev := os.Stdout
+		os.Stdout = out
+		defer func() { os.Stdout = prev }()
+		err = run(args)
+		out.Seek(0, 0)
+		raw, _ := io.ReadAll(out)
+		return strings.TrimSpace(string(raw)), err
+	}
+	legacy := []string{"python", "-m", "app.cli", "bootstrap-admin"}
+	file := filepath.Join(dir, "initial_admin_password.txt")
+	if out, err := execCLI(legacy...); err != nil || len(out) < 12 {
+		t.Fatal("bootstrap failed", err)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatal("password file unexpectedly enabled")
+	}
+	if out, err := execCLI(legacy...); err != nil || out != "" {
+		t.Fatal("repeated bootstrap", err)
+	}
+	t.Setenv("SCRCPYGATE_ADMIN_PASSWORD_FILE", "true")
+	t.Setenv("WEB_SCRCPY_DATA_DIR", t.TempDir())
+	file = filepath.Join(os.Getenv("WEB_SCRCPY_DATA_DIR"), "initial_admin_password.txt")
+	if out, err := execCLI(legacy...); err != nil || len(out) < 12 {
+		t.Fatal("bootstrap with file failed", err)
+	}
+	if out, err := execCLI("initial-password"); err == nil || out != "" {
+		t.Fatal("replayed existing initial password")
+	}
+	past := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(file, past, past); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := execCLI(legacy...); err != nil || out != "" {
+		t.Fatal("repeat after expiry", err)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatal("expired password file retained")
+	}
+	if out, err := execCLI("python", "-m", "app.cli", "unknown"); err == nil || out != "" {
+		t.Fatal("unknown command accepted")
 	}
 }

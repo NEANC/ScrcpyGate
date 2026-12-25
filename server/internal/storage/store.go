@@ -248,44 +248,57 @@ func CheckPassword(password, stored string) bool {
 	return e == nil && subtle.ConstantTimeCompare(want, got) == 1
 }
 
-// InitAdmin creates the first administrator only; it never overwrites an existing account.
-func (s *Store) InitAdmin(password string) error {
+// PruneInitialPassword expires the bootstrap file without extending its lifetime on restart.
+func (s *Store) PruneInitialPassword(now time.Time) {
+	path := filepath.Join(s.Dir, "initial_admin_password.txt")
+	if info, err := os.Lstat(path); err == nil && (info.Mode()&os.ModeSymlink != 0 || info.Mode().IsRegular() && now.Sub(info.ModTime()) >= 24*time.Hour) {
+		os.Remove(path)
+	}
+}
+
+// InitAdmin returns a generated password only to the invocation that actually created the account.
+func (s *Store) InitAdmin(password string, writeFile bool) (string, error) {
 	tx, e := s.Begin()
 	if e != nil {
-		return e
+		return "", e
 	}
 	defer tx.Rollback()
+	s.PruneInitialPassword(time.Now())
 	var count int
 	if e = tx.QueryRow("SELECT count(*) FROM users WHERE role='admin'").Scan(&count); e != nil || count > 0 {
-		return e
+		return "", e
 	}
 	generated := password == ""
 	if generated {
 		password = Token(24)
 	} else if len([]rune(password)) < 12 {
-		return errors.New("administrator password must have at least 12 characters")
+		return "", errors.New("administrator password must have at least 12 characters")
 	}
 	if _, e = tx.Exec("INSERT INTO users(username,password_hash,role,created_at,must_change_password) VALUES('admin',?,'admin',?,?)", HashPassword(password), time.Now().Format(time.DateTime), generated); e != nil {
-		return e
+		return "", e
 	}
-	if generated {
-		path := filepath.Join(s.Dir, "initial_admin_password.txt")
-		f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if e != nil {
-			return e
+	if !generated {
+		return "", tx.Commit()
+	}
+	path := filepath.Join(s.Dir, "initial_admin_password.txt")
+	if writeFile {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return "", err
 		}
 		_, e = f.WriteString(password + "\n")
-		closeErr := f.Close()
-		if e == nil {
-			e = closeErr
+		if err = f.Close(); e == nil {
+			e = err
 		}
-		if e == nil {
-			e = tx.Commit()
-		}
-		if e != nil {
+	}
+	if e == nil {
+		e = tx.Commit()
+	}
+	if e != nil {
+		if writeFile {
 			os.Remove(path)
 		}
-		return e
+		return "", e
 	}
-	return tx.Commit()
+	return password, nil
 }
