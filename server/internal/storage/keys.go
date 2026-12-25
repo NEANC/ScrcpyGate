@@ -33,7 +33,7 @@ func (s *Store) Provision() error {
 	if e := s.QueryRow("SELECT count(*) FROM settings WHERE key IN ('alas_token','push_onepush_config') AND value<>''").Scan(&count); e != nil {
 		return e
 	}
-	if count != 0 || os.Getenv(keyEnv+"_FILE") != "" {
+	if count != 0 || filepath.Clean(s.keyPath()) != filepath.Join(s.Dir, ".alas-token-encryption-key") {
 		return errKey
 	}
 	f, e := os.OpenFile(s.keyPath(), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -93,12 +93,18 @@ func (s *Store) Seal(prefix, value string) (string, error) {
 
 // Unseal permits previous-key reads during rotation and rejects unauthenticated data.
 func (s *Store) Unseal(prefix, value string) (string, error) {
+	clear, _, err := s.unseal(prefix, value)
+	return clear, err
+}
+
+// unseal identifies settings still dependent on the previous key.
+func (s *Store) unseal(prefix, value string) (string, bool, error) {
 	if purpose[prefix] == "" || !strings.HasPrefix(value, prefix) {
-		return "", errKey
+		return "", false, errKey
 	}
 	b, e := base64.RawURLEncoding.DecodeString(strings.TrimRight(value[len(prefix):], "="))
 	if e != nil || len(b) < 28 {
-		return "", errKey
+		return "", false, errKey
 	}
 	for _, old := range []bool{false, true} {
 		a, e := s.aead(old)
@@ -106,8 +112,51 @@ func (s *Store) Unseal(prefix, value string) (string, error) {
 			continue
 		}
 		if text, e := a.Open(nil, b[:12], b[12:], []byte(purpose[prefix])); e == nil {
-			return string(text), nil
+			return string(text), old, nil
 		}
 	}
-	return "", errKey
+	return "", false, errKey
+}
+
+// RotateCredentials reseals both settings atomically before the previous key can be retired.
+func (s *Store) RotateCredentials() error {
+	if s.legacyTokenPending() {
+		return errors.New("finish legacy environment import with the original service first")
+	}
+	if _, err := s.aead(false); err != nil {
+		return err
+	}
+	tx, err := s.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, item := range []struct{ key, prefix string }{{"alas_token", "v1:"}, {"push_onepush_config", "p1:"}} {
+		var raw string
+		if err := tx.QueryRow("SELECT coalesce((SELECT value FROM settings WHERE key=?),'')", item.key).Scan(&raw); err != nil {
+			return err
+		}
+		if raw == "" {
+			continue
+		}
+		clear := raw
+		if item.prefix == "p1:" || strings.HasPrefix(raw, item.prefix) {
+			var old bool
+			clear, old, err = s.unseal(item.prefix, raw)
+			if err != nil {
+				return err
+			}
+			if !old {
+				continue
+			}
+		}
+		sealed, err := s.Seal(item.prefix, clear)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("UPDATE settings SET value=? WHERE key=?", sealed, item.key); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

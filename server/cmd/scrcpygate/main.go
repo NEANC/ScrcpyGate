@@ -163,19 +163,10 @@ func run(args []string) error {
 	case "clear-alas-token":
 		e = s.Save(map[string]string{"alas_token": "", "alas_enabled": "false"})
 	case "migrate-alas-token":
-		v := s.Setting("alas_token", "")
-		if v != "" {
-			if strings.HasPrefix(v, "v1:") {
-				v, e = s.Unseal("v1:", v)
-				if e != nil {
-					return e
-				}
-			}
-			if v, e = s.Seal("v1:", v); e != nil {
-				return e
-			}
-			e = s.Save(map[string]string{"alas_token": v})
+		if err := s.RotateCredentials(); err != nil {
+			return err
 		}
+		return storage.TokenStatus(dir)
 	}
 	if e != nil {
 		return e
