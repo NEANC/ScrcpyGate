@@ -60,7 +60,7 @@ func (s *Server) openCapture(ctx context.Context, d device.Device, o mirror.Opti
 	if e != nil || !latest.Enabled || latest.Address != d.Address {
 		return nil, errors.New("device changed")
 	}
-	st := s.devices.Check(ctx, d.ID, false)
+	st := s.devices.CheckCapture(ctx, d.ID)
 	if !st.OK {
 		return nil, errors.New("device not ready")
 	}

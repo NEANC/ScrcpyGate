@@ -2,9 +2,11 @@ package device
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -40,9 +42,50 @@ func parseCodec(raw string) *Codec {
 	return &c
 }
 
-// codec runs the bundled capability probe with a unique JAR and cleans up even on cancellation.
-func (m *Manager) codec(ctx context.Context, d Device) *Codec {
+// codec reuses a validated fingerprint-specific report across Go and Python restarts.
+func (m *Manager) codec(ctx context.Context, d Device, force bool) *Codec {
 	jar := filepath.Join(m.root, "app", "codec", "codec-probe.jar")
+	fingerprint, err := m.ADB.Command(ctx, d.Address, 2*time.Second, "shell", "getprop", "ro.build.fingerprint")
+	fingerprint = strings.TrimSpace(fingerprint)
+	if err != nil || fingerprint == "" {
+		return m.probeCodec(ctx, d, jar)
+	}
+	data, err := os.ReadFile(jar)
+	if err != nil {
+		return nil
+	}
+	ttl := m.cfg.Int("cache_seconds", 86400)
+	// Match json.dumps spacing used by app/codec_probe.py for Android identifiers.
+	h := sha256.New()
+	fmt.Fprintf(h, "[%+q, %+q, %+q]", d.ID, d.Address, fingerprint)
+	h.Write(data)
+	fmt.Fprint(h, ttl)
+	key := fmt.Sprintf("%x", h.Sum(nil))
+	db, err := storage.OpenCodecCache(m.DB.Dir)
+	if err != nil {
+		return m.probeCodec(ctx, d, jar)
+	}
+	defer db.Close()
+	if !force {
+		var raw string
+		if db.QueryRowContext(ctx, "SELECT report FROM avc WHERE id=? AND expires>?", key, time.Now().Unix()).Scan(&raw) == nil {
+			if cached := parseCodec(raw); cached != nil {
+				return cached
+			}
+		}
+	}
+	result := m.probeCodec(ctx, d, jar)
+	if result != nil {
+		raw, _ := json.Marshal(result)
+		now := time.Now().Unix()
+		db.ExecContext(ctx, "DELETE FROM avc WHERE expires<=?", now)
+		db.ExecContext(ctx, "INSERT OR REPLACE INTO avc(id,expires,report) VALUES(?,?,?)", key, now+int64(ttl), string(raw))
+	}
+	return result
+}
+
+// probeCodec uses a unique JAR and cleans up even on cancellation.
+func (m *Manager) probeCodec(ctx context.Context, d Device, jar string) *Codec {
 	remote := "/data/local/tmp/scrcpygate-" + storage.Token(12) + ".jar"
 	defer m.ADB.Command(context.Background(), d.Address, 2*time.Second, "shell", "rm", "-f", remote)
 	if _, e := m.ADB.Command(ctx, d.Address, 3*time.Second, "push", jar, remote); e != nil {

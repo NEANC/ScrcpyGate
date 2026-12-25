@@ -59,6 +59,20 @@ func openSQLite(dir, name string) (*sql.DB, error) {
 	return db, nil
 }
 
+// OpenCodecCache shares the disposable Python cache without blocking the main database.
+func OpenCodecCache(dir string) (*sql.DB, error) {
+	db, err := openSQLite(dir, "codec-cache.db")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec("PRAGMA busy_timeout=300; CREATE TABLE IF NOT EXISTS avc (id TEXT PRIMARY KEY, expires INTEGER, report TEXT)"); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
 // Open uses SQLite writer serialization, a busy timeout on each connection and WAL readers.
 func Open(dir string) (*Store, error) {
 	db, e := openSQLite(dir, "webscrcpy.db")

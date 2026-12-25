@@ -18,14 +18,15 @@ type Device struct {
 	Enabled           bool
 }
 type Status struct {
-	State   string   `json:"state"`
-	OK      bool     `json:"ok"`
-	Checked *int64   `json:"last_checked_at"`
-	Seen    *int64   `json:"last_seen_at"`
-	Latency *float64 `json:"latency_ms"`
-	Codec   *Codec   `json:"codec,omitempty"`
-	address string
-	codecAt int64
+	State        string   `json:"state"`
+	OK           bool     `json:"ok"`
+	Checked      *int64   `json:"last_checked_at"`
+	Seen         *int64   `json:"last_seen_at"`
+	Latency      *float64 `json:"latency_ms"`
+	Codec        *Codec   `json:"codec,omitempty"`
+	address      string
+	codecAt      int64
+	probeEnabled bool
 }
 type Manager struct {
 	DB       *storage.Store
@@ -128,16 +129,31 @@ func (m *Manager) probe(ctx context.Context, d Device) Status {
 	return out
 }
 
-// Check coalesces same-device operations and rejects a result if the target changed during I/O.
+// Check leaves passive heartbeats read-only when automatic connections are off.
 func (m *Manager) Check(ctx context.Context, id string, force bool) Status {
+	return m.check(ctx, id, force, false)
+}
+
+// CheckCapture permits encoder discovery for an explicitly requested stream.
+func (m *Manager) CheckCapture(ctx context.Context, id string) Status {
+	return m.check(ctx, id, false, true)
+}
+
+// check serializes probes and discards results if the target changed during I/O.
+func (m *Manager) check(ctx context.Context, id string, force, capture bool) Status {
 	m.mu.Lock()
-	if done := m.busy[id]; done != nil {
+	for m.busy[id] != nil {
+		done := m.busy[id]
 		m.mu.Unlock()
 		select {
 		case <-done:
 		case <-ctx.Done():
+			return m.Status(id)
 		}
-		return m.Status(id)
+		if !capture {
+			return m.Status(id)
+		}
+		m.mu.Lock()
 	}
 	done := make(chan struct{})
 	m.busy[id] = done
@@ -155,21 +171,24 @@ func (m *Manager) Check(ctx context.Context, id string, force bool) Status {
 		old = Status{State: "unknown"}
 	}
 	now := time.Now().Unix()
-	if !force && old.OK && d.Enabled && old.Checked != nil && now-*old.Checked < int64(max(1, m.cfg.Int("ADB_RECONNECT_BACKOFF", 5))) {
+	probe := m.cfg.Bool("SCRCPY_CODEC_PROBE", true)
+	ttl := m.cfg.Int("cache_seconds", 86400)
+	if old.Codec == nil {
+		ttl = m.cfg.Int("retry_seconds", 300)
+	}
+	discover := probe && (force || (capture || m.cfg.Bool("ADB_AUTOCONNECT", true)) && (!old.OK || now-old.codecAt >= int64(ttl)))
+	if !force && !discover && probe == old.probeEnabled && old.OK && d.Enabled && old.Checked != nil && now-*old.Checked < int64(max(1, m.cfg.Int("ADB_RECONNECT_BACKOFF", 5))) {
 		return old
 	}
 	st := m.probe(ctx, d)
-	if st.OK && m.cfg.Bool("SCRCPY_CODEC_PROBE", true) {
+	st.probeEnabled = probe
+	if st.OK && probe {
 		if old.OK {
 			st.Codec = old.Codec
 			st.codecAt = old.codecAt
 		}
-		ttl := m.cfg.Int("cache_seconds", 86400)
-		if st.Codec == nil {
-			ttl = m.cfg.Int("retry_seconds", 300)
-		}
-		if force || m.cfg.Bool("ADB_AUTOCONNECT", true) && now-st.codecAt >= int64(ttl) {
-			st.Codec = m.codec(ctx, d)
+		if discover {
+			st.Codec = m.codec(ctx, d, force)
 			st.codecAt = now
 		}
 	}
