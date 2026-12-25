@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,11 +55,20 @@ func Enabled(c *config.Config, target string) bool {
 	return target != "" && target != "*" && (allow == "" || allow == target) && !c.Bool("SCRCPYGATE_WS_ONLY", false) && c.Bool("SG_RTC_ENABLED", true) && c.Bool("webrtc", allow != "")
 }
 
+// bridgePath matches the native executable in each release package.
+func bridgePath(c *config.Config, root string) string {
+	name := "sg-bridge"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return c.String("SG_RTC_BRIDGE", filepath.Join(root, "bin", name))
+}
+
 // Installed provides the device picker hint without trying to launch either helper.
 func Installed(c *config.Config, root string) bool {
 	present := func(name string) bool { info, e := os.Stat(name); return e == nil && info.Mode().IsRegular() }
 	a := c.String("SG_RTC_AGENT", filepath.Join(root, "bin", "sg-android"))
-	return present(c.String("SG_RTC_BRIDGE", filepath.Join(root, "bin", "sg-bridge"))) && (present(a) || present(c.String("SG_RTC_AGENT_AMD64", a+"-amd64")))
+	return present(bridgePath(c, root)) && (present(a) || present(c.String("SG_RTC_AGENT_AMD64", a+"-amd64")))
 }
 
 // attach serializes first startup with last shutdown, avoiding two bindings to one UDP port.
@@ -172,7 +182,7 @@ func (s *Stream) offer(ctx context.Context, agent *pipe, sdp string) error {
 
 // Prepare installs only the helper for the device ABI, then launches the native agent over an ADB pipe.
 func (h *Hub) Prepare(ctx context.Context, c *config.Config, root string, adb device.ADB, target, scid string) (*Stream, error) {
-	host := c.String("SG_RTC_BRIDGE", filepath.Join(root, "bin", "sg-bridge"))
+	host := bridgePath(c, root)
 	abi, e := adb.Command(ctx, target, 3*time.Second, "shell", "getprop", "ro.product.cpu.abi")
 	if e != nil {
 		return nil, e

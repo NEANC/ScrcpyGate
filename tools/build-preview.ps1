@@ -42,7 +42,7 @@ try {
     Build-PreviewBinary rtc . linux amd64 'bin\sg-android-amd64'
     Copy-PreviewLicenses rtc .
     Copy-Item -LiteralPath (Join-Path (go env GOROOT) 'LICENSE') -Destination (Join-Path $stage 'licenses\Go')
-    $files = git -c core.quotepath=false ls-files -- static/ workers/onepush/ app/alas_network.py app/alas_response.py app/__init__.py LICENSE THIRD_PARTY.md VERSION scrcpy-server scrcpy-server-v5.1 scrcpy-server-auto-3.1 scrcpy-server-auto-5.1
+    $files = git -c core.quotepath=false ls-files -- static/ workers/onepush/ app/alas_network.py app/alas_response.py app/codec/codec-probe.jar app/__init__.py LICENSE THIRD_PARTY.md VERSION scrcpy-server scrcpy-server-v5.1 scrcpy-server-auto-3.1 scrcpy-server-auto-5.1
     if ($LASTEXITCODE) { throw 'Cannot read the tracked file list' }
     foreach ($file in $files) {
         $path = Join-Path $stage $file

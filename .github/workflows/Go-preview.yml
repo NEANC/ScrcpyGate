@@ -77,5 +77,6 @@ jobs:
           trap 'docker rm -f preview' EXIT
           python3 -m tools.smoke_go --container-port 15000
           docker exec preview python -c 'import os, onepush, workers.onepush.sender; assert os.geteuid() != 0'
+          docker exec preview test -s /app/app/codec/codec-probe.jar
           docker exec preview test -x /app/bin/sg-bridge
           docker exec preview test -s /app/build/alas-runtime.zip

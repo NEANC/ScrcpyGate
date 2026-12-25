@@ -59,6 +59,7 @@ COPY --from=rtc-build /src/build/rtc/ /app/bin/
 COPY --from=rtc-build /licenses/ /app/licenses/rtc/
 COPY --from=rtc-build /src/alas-runtime.zip /app/build/alas-runtime.zip
 COPY app/__init__.py app/alas_network.py app/alas_response.py app/
+COPY app/codec/codec-probe.jar app/codec/
 COPY workers/onepush/ workers/onepush/
 COPY static/ static/
 COPY LICENSE THIRD_PARTY.md VERSION scrcpy-server scrcpy-server-v5.1 scrcpy-server-auto-3.1 scrcpy-server-auto-5.1 ./

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -158,5 +159,33 @@ func TestBridgeOptions(t *testing.T) {
 		if got := FallbackReason(err); got != want {
 			t.Fatal(got)
 		}
+	}
+}
+
+// TestPackagedBridge resolves the native executable when launched without the preview script.
+func TestPackagedBridge(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("SG_RTC_BRIDGE", "")
+	t.Setenv("SG_RTC_AGENT", "")
+	t.Setenv("SG_RTC_AGENT_AMD64", "")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "bin")
+	if err = os.Mkdir(bin, 0700); err != nil {
+		t.Fatal(err)
+	}
+	name := "sg-bridge"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	for _, file := range []string{name, "sg-android-amd64"} {
+		if err = os.WriteFile(filepath.Join(bin, file), nil, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !Installed(cfg, root) {
+		t.Fatal("packaged RTC helpers missing")
 	}
 }

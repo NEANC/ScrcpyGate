@@ -82,6 +82,14 @@ class CodecChecks(unittest.TestCase):
             self.assertTrue(dex.startswith(b"dex\n"))
             self.assertIn(b"LCodecProbe;", dex)
 
+    def test_go_preview_probe(self):
+        """Both standalone packages must install the probe where the Go monitor opens it."""
+        root = Path(__file__).resolve().parents[1]
+        probe_path = "app/codec/codec-probe.jar"
+        stage = (root / "Dockerfile").read_text().split(" AS go-preview", 1)[1].split("\nFROM ", 1)[0]
+        self.assertIn(probe_path, stage)
+        self.assertIn(probe_path, (root / "tools/build-preview.ps1").read_text(encoding="utf-8-sig"))
+
     def test_policy(self):
         report = probe.parse_report(json.dumps(REPORT))
         self.assertEqual(probe.resolve(report, 6000000, "cbr")["bitrate"], 4000000)
