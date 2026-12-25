@@ -214,13 +214,22 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "alerts unavailable")
 		return
 	}
-	activities, e := storage.Rows(s.db, `SELECT event_id,ts,username,actor_role,action,action AS action_code,target_type,target_id,outcome,outcome AS result,reason,severity,severity AS level,request_id,source_ip,detail,detail AS summary,metadata_json FROM audit_log WHERE action NOT IN ('authentication','admin_access','http_boundary','csrf_validation') AND NOT (action='alas_embed_ws_denied' AND reason='filtered') ORDER BY id DESC LIMIT 12`)
+	activities, e := storage.Rows(s.db, `SELECT event_id,ts,username,actor_role,action,action AS action_code,target_type,target_id,outcome,outcome AS result,reason,severity,severity AS level,request_id,source_ip,detail,detail AS summary,metadata_json FROM audit_log WHERE action NOT IN ('authentication','admin_access','http_boundary','csrf_validation') AND NOT (action='alas_embed_ws_denied' AND reason='filtered') AND NOT (action='http_operation' AND reason IN ('http_404','http_405')) ORDER BY id DESC LIMIT 12`)
 	if e != nil {
 		fail(w, 503, "audit unavailable")
 		return
 	}
-	for _, row := range activities {
+	items := alerts["items"].([]M)
+	for _, row := range items {
+		row["alert_id"], row["alertId"], row["alertType"], row["logUrl"] = row["event_id"], row["event_id"], row["alert_type"], row["log_url"]
+		row["handledAt"], row["handledBy"] = row["handled_at"], row["handled_by"]
+		row["action_code"], row["level"], row["result"] = row["action"], row["severity"], row["outcome"]
+	}
+	for _, row := range slices.Concat(activities, items) {
 		row["action_label"], row["device_id"], row["device_name"] = row["action"], "", ""
+		if row["action"] == "http_operation" {
+			row["action_label"] = "HTTP 请求失败"
+		}
 		for _, d := range devices {
 			if row["target_id"] == d["real_device_id"] || row["target_id"] == d["public_id"] {
 				row["device_id"], row["device_name"] = d["public_id"], d["name"]

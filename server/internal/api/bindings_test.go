@@ -35,6 +35,17 @@ func TestAlasBindings(t *testing.T) {
 	}
 	admin, key := adminSession(t, s)
 	user, csrf := addViewer(t, s)
+	initial := call(s, "GET", "/api/admin/alas/permissions", "", admin, key)
+	var initialPage M
+	if initial.Code != 200 || json.Unmarshal(initial.Body.Bytes(), &initialPage) != nil || len(initialPage["bindings"].([]any)) != 2 {
+		t.Fatal("missing accounts")
+	}
+	for _, raw := range initialPage["bindings"].([]any) {
+		a := raw.(M)
+		if a["effective"] != false || a["user_active"] != true {
+			t.Fatal("unbound account state", a)
+		}
+	}
 	var actions atomic.Int32
 	var stopFails atomic.Bool
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

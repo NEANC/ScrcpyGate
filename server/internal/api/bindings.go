@@ -21,8 +21,8 @@ type assignment struct {
 	Edit      bool   `json:"can_edit"`
 	Default   bool   `json:"is_default"`
 	Updated   int64  `json:"updated_at"`
-	Active    bool   `json:"user_active,omitempty"`
-	Effective bool   `json:"effective,omitempty"`
+	Active    *bool  `json:"user_active,omitempty"`
+	Effective *bool  `json:"effective,omitempty"`
 }
 type grant struct {
 	automatic string
@@ -89,8 +89,8 @@ func (s *Server) assignments(u *request, device string) ([]assignment, error) {
 				a.Edit = true
 			}
 			a.User = ""
-			a.Active = false
-			a.Effective = false
+			a.Active = nil
+			a.Effective = nil
 			a.Updated = 0
 		}
 		out = append(out, a)
@@ -367,6 +367,9 @@ func primaryBindings(users []M, all []assignment) []assignment {
 		name := u["username"].(string)
 		a := byName[name]
 		a.User, a.Role = name, u["role"].(string)
+		active := u["is_active"] == true
+		effective := active && a.Name != ""
+		a.Active, a.Effective = &active, &effective
 		out = append(out, a)
 	}
 	return out

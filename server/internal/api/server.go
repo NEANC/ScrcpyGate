@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -448,9 +449,27 @@ func (s *Server) boundary(next http.Handler) http.Handler {
         AND EXISTS(SELECT 1 FROM users u WHERE u.username=sessions.username AND u.enabled=1)`, idle, idle, u.Hash)
 		}
 		if s.events != nil {
-			s.events.Write(audit.Event{Decision: decision, Country: country, Kind: accessKind(r.URL.Path, r), User: u.Name, Role: u.Role, Action: u.action, Reason: u.reason, IP: u.ip, Agent: clip(r.UserAgent(), 256), Route: chi.RouteContext(r.Context()).RoutePattern(), Method: r.Method, Status: rw.Status(), Duration: time.Since(started).Milliseconds()})
+			route := chi.RouteContext(r.Context()).RoutePattern()
+			target := ""
+			if rw.Status() >= 400 && (u.action == "" || strings.HasPrefix(u.action, "/")) && auditHTTPFailure(r) {
+				u.action, u.reason, target = "http_operation", "http_"+strconv.Itoa(rw.Status()), route
+			}
+			s.events.Write(audit.Event{Target: target, Decision: decision, Country: country, Kind: accessKind(r.URL.Path, r), User: u.Name, Role: u.Role, Action: u.action, Reason: u.reason, IP: u.ip, Agent: clip(r.UserAgent(), 256), Route: route, Method: r.Method, Status: rw.Status(), Duration: time.Since(started).Milliseconds()})
 		}
 	})
+}
+
+// auditHTTPFailure keeps ordinary page reads and static assets out of the business audit.
+func auditHTTPFailure(r *http.Request) bool {
+	path := r.URL.Path
+	if strings.HasPrefix(path, "/static/") || strings.HasPrefix(path, "/healthz") {
+		return false
+	}
+	switch r.Method {
+	case "GET", "HEAD", "OPTIONS":
+		return strings.HasPrefix(path, "/admin") || strings.HasPrefix(path, "/api/admin") || strings.HasPrefix(path, "/api/alas") || strings.HasPrefix(path, "/alas/embed")
+	}
+	return true
 }
 
 // authorize applies session, forced-password, role and CSRF requirements before any mutation.
@@ -459,6 +478,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 		u := current(r)
 		path := r.URL.Path
 		if u.Name == "" {
+			u.action = "authentication"
 			fail(w, 401, "login required")
 			return
 		}
@@ -467,6 +487,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			return
 		}
 		if strings.HasPrefix(path, "/api/admin/") && (u.Role != "admin" || !u.Active()) {
+			u.action = "admin_access"
 			fail(w, 403, "admin required")
 			return
 		}
@@ -483,6 +504,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 				csrf = r.PostFormValue("csrf_token")
 			}
 			if csrf == "" || subtle.ConstantTimeCompare([]byte(csrf), []byte(u.CSRF)) != 1 {
+				u.action = "csrf_validation"
 				fail(w, 400, "csrf failed")
 				return
 			}

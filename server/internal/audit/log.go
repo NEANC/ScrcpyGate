@@ -110,8 +110,14 @@ func (l *Log) append(e Event) error {
 		return err
 	}
 	outcome, severity := "success", "info"
-	if e.Status >= 400 {
+	if e.Status >= 500 {
+		outcome, severity = "failure", "error"
+	} else if e.Status >= 400 {
 		outcome, severity = "denied", "warning"
+	}
+	targetType := ""
+	if e.Action == "http_operation" {
+		targetType = "route"
 	}
 	id := storage.Token(18)
 	metadata := "{}"
@@ -122,13 +128,13 @@ func (l *Log) append(e Event) error {
 		}
 		metadata = string(b)
 	}
-	payload := map[string]any{"event_id": id, "ts": now, "username": e.User, "actor_role": e.Role, "action": e.Action, "target_type": "", "target_id": e.Target, "outcome": outcome, "reason": e.Reason, "severity": severity, "request_id": e.RequestID, "source_ip": e.IP, "user_agent": e.Agent, "detail": "", "metadata_json": metadata, "schema_version": 2, "dedupe_key": ""}
+	payload := map[string]any{"event_id": id, "ts": now, "username": e.User, "actor_role": e.Role, "action": e.Action, "target_type": targetType, "target_id": e.Target, "outcome": outcome, "reason": e.Reason, "severity": severity, "request_id": e.RequestID, "source_ip": e.IP, "user_agent": e.Agent, "detail": "", "metadata_json": metadata, "schema_version": 2, "dedupe_key": ""}
 	digest, err := eventHash(prev, payload)
 	if err != nil {
 		return err
 	}
-	result, err := tx.Exec(`INSERT INTO audit_log(event_id,ts,username,actor_role,action,target_id,outcome,reason,severity,request_id,source_ip,user_agent,metadata_json,schema_version,prev_hash,event_hash)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,2,?,?)`, id, now, e.User, e.Role, e.Action, e.Target, outcome, e.Reason, severity, e.RequestID, e.IP, e.Agent, metadata, prev, digest)
+	result, err := tx.Exec(`INSERT INTO audit_log(event_id,ts,username,actor_role,action,target_type,target_id,outcome,reason,severity,request_id,source_ip,user_agent,metadata_json,schema_version,prev_hash,event_hash)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,2,?,?)`, id, now, e.User, e.Role, e.Action, targetType, e.Target, outcome, e.Reason, severity, e.RequestID, e.IP, e.Agent, metadata, prev, digest)
 	if err != nil {
 		return err
 	}
@@ -139,12 +145,25 @@ func (l *Log) append(e Event) error {
 	if _, err = tx.Exec("UPDATE audit_integrity_state SET head_event_id=?,head_event_hash=?,event_count=event_count+1,updated_at=? WHERE singleton=1", row, digest, now); err != nil {
 		return err
 	}
-	if severity == "warning" {
-		if _, err = tx.Exec("INSERT INTO audit_alerts(event_id,audit_id,ts,username,actor_role,action,target_id,outcome,reason,severity,request_id,source_ip,metadata_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", id, row, now, e.User, e.Role, e.Action, e.Target, outcome, e.Reason, severity, e.RequestID, e.IP, metadata); err != nil {
+	if e.Status >= 400 && dashboardAlert(e) {
+		if _, err = tx.Exec("INSERT INTO audit_alerts(event_id,audit_id,ts,username,actor_role,action,target_type,target_id,outcome,reason,severity,request_id,source_ip,metadata_json,summary,log_url) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", id, row, now, e.User, e.Role, e.Action, targetType, e.Target, outcome, e.Reason, severity, e.RequestID, e.IP, metadata, e.Reason, "/logs?event_id="+id); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// dashboardAlert keeps routine denials and unknown routes searchable without paging the operator.
+func dashboardAlert(e Event) bool {
+	switch e.Action {
+	case "authentication", "admin_access", "csrf_validation", "http_boundary":
+		return false
+	case "http_operation":
+		return e.Status != 404 && e.Status != 405
+	case "alas_embed_ws_denied":
+		return e.Reason != "filtered"
+	}
+	return true
 }
 
 // Maintain only removes an expired prefix, retaining the boundary hash for legacy verification.
