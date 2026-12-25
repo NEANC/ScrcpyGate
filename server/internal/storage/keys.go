@@ -24,6 +24,18 @@ func (s *Store) keyPath() string {
 	return filepath.Join(s.Dir, ".alas-token-encryption-key")
 }
 
+// CurrentKeyStatus exposes only the configured source and whether it can be used.
+func (s *Store) CurrentKeyStatus() map[string]any {
+	_, err := s.aead(false)
+	source := "file"
+	if strings.TrimSpace(os.Getenv(keyEnv)) != "" {
+		source = "env"
+	} else if os.IsNotExist(err) {
+		source = "none"
+	}
+	return map[string]any{"source": source, "configured": source != "none", "valid": err == nil}
+}
+
 // Provision never replaces a missing key when encrypted records exist.
 func (s *Store) Provision() error {
 	if _, e := s.aead(false); e == nil || !os.IsNotExist(e) {

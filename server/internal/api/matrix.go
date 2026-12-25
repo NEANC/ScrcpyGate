@@ -223,7 +223,7 @@ func (s *Server) permissionMatrix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data["assignments"] = all
-	data["bindings"] = primaryBindings(all)
+	data["bindings"] = primaryBindings(data["users"].([]M), all)
 	data["ok"] = true
 	result["alas"] = data
 	s.permissionRows(w, r, result)

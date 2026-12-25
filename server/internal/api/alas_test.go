@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/alas"
 	"net/http"
@@ -52,6 +53,15 @@ func TestRemoteSetup(t *testing.T) {
 	}
 	sid, csrf := adminSession(t, s)
 	const base = "/api/admin/alas"
+	var result M
+	w := call(s, "GET", base, "", sid, "")
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result["settings"].(M)["token_key"] == nil || result["status"].(M)["settings"] == nil || len(result["bindings"].([]any)) != 1 {
+		t.Fatal("missing unbound user or ALAS status")
+	}
+	key := result["settings"].(M)["token_key"].(M)
+	if len(key) != 3 || key["source"] != "file" || key["valid"] != true || result["bindings"].([]any)[0].(M)["config_name"] != "" {
+		t.Fatal("invalid redacted key state or binding")
+	}
 	var leaked atomic.Bool
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Alas-Gyre-Token") != "" {

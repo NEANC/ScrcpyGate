@@ -13,13 +13,14 @@ import (
 
 type assignment struct {
 	User      string `json:"username,omitempty"`
+	Role      string `json:"role,omitempty"`
 	Name      string `json:"config_name"`
 	Device    string `json:"device_id"`
 	Label     string `json:"device_name"`
 	Run       bool   `json:"can_run"`
 	Edit      bool   `json:"can_edit"`
 	Default   bool   `json:"is_default"`
-	Updated   int64  `json:"updated_at,omitempty"`
+	Updated   int64  `json:"updated_at"`
 	Active    bool   `json:"user_active,omitempty"`
 	Effective bool   `json:"effective,omitempty"`
 }
@@ -348,18 +349,25 @@ func (s *Server) alasPermissions(w http.ResponseWriter, r *http.Request) {
 		out[field] = syncResult
 	}
 	out["assignments"] = all
-	out["bindings"] = primaryBindings(all)
+	out["bindings"] = primaryBindings(out["users"].([]M), all)
 	out["ok"] = true
 	reply(w, 200, out)
 }
 
-// primaryBindings selects the default from each ordered group of assignments.
-func primaryBindings(all []assignment) []assignment {
-	first := []assignment{}
+// primaryBindings keeps unassigned accounts visible without creating a grant.
+func primaryBindings(users []M, all []assignment) []assignment {
+	byName := map[string]assignment{}
 	for _, a := range all {
-		if len(first) == 0 || first[len(first)-1].User != a.User {
-			first = append(first, a)
+		if _, seen := byName[a.User]; !seen || a.Default {
+			byName[a.User] = a
 		}
 	}
-	return first
+	out := make([]assignment, 0, len(users))
+	for _, u := range users {
+		name := u["username"].(string)
+		a := byName[name]
+		a.User, a.Role = name, u["role"].(string)
+		out = append(out, a)
+	}
+	return out
 }

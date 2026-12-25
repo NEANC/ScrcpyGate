@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/mirror"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"maps"
 	"math"
 	"net/http"
@@ -500,6 +501,22 @@ func (s *Server) quality(w http.ResponseWriter, r *http.Request) {
 			fail(w, 503, "quality unavailable")
 			return
 		}
+	}
+	if admin && r.URL.Path == "/api/admin/video" {
+		// The legacy editor expects a settings snapshot. Keep protected values out of this response.
+		rows, err := storage.Rows(s.db, `SELECT key,value FROM settings WHERE key IN (
+			'auto_stop_time','alas_enabled','alas_base_url','alas_current_config','workbench_alas_visible','alas_feature_switches',
+			'ui_system_name','ui_language','ui_theme_mode','expiry_reminder_days','stop_alas_on_expiry','log_retention_days',
+			'access_log_enabled','access_retention_days','_access_log_dropped_total','_access_log_last_drop_ts')`)
+		if err != nil {
+			fail(w, 503, "settings unavailable")
+			return
+		}
+		for _, row := range rows {
+			q.settings[row["key"].(string)] = row["value"].(string)
+		}
+		q.settings["alas_token"] = ""
+		maps.Copy(q.settings, s.geoPolicy(nil))
 	}
 	reply(w, 200, q.payload(admin))
 }

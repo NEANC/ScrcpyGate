@@ -72,13 +72,13 @@ func (s *Store) rotationStatus() (map[string]any, error) {
 		EXISTS(SELECT 1 FROM settings WHERE key='_legacy_env_migrated_v1' AND lower(value) IN ('1','true','yes','on'))`).Scan(&token, &push, &migrated); err != nil {
 		return nil, err
 	}
-	_, currentErr := s.aead(false)
+	key := s.CurrentKeyStatus()
 	previous := strings.TrimSpace(os.Getenv(keyEnv+"_PREVIOUS")) != ""
 	_, prevErr := s.aead(true)
 	pending := s.legacyTokenPending()
 	status := map[string]any{
 		"ok": true, "state": "empty", "format": "empty", "decryptable": token == "", "key_source": nil, "needs_rotation": false,
-		"current_key_configured": !os.IsNotExist(currentErr), "current_key_valid": currentErr == nil,
+		"current_key_configured": key["configured"], "current_key_valid": key["valid"],
 		"previous_key_configured": previous, "previous_key_valid": !previous || prevErr == nil,
 		"legacy_env_token_present": pending, "legacy_env_migrated": migrated,
 	}
@@ -114,7 +114,7 @@ func (s *Store) rotationStatus() (map[string]any, error) {
 	if pending {
 		return failed("legacy_env_pending")
 	}
-	if currentErr != nil {
+	if key["valid"] != true {
 		return failed("key_missing_or_invalid")
 	}
 	if previous && prevErr != nil {

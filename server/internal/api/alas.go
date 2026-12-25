@@ -360,9 +360,19 @@ func (s *Server) alasSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "ALAS unavailable")
 		return
 	}
+	users, err := s.adminUsers()
+	if err != nil {
+		fail(w, 503, "accounts unavailable")
+		return
+	}
 	status["config_statuses"] = s.configStatuses(r.Context(), v, status, bound, names)
-
-	reply(w, 200, M{"ok": true, "settings": v.public(), "status": status, "bound_configs": bound, "assignments": all, "bindings": primaryBindings(all)})
+	status["settings"], status["enabled"], status["token_set"], status["bound_configs"] = v.public(), v.enabled, v.token != "" || v.keyFailed, bound
+	if status["error"] == nil {
+		status["error"] = ""
+	}
+	settings := v.public()
+	settings["token_key"] = s.db.CurrentKeyStatus()
+	reply(w, 200, M{"ok": true, "settings": settings, "status": status, "bound_configs": bound, "assignments": all, "bindings": primaryBindings(users, all)})
 }
 
 // alasConfig reads an administrator-selected file and rejects editing a running target.

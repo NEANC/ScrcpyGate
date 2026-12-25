@@ -26,7 +26,10 @@ func TestQualityAndWorkbench(t *testing.T) {
 	if w := call(s, "GET", prefs, "", sid, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"effective_preset_id":"smooth"`) || !strings.Contains(w.Body.String(), "saved_preference_unavailable") {
 		t.Fatal(w.Code, w.Body)
 	}
-	if w := call(s, "GET", "/api/admin/video", "", admin, ""); w.Code != 200 || strings.Contains(w.Body.String(), "device_public_salt") {
+	if err := db.Save(map[string]string{"alas_token": "v1:sample-private", "push_onepush_config": "p1:sample-private"}); err != nil {
+		t.Fatal(err)
+	}
+	if w := call(s, "GET", "/api/admin/video", "", admin, ""); w.Code != 200 || strings.Contains(w.Body.String(), "device_public_salt") || strings.Contains(w.Body.String(), "sample-private") || !strings.Contains(w.Body.String(), `"alas_token":""`) || !strings.Contains(w.Body.String(), `"geo_mode":`) {
 		t.Fatal(w.Code, w.Body)
 	}
 	if e := db.Save(map[string]string{"workbench_alas_visible": "false"}); e != nil {
