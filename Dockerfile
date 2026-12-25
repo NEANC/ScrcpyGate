@@ -65,7 +65,7 @@ COPY LICENSE THIRD_PARTY.md VERSION scrcpy-server scrcpy-server-v5.1 scrcpy-serv
 USER app
 EXPOSE 5000/tcp 5001/udp
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD curl -fsS "http://127.0.0.1:${WEB_SCRCPY_INTERNAL_PORT:-${WEB_SCRCPY_PORT:-5000}}/healthz" || exit 1
+  CMD ["/app/bin/scrcpygate", "healthcheck"]
 ENTRYPOINT ["/app/bin/scrcpygate"]
 CMD ["serve"]
 

@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -47,13 +48,19 @@ func run(args []string) error {
 		if !strings.EqualFold(os.Getenv("SCRCPYGATE_SHOW_GENERATED_PASSWORD"), "true") {
 			return errors.New("generated password output requires explicit authorization")
 		}
-	case "serve", "ban", "ban-list", "unban", "geo-status", "geo-off", "generate-alas-key", "alas-token-status", "migrate-alas-token", "clear-alas-token":
+	case "healthcheck", "serve", "ban", "ban-list", "unban", "geo-status", "geo-off", "generate-alas-key", "alas-token-status", "migrate-alas-token", "clear-alas-token":
 	default:
 		return errors.New("unknown command")
 	}
 	c, e := config.Load()
 	if e != nil {
 		return e
+	}
+	if cmd == "healthcheck" {
+		return healthcheck(c)
+	}
+	if cmd == "serve" && os.Getenv("ADB_SERVER_SOCKET") == "" {
+		os.Unsetenv("ADB_SERVER_SOCKET")
 	}
 	dir := c.String("WEB_SCRCPY_DATA_DIR", "data")
 	if cmd == "alas-token-status" {
@@ -169,6 +176,46 @@ func run(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(map[string]bool{"ok": true})
 }
 
+// listenAddress resolves both bridge and host networking for the server and its health check.
+func listenAddress(c *config.Config) (string, error) {
+	host := c.String("WEB_SCRCPY_INTERNAL_BIND", c.String("WEB_SCRCPY_BIND", "127.0.0.1"))
+	port, err := strconv.Atoi(c.String("WEB_SCRCPY_INTERNAL_PORT", c.String("WEB_SCRCPY_PORT", "5000")))
+	if err != nil || port < 1 || port > 65535 || strings.ContainsAny(host, "/@?#") {
+		return "", errors.New("invalid server address")
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), nil
+}
+
+// healthcheck queries only the configured HTTP listener without proxying or opening a database.
+func healthcheck(c *config.Config) error {
+	addr, err := listenAddress(c)
+	if err != nil {
+		return err
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	switch host {
+	case "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	}
+	u := url.URL{Scheme: "http", Host: net.JoinHostPort(host, port), Path: "/healthz"}
+	client := http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Get(u.String())
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	var status struct{ OK bool }
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&status) != nil || !status.OK {
+		return errors.New("unhealthy service")
+	}
+	return nil
+}
+
 // serve waits for termination, shuts down HTTP and drains the database writer.
 func serve(s *storage.Store, c *config.Config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -184,11 +231,11 @@ func serve(s *storage.Store, c *config.Config) error {
 	slog.SetDefault(slog.New(slog.NewMultiHandler(slog.NewTextHandler(os.Stderr, nil), mux.RuntimeHandler())))
 	defer slog.SetDefault(previous)
 	slog.Info("ScrcpyGate service initialized")
-	port := c.Int("WEB_SCRCPY_INTERNAL_PORT", c.Int("WEB_SCRCPY_PORT", 5000))
-	if port < 1 || port > 65535 {
-		return errors.New("invalid server port")
+	addr, err := listenAddress(c)
+	if err != nil {
+		return err
 	}
-	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Addr: net.JoinHostPort(c.String("WEB_SCRCPY_INTERNAL_BIND", c.String("WEB_SCRCPY_BIND", "127.0.0.1")), strconv.Itoa(port)), Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
+	srv := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Addr: addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	defer stop()

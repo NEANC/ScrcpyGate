@@ -72,6 +72,23 @@ func (c *Config) Apply(raw []byte) error {
 	return nil
 }
 
+// environment preserves explicit Compose overrides including a reset to the inherited value.
+func environment(key string) string {
+	name := ""
+	switch key {
+	case "SG_AUTO_UPLINK_MBPS":
+		name = "AUTO_UPLINK_MBPS"
+	case "SG_RTC_ENABLED", "SG_RTC_TARGET", "SCRCPY_SERVER_VERSION", "SG_RTC_LAN_IP", "SG_RTC_PUBLIC_HOST", "SG_RTC_PUBLIC_PORT":
+		name = key
+	}
+	if name != "" {
+		if v, ok := strings.CutPrefix(os.Getenv("SCRCPYGATE_COMPOSE_"+name), "set:"); ok {
+			return strings.TrimSpace(v)
+		}
+	}
+	return strings.TrimSpace(os.Getenv(key))
+}
+
 // String resolves runtime overrides, deployment environment, YAML, then defaults.
 func (c *Config) String(key, fallback string) string {
 	if saved := c.saved.Load(); saved != nil {
@@ -79,7 +96,7 @@ func (c *Config) String(key, fallback string) string {
 			return fmt.Sprint(v)
 		}
 	}
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+	if v := environment(key); v != "" {
 		return v
 	}
 	if v, ok := c.file[key]; ok {

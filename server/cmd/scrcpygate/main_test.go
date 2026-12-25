@@ -2,8 +2,11 @@ package main
 
 import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -39,5 +42,33 @@ func TestCommands(t *testing.T) {
 	var n, m int
 	if e = s.QueryRow("SELECT count(*),(SELECT count(*) FROM ip_ban_events) FROM sessions").Scan(&n, &m); e != nil || n != 0 || m != 2 {
 		t.Fatal(n, m, e)
+	}
+}
+
+// TestHealthcheck uses the configured listener without creating application data or following a redirect.
+func TestHealthcheck(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "absent")
+	t.Setenv("WEB_SCRCPY_DATA_DIR", root)
+	t.Setenv("WEB_SCRCPY_INTERNAL_BIND", "0.0.0.0")
+	t.Setenv("WEB_SCRCPY_PORT", "70000")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/healthz" {
+			t.Error(r.URL.Path)
+		}
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+	t.Setenv("WEB_SCRCPY_INTERNAL_PORT", strings.Split(srv.URL, ":")[2])
+	if err := run([]string{"healthcheck"}); err != nil {
+		t.Fatal(err)
+	}
+	bad := httptest.NewServer(http.RedirectHandler(srv.URL+"/healthz", http.StatusFound))
+	defer bad.Close()
+	t.Setenv("WEB_SCRCPY_INTERNAL_PORT", strings.Split(bad.URL, ":")[2])
+	if run([]string{"healthcheck"}) == nil {
+		t.Fatal("followed redirect")
+	}
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatal("healthcheck provisioned data")
 	}
 }

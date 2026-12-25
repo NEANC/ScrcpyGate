@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"net/netip"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -112,7 +111,7 @@ func (c *Config) Fields(area string, device bool) []Field {
 		if _, ok := c.file[f.Name]; ok {
 			f.Source = "yaml"
 		}
-		if os.Getenv(f.Name) != "" {
+		if environment(f.Name) != "" {
 			f.Source = "env"
 		}
 		defaults := base
