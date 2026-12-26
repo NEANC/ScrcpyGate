@@ -10,7 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // TestMonitor exercises USB heartbeats, incident deduplication and scoped forward cleanup using a fake ADB.
@@ -31,7 +30,8 @@ func TestMonitor(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var commands []string
-	var active, peak, alerts atomic.Int32
+	var probes, alerts atomic.Int32
+	bothStarted := make(chan struct{})
 	var offline atomic.Bool
 	m := New(db, cfg, ".")
 	m.ADB.Run = func(ctx context.Context, args ...string) (string, error) {
@@ -41,12 +41,16 @@ func TestMonitor(t *testing.T) {
 		mu.Unlock()
 		switch {
 		case strings.HasSuffix(msg, "get-state"):
-			n := active.Add(1)
-			defer active.Add(-1)
-			if n == 2 {
-				peak.Store(2)
+			// Keep the first probe in flight until the second actually starts.
+			if probes.Add(1) == 2 {
+				close(bothStarted)
 			}
-			time.Sleep(time.Millisecond * 20)
+			select {
+			case <-bothStarted:
+			case <-ctx.Done():
+				t.Error("device probes did not overlap")
+				return "", ctx.Err()
+			}
 			if offline.Load() {
 				return "offline", nil
 			}
@@ -63,8 +67,8 @@ func TestMonitor(t *testing.T) {
 	}
 	ctx := context.Background()
 	m.CheckAll(ctx)
-	if peak.Load() != 2 || m.Status("a").State != "online" {
-		t.Fatal("no concurrent probes")
+	if probes.Load() != 2 || !m.Status("a").OK || !m.Status("b").OK {
+		t.Fatal("initial probe failed", probes.Load(), m.Snapshot())
 	}
 	offline.Store(true)
 	for range 2 {
