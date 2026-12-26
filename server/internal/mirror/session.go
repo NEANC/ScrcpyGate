@@ -51,6 +51,7 @@ type Session struct {
 	lastKey              int64
 	firstFrame           chan struct{}
 	warmUntil            time.Time
+	lastReset            time.Time
 	lastError            string
 	parseFailures        int
 	discarded            int
@@ -194,6 +195,7 @@ func (s *Session) launch(d device.Device, o Options) error {
 	s.started = time.Now()
 	s.lastError, s.parseFailures, s.discarded, s.resyncs = "", 0, 0, 0
 	s.warmUntil = s.started
+	s.lastReset = time.Time{}
 	// RTC negotiation needs the browser to receive its reservation first.
 	if src.RTC == nil && o.Mode != "legacy" {
 		bound := min(30.0, max(0.25, m.cfg.Float("SCRCPY_STREAM_HEALTH_TIMEOUT", 5)))
@@ -571,12 +573,28 @@ func (s *Session) prime(v *Viewer) {
 	v.waiting = false
 }
 
+// recoverViewer waits for a new IDR. Established browsers reject previously seen sequence numbers.
+func (s *Session) recoverViewer(v *Viewer) {
+	v.drain()
+	src := s.source
+	if src.RequestSyncFrame() || src.RTC != nil || len(s.viewers) != 1 || len(s.pending) != 0 {
+		return
+	}
+	// Stock scrcpy can only restart the encoder. Never do this on a shared capture.
+	now := time.Now()
+	if now.Sub(s.lastReset).Seconds() < s.manager.cfg.Float("VIDEO_RESET_COOLDOWN", 0.75) {
+		return
+	}
+	s.lastReset = now
+	s.manager.readers.Go(func() { src.Send([]byte{17}) })
+}
+
 // Prime handles a decoder reset without disrupting anyone else's queue.
 func (s *Session) Prime(v *Viewer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.viewers[v.ID] == v {
-		s.prime(v)
+	if s.source != nil && s.viewers[v.ID] == v && !v.playing {
+		s.recoverViewer(v)
 	}
 }
 
@@ -646,8 +664,7 @@ func (s *Session) publish(src *Source, f Frame) {
 			if f.Key {
 				s.prime(v)
 			} else {
-				v.drain()
-				src.RequestSyncFrame()
+				s.recoverViewer(v)
 			}
 			continue
 		}

@@ -108,6 +108,58 @@ func TestQueueDropRequestsSyncFrame(t *testing.T) {
 	}
 }
 
+// TestDecoderRecovery requires a newer IDR even if the old GOP still fits in the cache.
+func TestDecoderRecovery(t *testing.T) {
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, remote := net.Pipe()
+	defer local.Close()
+	defer remote.Close()
+	src := &Source{Control: local, Version: "5.1", syncRequests: make(chan struct{}, 1)}
+	v := &Viewer{ID: "viewer", Frames: make(chan []byte, 4)}
+	s := &Session{manager: &Manager{cfg: cfg}, source: src, viewers: map[string]*Viewer{v.ID: v}}
+	s.publish(src, Frame{Key: true, Seq: 1, Data: []byte{0, 0, 1, 0x65}})
+	s.publish(src, Frame{Seq: 2, Data: []byte{0, 0, 1, 0x41}})
+	s.Prime(v)
+	if !v.waiting || len(v.Frames) != 0 || len(src.syncRequests) != 1 {
+		t.Fatal("the browser rejects replayed sequence numbers")
+	}
+	s.publish(src, Frame{Key: true, Seq: 3, Data: []byte{0, 0, 1, 0x65}})
+	if v.waiting || len(v.Frames) != 1 {
+		t.Fatal("missing fresh IDR")
+	}
+	frame := <-v.Frames
+	v.Consumed(frame)
+	if be.Uint32(frame[8:]) != 3 {
+		t.Fatal("stale IDR")
+	}
+	// An unpatched server may only reset the encoder for an exclusive viewer.
+	src.syncRequests, src.Version = nil, "3.1"
+	s.pending = map[string]reservation{"reserved": {until: time.Now().Add(time.Minute)}}
+	s.Prime(v)
+	delete(s.pending, "reserved")
+	s.viewers["other"] = &Viewer{}
+	s.Prime(v)
+	delete(s.viewers, "other")
+	if !s.lastReset.IsZero() {
+		t.Fatal("reset interrupted another viewer or reservation")
+	}
+	s.Prime(v)
+	var b [1]byte
+	remote.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := remote.Read(b[:]); err != nil || b[0] != 17 {
+		t.Fatal("missing single-viewer video reset", b, err)
+	}
+	reset := s.lastReset
+	s.Prime(v)
+	if s.lastReset != reset {
+		t.Fatal("duplicate video reset")
+	}
+	s.manager.readers.Wait()
+}
+
 // TestSharedCapture exercises parallel starts, reservations, stale token rejection and isolated queue recovery.
 func TestSharedCapture(t *testing.T) {
 	t.Setenv("VIDEO_QUEUE_MAXSIZE", "3")
