@@ -324,14 +324,7 @@ func (m *Manager) Expire(now time.Time) {
 // Join consumes the matching token exactly once and primes the new queue with a contiguous GOP.
 func (s *Session) Join(user, token string, grid bool) (*Viewer, error) {
 	s.mu.Lock()
-	var syncSource *Source
-	requestSync := false
-	defer func() {
-		s.mu.Unlock()
-		if requestSync && syncSource != nil {
-			syncSource.RequestSyncFrame()
-		}
-	}()
+	defer s.mu.Unlock()
 	s.purge(time.Now())
 	if s.source == nil || token != "" && s.pending[token].user != user {
 		return nil, unavailable
@@ -349,10 +342,6 @@ func (s *Session) Join(user, token string, grid bool) (*Viewer, error) {
 	s.viewers[v.ID] = v
 	s.idle = time.Time{}
 	s.prime(v)
-	if len(s.cache) == 0 {
-		syncSource = s.source
-		requestSync = true
-	}
 	return v, nil
 }
 
@@ -570,6 +559,9 @@ func (v *Viewer) drain() {
 func (s *Session) prime(v *Viewer) {
 	v.drain()
 	if len(s.cache) == 0 || len(s.cache) > cap(v.Frames) {
+		if s.source != nil {
+			s.source.RequestSyncFrame()
+		}
 		return
 	}
 	for _, data := range s.cache {
@@ -582,18 +574,9 @@ func (s *Session) prime(v *Viewer) {
 // Prime handles a decoder reset without disrupting anyone else's queue.
 func (s *Session) Prime(v *Viewer) {
 	s.mu.Lock()
-	var syncSource *Source
-	requestSync := false
+	defer s.mu.Unlock()
 	if s.viewers[v.ID] == v {
 		s.prime(v)
-		if len(s.cache) == 0 {
-			syncSource = s.source
-			requestSync = true
-		}
-	}
-	s.mu.Unlock()
-	if requestSync && syncSource != nil {
-		syncSource.RequestSyncFrame()
 	}
 }
 
@@ -605,13 +588,7 @@ func (s *Session) publish(src *Source, f Frame) {
 		return
 	}
 	s.mu.Lock()
-	requestSync := false
-	defer func() {
-		s.mu.Unlock()
-		if requestSync {
-			src.RequestSyncFrame()
-		}
-	}()
+	defer s.mu.Unlock()
 	if s.source != src {
 		return
 	}
@@ -666,10 +643,11 @@ func (s *Session) publish(src *Source, f Frame) {
 		}
 		if len(v.Frames) >= min(limit, cap(v.Frames)) || soft > 0 && len(v.Frames) >= soft || v.queued.Load()+int64(len(data)) > int64(maxBytes) {
 			v.drops.Add(1)
-			v.drain()
-			requestSync = true
 			if f.Key {
 				s.prime(v)
+			} else {
+				v.drain()
+				src.RequestSyncFrame()
 			}
 			continue
 		}

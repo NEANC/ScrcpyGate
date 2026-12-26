@@ -39,44 +39,32 @@ type Source struct {
 	rate           *rateState
 	RTC            *rtc.Stream
 	Fallback       string
-	syncFrame      bool
-	syncMu         sync.Mutex
-	syncPending    bool
 	syncRequests   chan struct{}
 }
 
 // RequestSyncFrame coalesces viewer recovery hints for the shared encoder.
 func (s *Source) RequestSyncFrame() bool {
-	if !s.syncFrame || s.syncRequests == nil {
-		return false
+	select {
+	case s.syncRequests <- struct{}{}:
+	default:
 	}
-	s.syncMu.Lock()
-	if !s.syncPending {
-		s.syncPending = true
-		select {
-		case s.syncRequests <- struct{}{}:
-		default:
-		}
-	}
-	s.syncMu.Unlock()
-	return true
+	return s.syncRequests != nil
 }
 
 // syncLoop serializes encoder hints and exits with the capture workers.
 func (s *Source) syncLoop(ctx context.Context) {
-	var last time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.syncRequests:
-			if time.Since(last) >= 500*time.Millisecond {
-				last = time.Now()
-				s.Send([]byte{126})
-			}
-			s.syncMu.Lock()
-			s.syncPending = false
-			s.syncMu.Unlock()
+			s.Send([]byte{126})
+		}
+		// Keep one pending hint if a decoder loses another frame during cooldown.
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(500 * time.Millisecond):
 		}
 	}
 }
@@ -389,7 +377,7 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 	// The control channel may reach EOF before the last buffered video frames.
 	workers.Go(func() { io.Copy(io.Discard, control) })
 	ready = true
-	src := &Source{Video: video, Control: control, Version: version, Options: o, Close: stop, RTC: stream, syncFrame: syncFrame}
+	src := &Source{Video: video, Control: control, Version: version, Options: o, Close: stop, RTC: stream}
 	if syncFrame {
 		src.syncRequests = make(chan struct{}, 1)
 		workers.Go(func() { src.syncLoop(ctx) })

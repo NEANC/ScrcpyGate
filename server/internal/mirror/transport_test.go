@@ -54,7 +54,7 @@ func TestRequestSyncFrameCoalesces(t *testing.T) {
 	defer remote.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	src := &Source{Control: local, syncFrame: true, syncRequests: make(chan struct{}, 1)}
+	src := &Source{Control: local, syncRequests: make(chan struct{}, 1)}
 	go src.syncLoop(ctx)
 	got := make(chan byte, 2)
 	go func() {
@@ -87,6 +87,16 @@ func TestRequestSyncFrameCoalesces(t *testing.T) {
 	case b := <-got:
 		t.Fatalf("duplicate request sent: %d", b)
 	case <-time.After(50 * time.Millisecond):
+	}
+	// Another decoder may lose its reference while the encoder is rate-limited.
+	src.RequestSyncFrame()
+	select {
+	case b := <-got:
+		if b != 126 {
+			t.Fatal(b)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("recovery request lost during cooldown")
 	}
 	unsupported := &Source{}
 	if unsupported.RequestSyncFrame() {
@@ -265,7 +275,7 @@ func TestOpenUsesSyncServer(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("scrcpy process did not start")
 	}
-	if !src.syncFrame || !strings.Contains(pushed.Load().(string), "scrcpy-server-auto-5.1") {
+	if src.syncRequests == nil || !strings.Contains(pushed.Load().(string), "scrcpy-server-auto-5.1") {
 		t.Fatal("marked package was not selected")
 	}
 	if len(sockets) != 3 || sockets[0] != sockets[1] || sockets[1] != sockets[2] || !strings.Contains(launcher.Load().(string), "scid="+sockets[0][7:]) {

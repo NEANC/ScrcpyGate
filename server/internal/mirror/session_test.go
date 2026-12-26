@@ -66,7 +66,7 @@ func TestJoinRequestsSyncForEmptyCache(t *testing.T) {
 	defer remote.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	src := &Source{Control: local, syncFrame: true, syncRequests: make(chan struct{}, 1)}
+	src := &Source{Control: local, syncRequests: make(chan struct{}, 1)}
 	go src.syncLoop(ctx)
 	s := &Session{manager: &Manager{cfg: cfg, users: map[string]int{}}, source: src, viewers: map[string]*Viewer{}, pending: map[string]reservation{}}
 	if _, err = s.Join("viewer", "", false); err != nil {
@@ -92,7 +92,7 @@ func TestQueueDropRequestsSyncFrame(t *testing.T) {
 	defer remote.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	src := &Source{Control: local, syncFrame: true, syncRequests: make(chan struct{}, 1)}
+	src := &Source{Control: local, syncRequests: make(chan struct{}, 1)}
 	go src.syncLoop(ctx)
 	v := &Viewer{Frames: make(chan []byte, 4), Done: make(chan struct{}), waiting: true}
 	s := &Session{manager: &Manager{cfg: cfg}, source: src, viewers: map[string]*Viewer{"viewer": v}}
