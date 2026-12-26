@@ -2,8 +2,6 @@ package device
 
 import (
 	"context"
-	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,11 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pgaskin/go-adb/adb"
 	"github.com/pgaskin/go-adb/adb/adbhost"
 	"github.com/pgaskin/go-adb/adb/adbproto"
+	"github.com/pgaskin/go-adb/adb/adbproto/syncproto"
 	"github.com/pgaskin/go-adb/adblib/adbexec/v2"
-	"github.com/pgaskin/go-adb/adblib/adbsync"
 )
 
 const adbOutputLimit = 1 << 20
@@ -192,20 +189,7 @@ func readADBHostPayload(ctx context.Context, conn net.Conn) (string, error) {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	var header [4]byte
-	if _, err := io.ReadFull(conn, header[:]); err != nil {
-		return "", err
-	}
-	length, err := hex.DecodeString(string(header[:]))
-	if err != nil || len(length) != 2 {
-		return "", errADB
-	}
-	n := int(length[0])<<8 | int(length[1])
-	if n > adbOutputLimit {
-		return "", errADB
-	}
-	data := make([]byte, n)
-	_, err = io.ReadFull(conn, data)
+	data, err := adbproto.ReadProtocolBytes(conn, nil)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -265,38 +249,45 @@ func (c *adbClient) push(ctx context.Context, target, local, remote string) erro
 		return err
 	}
 	defer file.Close()
-	d := adbhost.Server(c.dialer(), adbhost.Serial(target))
-	client := &adbsync.Client{Server: d, MaxConns: 1}
-	defer client.CloseIdleConnections()
-	writer, err := client.Create(ctx, remote, 0644, time.Now())
+	conn, err := c.dial(ctx, target, "sync:")
 	if err != nil {
 		return err
 	}
-	stop := context.AfterFunc(ctx, func() { writer.Close() })
-	_, copyErr := io.Copy(writer, file)
-	closeErr := writer.Close()
-	stop()
+	defer conn.Close()
+	// Interrupt both a blocked upload and the wait for the device's final OKAY.
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	if err = syncproto.SyncRequest(conn, syncproto.Packet_SEND_V1, remote+","+strconv.Itoa(0644)); err != nil {
+		return err
+	}
+	writer := syncproto.SyncDataWriter(conn, time.Now().Unix())
+	if _, err = io.Copy(writer, file); err == nil {
+		err = writer.Close()
+	}
+	if err == nil {
+		err = syncproto.SyncResponse(conn)
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return errors.Join(copyErr, closeErr)
+	return err
 }
 
 // shell runs a quoted command and interrupts it when ctx is canceled.
 func (c *adbClient) shell(ctx context.Context, target, command string) (string, error) {
-	conn, err := adb.Exec(ctx, adbhost.Server(c.dialer(), adbhost.Serial(target)), command)
+	conn, err := c.dial(ctx, target, "shell:"+command)
 	if err != nil {
 		return "", err
 	}
 	return readADBOutput(ctx, conn)
 }
 
-// exec opens a shell v1 stream whose lifetime is controlled by the caller.
+// exec skips terminal processing so the helper's signaling stream stays byte-exact.
 func (c *adbClient) exec(ctx context.Context, target, command string) (io.ReadWriteCloser, error) {
-	if !Valid(target, "") || command == "" || strings.ContainsAny(command, "\x00\r\n") {
+	if command == "" || strings.ContainsAny(command, "\x00\r\n") {
 		return nil, errADB
 	}
-	return adb.Exec(ctx, adbhost.Server(c.dialer(), adbhost.Serial(target)), command)
+	return c.dial(ctx, target, "exec:"+command)
 }
 
 // fallback runs unsupported adb commands through the configured adb executable.

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +50,24 @@ func TestADBHostProtocol(t *testing.T) {
 	if err != nil || out != "4321" {
 		t.Fatalf("forward output %q, error %v", out, err)
 	}
+	stream, err := client.exec(ctx, "USB1", "helper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(stream)
+	stream.Close()
+	if err != nil || string(raw) != "binary\x00\n" {
+		t.Fatalf("helper did not use raw exec: %q, %v", raw, err)
+	}
+	file := filepath.Join(t.TempDir(), "test.jar")
+	if err := os.WriteFile(file, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stalled, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer stop()
+	if err := client.push(stalled, "USB1", file, "/data/local/tmp/test.jar"); err != context.DeadlineExceeded || ctx.Err() != nil {
+		t.Fatalf("stalled sync should close at its deadline: %v", err)
+	}
 
 	ctx, cancel = context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
@@ -83,6 +103,11 @@ func serveADBTestConn(conn net.Conn) {
 			return
 		}
 		switch {
+		case service == "exec:helper":
+			_, _ = io.WriteString(conn, "OKAYbinary\x00\n")
+		case service == "sync:":
+			_, _ = io.WriteString(conn, "OKAY")
+			_, _ = io.Copy(io.Discard, r)
 		case strings.HasPrefix(service, "forward:norebind:"):
 			_, _ = io.WriteString(conn, "OKAYOKAY")
 			writeADBTestPayload(conn, "4321")
