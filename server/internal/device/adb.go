@@ -1,4 +1,4 @@
-// Package device owns ADB transport, heartbeat state and on-demand telemetry.
+// Package device owns ADB transport and device state.
 package device
 
 import (
@@ -8,6 +8,7 @@ import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -22,6 +23,8 @@ import (
 type ADB struct {
 	Path string
 	Run  func(context.Context, ...string) (string, error)
+	Dial func(context.Context, string, string) (net.Conn, error)
+	Exec func(context.Context, string, string) (io.ReadWriteCloser, error)
 }
 
 var errADB = errors.New("ADB unavailable")
@@ -58,30 +61,25 @@ func newADB(c *config.Config, root string) ADB {
 		}
 		path = filepath.Join(root, "adb", runtime.GOOS, name)
 	}
-	return ADB{Path: path, Run: func(ctx context.Context, args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, path, args...)
-		cmd.WaitDelay = time.Second
-		stdout, e := cmd.StdoutPipe()
-		if e != nil {
-			return "", e
+	serverAddr, localServer := adbServerAddress(c.String("ADB_SERVER_SOCKET", os.Getenv("ADB_SERVER_SOCKET")))
+	client := &adbClient{path: path, serverAddr: serverAddr, localServer: localServer}
+	a := ADB{Path: path}
+	a.Run = func(ctx context.Context, args ...string) (string, error) {
+		return client.run(ctx, args...)
+	}
+	a.Dial = func(ctx context.Context, target, socket string) (net.Conn, error) {
+		if !Valid(target, "") || socket == "" || strings.ContainsAny(socket, "\x00\r\n") {
+			return nil, errADB
 		}
-		if e = cmd.Start(); e != nil {
-			return "", e
+		return client.dial(ctx, target, "localabstract:"+socket)
+	}
+	a.Exec = func(ctx context.Context, target, command string) (io.ReadWriteCloser, error) {
+		if !Valid(target, "") || command == "" || strings.ContainsAny(command, "\x00\r\n") {
+			return nil, errADB
 		}
-		b, e := io.ReadAll(io.LimitReader(stdout, (1<<20)+1))
-		if e != nil || len(b) > 1<<20 {
-			cmd.Process.Kill()
-			cmd.Wait()
-			return "", errADB
-		}
-		if e = cmd.Wait(); e != nil {
-			if ctx.Err() != nil {
-				return "", ctx.Err()
-			}
-			return "", errADB
-		}
-		return strings.TrimRight(string(b), "\r\n"), nil
-	}}
+		return client.exec(ctx, target, command)
+	}
+	return a
 }
 
 // Command executes a bounded command against one explicitly selected device.
