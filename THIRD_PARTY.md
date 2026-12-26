@@ -29,6 +29,10 @@ Promotion is always manual: validate mirroring and control with the canary image
 the bundled `scrcpy-server`, update the Version and SHA-256 above, then tag `v*` so
 `Builds.yml` publishes the official image. `latest` never moves from the canary workflow.
 
+## Go transport libraries
+
+- [Loupe v0.16.0](https://github.com/bmcreations/loupe/blob/v0.16.0/internal/scrcpy/protocol.go), copyright 2026 Brandon McAnsh, Apache License 2.0 (see [LICENSE](LICENSE)). ScrcpyGate adapts the Go stream and packet readers in `server/internal/scrcpy/protocol.go` for optional metadata, scrcpy 5.1 session records, microsecond timestamps and bounded payloads. It uses the existing Android servers packaged with ScrcpyGate.
+
 ## Android platform-tools
 
 - Directory: `adb/linux/`

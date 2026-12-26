@@ -5,20 +5,20 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
-	"errors"
 	"io"
 	"math"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/scrcpy"
 )
 
 const (
 	maxNAL    = 8 << 20
-	maxFrame  = 16 << 20
 	maxPacket = 24 << 20
 )
 
-var invalidStream = errors.New("invalid scrcpy packet")
+var invalidStream = scrcpy.ErrInvalidStream
 var be = binary.BigEndian
 var prefix = []byte{0, 0, 0, 1}
 var clockStart = time.Now()
@@ -136,6 +136,10 @@ func (d *decoder) unit(data []byte, pts uint64, config, legacy bool) error {
 	if start != 0 {
 		return invalidStream
 	}
+	// Start a fresh configuration without discarding a partial SPS/PPS pair.
+	if config && d.sps != nil && d.pps != nil {
+		d.sps, d.pps = nil, nil
+	}
 	var idr, vcl, hasSPS, hasPPS bool
 	base := 0
 	for offset := 0; offset < len(data); {
@@ -177,11 +181,6 @@ func (d *decoder) unit(data []byte, pts uint64, config, legacy bool) error {
 		}
 		offset = end
 		size = newSize
-	}
-	if !legacy && config && !(hasSPS && hasPPS) {
-		d.sps = nil
-		d.pps = nil
-		return nil
 	}
 	if !legacy && !vcl {
 		return nil
@@ -252,68 +251,33 @@ func (d *decoder) legacy(r io.Reader) error {
 	return io.EOF
 }
 
-// dimensions handles both the 3.1 codec header and 5.1 session/rotation records.
-func (d *decoder) dimensions(data []byte) {
-	w, h := be.Uint32(data), be.Uint32(data[4:])
-	if w > 0 && w <= 65535 && h > 0 && h <= 65535 {
-		d.width = uint16(w)
-		d.height = uint16(h)
-	}
-}
-
 // ReadStream consumes the video channel after the transport's dummy byte handshake.
 func ReadStream(r io.Reader, version, mode string, emit func(Frame)) error {
 	d := decoder{emit: emit}
-	if version != "3.1" && version != "5.1" {
-		return invalidStream
-	}
-	var header [12]byte
 	switch mode {
 	case "legacy":
-		return d.legacy(r)
-	case "protocol":
-		if _, e := io.CopyN(io.Discard, r, 64); e != nil {
-			return e
-		}
-		if _, e := io.ReadFull(r, header[:4]); e != nil {
-			return e
-		}
-		if string(header[:4]) != "h264" {
+		if version != "3.1" && version != "5.1" {
 			return invalidStream
 		}
-		if version == "3.1" {
-			if _, e := io.ReadFull(r, header[:8]); e != nil {
-				return e
-			}
-			d.dimensions(header[:8])
-		}
-	case "raw":
+		return d.legacy(r)
+	case "protocol", "raw":
 	default:
 		return invalidStream
 	}
-	config := uint64(1) << 63
-	if version == "5.1" {
-		config >>= 1
+	stream, err := scrcpy.Open(r, version, mode == "protocol")
+	if err != nil {
+		return err
 	}
 	for {
-		if _, e := io.ReadFull(r, header[:]); e != nil {
-			return e
+		packet, err := stream.ReadPacket()
+		if err != nil {
+			return err
 		}
-		flags := be.Uint64(header[:8])
-		if version == "5.1" && flags>>63 != 0 {
-			d.dimensions(header[4:])
-			continue
+		if packet.NewSession {
+			d.sps, d.pps, d.signature = nil, nil, nil
 		}
-		size := be.Uint32(header[8:])
-		if size == 0 || size > maxFrame {
-			return invalidStream
-		}
-		data := make([]byte, size)
-		if _, e := io.ReadFull(r, data); e != nil {
-			return e
-		}
-		isConfig := flags&config != 0
-		if e := d.unit(annexB(data, isConfig), flags&((config>>1)-1), isConfig, false); e != nil {
+		d.width, d.height = stream.Width, stream.Height
+		if e := d.unit(annexB(packet.Data, packet.Config), packet.PTS, packet.Config, false); e != nil {
 			return e
 		}
 	}

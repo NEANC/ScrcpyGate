@@ -114,3 +114,48 @@ func TestMultiplePictures(t *testing.T) {
 		t.Fatal(sizes)
 	}
 }
+
+// TestSeparateConfig covers encoders which split SPS and PPS into two configuration packets.
+func TestSeparateConfig(t *testing.T) {
+	for _, version := range []string{"3.1", "5.1"} {
+		flag := uint64(1) << 63
+		if version == "5.1" {
+			flag >>= 1
+		}
+		var wire []byte
+		appendFrame := func(flags uint64, data ...byte) {
+			wire = be.AppendUint64(wire, flags)
+			wire = be.AppendUint32(wire, uint32(len(data)))
+			wire = append(wire, data...)
+		}
+		appendFrame(flag, 0, 0, 1, 0x67, 0x11)
+		appendFrame(flag, 0, 0, 1, 0x68, 0x22)
+		appendFrame((flag>>1)|100, 0, 0, 1, 0x65, 0x80)
+		var frames []Frame
+		err := ReadStream(iotest.OneByteReader(bytes.NewReader(wire)), version, "raw", func(f Frame) { frames = append(frames, f) })
+		if err != io.EOF || len(frames) != 1 || !frames[0].Key || !frames[0].Reset || frames[0].PTS != 100 || !bytes.Equal(frames[0].Data, []byte{0, 0, 1, 0x67, 0x11, 0, 0, 1, 0x68, 0x22, 0, 0, 1, 0x65, 0x80}) {
+			t.Fatalf("%s: split decoder configuration lost: %+v %v", version, frames, err)
+		}
+	}
+}
+
+// TestSessionChange rejects invalid dimensions and prevents old decoder metadata crossing rotations.
+func TestSessionChange(t *testing.T) {
+	header := func(width, height uint32) []byte {
+		b := be.AppendUint32(nil, 1<<31)
+		b = be.AppendUint32(b, width)
+		return be.AppendUint32(b, height)
+	}
+	for _, bad := range [][]byte{header(0, 720), header(1280, 65536)} {
+		if err := ReadStream(bytes.NewReader(bad), "5.1", "raw", func(Frame) { t.Fatal("bad session") }); err != invalidStream {
+			t.Fatal("invalid dimensions", err)
+		}
+	}
+	stream := streamFixture("5.1", "raw")
+	rotated := append(header(720, 1280), stream[12:]...)
+	var frames []Frame
+	err := ReadStream(bytes.NewReader(append(stream, rotated...)), "5.1", "raw", func(f Frame) { frames = append(frames, f) })
+	if err != io.EOF || len(frames) != 4 || !frames[2].Key || !frames[2].Reset || frames[2].Width != 720 || frames[2].Height != 1280 || frames[2].Generation != 2 {
+		t.Fatalf("rotated session %+v: %v", frames, err)
+	}
+}
