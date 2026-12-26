@@ -51,7 +51,7 @@ docker compose version
 | ![Resolution, frame rate and bitrate controls](docs/assets/screenshots/en-US-quality.webp) | ![Toolbar and status bar settings by role](docs/assets/screenshots/en-US-mirror-admin.webp) |
 
 - **Watch together and take turns.** Grant view and control permissions separately for each device and set account expiry dates. Other viewers stay connected while one person interacts.
-- **Find the device that needs attention.** Scan the grid, expand a card for CPU, memory and temperature readings where available, then switch to a single view to interact.
+- **Find the device that needs attention.** Check live screens and connection status in the grid, then open a single view to take control.
 - **Match quality to your connection.** Pick a preset and a fullscreen preference. A still screen can stream well below the configured frame rate cap.
 - **Follow automation tasks.** Optionally connect [ALAS](https://github.com/LmeSzinc/AzurLaneAutoScript) to check task status and open its interface from the workbench.
 

@@ -929,16 +929,9 @@
       alasGeneration += 1;
       alasBusy = false;
       updateAlasPolling();
-      var stopped = Promise.resolve();
-      if (!active) {
-        tileList().forEach(function (tile) {
-          closeMetrics(tile);
-        });
-        stopped = stopAll();
-      }
-      updateMetricsPolling();
+      if (!active) return stopAll();
       syncToolbar();
-      return stopped;
+      return Promise.resolve();
     }
 
     function stopForPolicy(mode) {
@@ -1084,7 +1077,6 @@
       slotCount: slotCount
     };
     document.addEventListener('visibilitychange', updateAlasPolling);
-    document.addEventListener('visibilitychange', updateMetricsPolling);
     document.addEventListener('scrcpygate:auth-invalid', destroy);
     global.addEventListener('pagehide', stopAll);
     global.addEventListener('scrcpygate:workbench-alas-visibility', onAlasVisibility);

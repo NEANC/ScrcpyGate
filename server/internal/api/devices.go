@@ -271,25 +271,23 @@ func (s *Server) adbStatus(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, statusPayload(id, st))
 }
 
-// metrics samples only on explicit administrator requests, outside the capture loop.
+// metrics keeps older dashboards compatible without sampling Android hardware.
 func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	u := current(r)
 	if u.Role != "admin" {
 		fail(w, 403, "admin required")
 		return
 	}
-	d, e := s.devices.Get(chi.URLParam(r, "device_id"))
-	if e != nil {
+	if _, e := s.devices.Get(chi.URLParam(r, "device_id")); e != nil {
 		fail(w, 404, "device not found")
 		return
 	}
-	data := s.devices.Metrics(r.Context(), d.Address)
 	latest, e := s.guard.Session(u.sid)
 	if e != nil || latest.Role != "admin" || latest.MustChange {
 		fail(w, 403, "admin required")
 		return
 	}
-	reply(w, 200, data)
+	reply(w, 200, M{"status": "unavailable", "reason": "device_metrics_removed", "cached": false, "sampled_at": nil})
 }
 
 // setPermission turns an explicit manual grant into the source of truth and removes stale control leases.
