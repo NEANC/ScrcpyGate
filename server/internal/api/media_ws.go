@@ -150,6 +150,10 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 		hello["session"] = snap
 		hello["video_codec"] = "h264"
 		hello["video_upstream"] = "adb-forward"
+		if s.devices.ADB.Dial != nil {
+			hello["video_upstream"] = "adb-direct"
+			hello["control_upstream"] = "scrcpy-adb-direct"
+		}
 		requested = !v.Grid && query.Get("rtc") == "1" && s.cfg.Bool("SG_RTC_ENABLED", true) && !s.cfg.Bool("SCRCPYGATE_WS_ONLY", false)
 		connection.bind(session, requested, hello)
 		defer connection.release(session, v)

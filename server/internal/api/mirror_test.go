@@ -39,12 +39,14 @@ func TestMirrorSockets(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer l.Close()
-	_, port, _ := net.SplitHostPort(l.Addr().String())
+	s.devices.ADB.Dial = func(ctx context.Context, target, socket string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "tcp", l.Addr().String())
+	}
 	s.devices.ADB.Run = func(ctx context.Context, args ...string) (string, error) {
 		cmd := strings.Join(args, " ")
 		switch {
-		case strings.Contains(cmd, "forward tcp:0"):
-			return port, nil
+		case strings.Contains(cmd, " forward "):
+			t.Error("unexpected ADB forward")
 		case strings.Contains(cmd, "app_process"):
 			<-ctx.Done()
 		}
@@ -129,7 +131,7 @@ func TestMirrorSockets(t *testing.T) {
 		return c, hello
 	}
 	video, hello := dial("/video?rtc=1&viewer_token="+token, sid)
-	if hello["video_transport"] != "raw-v2" || hello["rtc"] == true {
+	if hello["video_transport"] != "raw-v2" || hello["rtc"] == true || hello["video_upstream"] != "adb-direct" {
 		t.Fatal(hello)
 	}
 	typ, wire, e := video.Read(ctx)

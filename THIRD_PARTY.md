@@ -31,6 +31,7 @@ the bundled `scrcpy-server`, update the Version and SHA-256 above, then tag `v*`
 
 ## Go transport libraries
 
+- [pgaskin/go-adb](https://github.com/pgaskin/go-adb) provides the Go ADB host, device socket and file transfer clients. The version is pinned in `server/go.mod` and its MIT license is included with the Go builds.
 - [Loupe v0.16.0](https://github.com/bmcreations/loupe/blob/v0.16.0/internal/scrcpy/protocol.go), copyright 2026 Brandon McAnsh, Apache License 2.0 (see [LICENSE](LICENSE)). ScrcpyGate adapts the Go stream and packet readers in `server/internal/scrcpy/protocol.go` for optional metadata, scrcpy 5.1 session records, microsecond timestamps and bounded payloads. It uses the existing Android servers packaged with ScrcpyGate.
 
 ## Android platform-tools

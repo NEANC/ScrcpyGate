@@ -2953,7 +2953,7 @@
     var code = msg.rtc_fallback_reason;
     if (state.rtcActive || state.rtcViewer || msg.rtc || state.rawV2Transport !== 'raw-v2' ||
         ['upstream_ice_timeout','upstream_ice','upstream_prepare','upstream_video'].indexOf(code) < 0) return;
-    state.videoUpstream = 'adb-forward';
+    state.videoUpstream = state.videoSocket && state.videoSocket.sgDirectADB ? 'adb-direct' : 'adb-forward';
     state.rtcFallback = true;
     state.rtcFallbackReason = code;
     emitVideoLifecycle('scrcpygate:videoroute');
@@ -3238,8 +3238,9 @@
           state.rawV2PacketUnit = String(msg.video_packet_unit || '');
           state.rawV2ProtocolVersion = Number.isInteger(msg.video_protocol_version) && msg.video_protocol_version >= 0
             ? msg.video_protocol_version : null;
+          ws.sgDirectADB = msg.control_upstream === 'scrcpy-adb-direct';
           state.videoUpstream = videoSourceFromHello(msg);
-          if (state.videoUpstream === 'adb-forward') applyUpstreamFallback(msg);
+          if (state.videoUpstream === 'adb-forward' || state.videoUpstream === 'adb-direct') applyUpstreamFallback(msg);
           recordMediaRoute('video_hello');
           emitVideoLifecycle('scrcpygate:videohello');
           if (msg.rtc && state.rawV2Transport === 'raw-v2') startRTC(ws, msg.rtc_epoch);
@@ -3595,7 +3596,7 @@
   }
 
   function videoSourceFromHello(msg) {
-    if (msg.video_upstream === 'adb-forward' || msg.video_upstream === 'webrtc-helper') return msg.video_upstream;
+    if (['adb-forward', 'adb-direct', 'webrtc-helper'].includes(msg.video_upstream)) return msg.video_upstream;
     // An authenticated RTC readiness announcement is positive helper evidence.
     // Raw v2 alone never means that an ADB video socket was used upstream.
     return msg.rtc === true && msg.video_transport === 'raw-v2' ? 'webrtc-helper' : null;
@@ -3621,7 +3622,7 @@
       ...(media === 'webrtc' && state.rtcRoute ? {rtc_route:state.rtcRoute} : {}),
       ...(media === 'webrtc' && state.rtcPath ? {ice_path:state.rtcPath} : {}),
       browser_to_gateway_control: controlOpen ? 'websocket' : null,
-      gateway_to_device_control: controlOpen ? 'scrcpy-adb-forward' : null,
+      gateway_to_device_control: controlOpen ? (ws && ws.sgDirectADB ? 'scrcpy-adb-direct' : 'scrcpy-adb-forward') : null,
       local_control_lease: controlOpen ? !!state.controlOwnership : null
     };
   }

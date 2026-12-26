@@ -61,23 +61,19 @@ func newADB(c *config.Config, root string) ADB {
 		}
 		path = filepath.Join(root, "adb", runtime.GOOS, name)
 	}
-	serverAddr, localServer := adbServerAddress(c.String("ADB_SERVER_SOCKET", os.Getenv("ADB_SERVER_SOCKET")))
+	socket := c.String("ADB_SERVER_SOCKET", os.Getenv("ADB_SERVER_SOCKET"))
+	serverAddr, localServer := adbServerAddress(socket)
 	client := &adbClient{path: path, serverAddr: serverAddr, localServer: localServer}
-	a := ADB{Path: path}
-	a.Run = func(ctx context.Context, args ...string) (string, error) {
-		return client.run(ctx, args...)
+	// Platform Tools also accepts local Unix server sockets outside the Go TCP client.
+	if strings.HasPrefix(socket, "localfilesystem:") || strings.HasPrefix(socket, "localabstract:") || strings.HasPrefix(socket, "localreserved:") {
+		return ADB{Path: path, Run: client.fallback}
 	}
+	a := ADB{Path: path, Run: client.run, Exec: client.exec}
 	a.Dial = func(ctx context.Context, target, socket string) (net.Conn, error) {
 		if !Valid(target, "") || socket == "" || strings.ContainsAny(socket, "\x00\r\n") {
 			return nil, errADB
 		}
 		return client.dial(ctx, target, "localabstract:"+socket)
-	}
-	a.Exec = func(ctx context.Context, target, command string) (io.ReadWriteCloser, error) {
-		if !Valid(target, "") || command == "" || strings.ContainsAny(command, "\x00\r\n") {
-			return nil, errADB
-		}
-		return client.exec(ctx, target, command)
 	}
 	return a
 }

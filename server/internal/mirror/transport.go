@@ -220,16 +220,16 @@ func supportsSyncFrame(path string) bool {
 	return archive.Comment == "ScrcpyGate:sync-frame-v1"
 }
 
-// dialForward waits for scrcpy's first channel acknowledgement before opening the control channel.
-func dialForward(ctx context.Context, port int, video bool) (net.Conn, error) {
-	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+// dialVideo waits for the Android listener and its tunnel acknowledgement before opening control.
+func dialVideo(ctx context.Context, dial func(context.Context) (net.Conn, error)) (net.Conn, error) {
 	for ctx.Err() == nil {
-		conn, e := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", address)
+		conn, e := dial(ctx)
 		if e == nil {
-			if !video {
-				return conn, nil
+			deadline := time.Now().Add(time.Second)
+			if until, ok := ctx.Deadline(); ok && until.Before(deadline) {
+				deadline = until
 			}
-			conn.SetReadDeadline(time.Now().Add(time.Second))
+			conn.SetReadDeadline(deadline)
 			var b [1]byte
 			if _, e = io.ReadFull(conn, b[:]); e == nil && b[0] == 0 {
 				conn.SetReadDeadline(time.Time{})
@@ -240,7 +240,7 @@ func dialForward(ctx context.Context, port int, video bool) (net.Conn, error) {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(40 * time.Millisecond):
+		case <-time.After(12 * time.Millisecond):
 		}
 	}
 	return nil, ctx.Err()
@@ -291,7 +291,7 @@ func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d 
 	return src, e
 }
 
-// startADB owns a unique remote JAR, abstract socket, forward and process for one capture.
+// startADB owns a unique remote JAR, abstract socket and process for one capture.
 func startADB(parent context.Context, c *config.Config, root string, adb device.ADB, d device.Device, version, encoder, mode string, o Options, hub *rtc.Hub) (*Source, error) {
 	var id [4]byte
 	rand.Read(id[:])
@@ -351,24 +351,35 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 	if _, e := adb.Command(ctx, d.Address, 15*time.Second, "push", filepath.Join(root, file), remote); e != nil {
 		return nil, e
 	}
-	port, cleanup, e := adb.Forward(ctx, d.Address, "scrcpy_"+scid)
-	if e != nil {
-		return nil, e
+	socket := "scrcpy_" + scid
+	dial := func(ctx context.Context) (net.Conn, error) {
+		return adb.Dial(ctx, d.Address, socket)
 	}
-	remove = cleanup
+	if adb.Dial == nil {
+		port, cleanup, e := adb.Forward(ctx, d.Address, socket)
+		if e != nil {
+			return nil, e
+		}
+		remove = cleanup
+		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+		dial = func(ctx context.Context) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, "tcp", addr)
+		}
+	}
 	args := append([]string{"-s", d.Address}, serverArgs(c, version, remote, scid, encoder, mode, d.Address, o, stream != nil, syncFrame && stream != nil)...)
 	workers.Go(func() { defer cancel(); adb.Run(ctx, args...) })
 	handshake, done := context.WithTimeout(ctx, time.Duration(max(1, c.Float("SCRCPY_SOCKET_READY_TIMEOUT", 8))*float64(time.Second)))
 	defer done()
+	var e error
 	if stream != nil {
 		if e = stream.Connected(handshake); e != nil {
 			return nil, rtc.ErrUpstreamVideo
 		}
 		video = stream.Video
-	} else if video, e = dialForward(handshake, port, true); e != nil {
+	} else if video, e = dialVideo(handshake, dial); e != nil {
 		return nil, e
 	}
-	if control, e = dialForward(handshake, port, false); e != nil {
+	if control, e = dial(handshake); e != nil {
 		return nil, e
 	}
 	if e = ctx.Err(); e != nil {

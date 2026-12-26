@@ -186,7 +186,6 @@ func TestOpenUsesSyncServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	_, port, _ := net.SplitHostPort(listener.Addr().String())
 	root := t.TempDir()
 	file, err := os.Create(filepath.Join(root, "scrcpy-server-auto-5.1"))
 	if err != nil {
@@ -203,12 +202,14 @@ func TestOpenUsesSyncServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	var pushed, launcher atomic.Value
+	var sockets []string
 	launched := make(chan struct{})
 	adb := device.ADB{Run: func(ctx context.Context, args ...string) (string, error) {
 		cmd := strings.Join(args, " ")
 		switch {
-		case strings.Contains(cmd, "forward tcp:0"):
-			return port, nil
+		case strings.Contains(cmd, " forward "):
+			t.Error("a direct connection must not allocate a local forward")
+			return "", unavailable
 		case strings.Contains(cmd, "push"):
 			pushed.Store(cmd)
 		case strings.Contains(cmd, "app_process"):
@@ -218,6 +219,17 @@ func TestOpenUsesSyncServer(t *testing.T) {
 		}
 		return "", nil
 	}}
+	// The first attempt precedes the Android listener becoming ready.
+	adb.Dial = func(ctx context.Context, target, socket string) (net.Conn, error) {
+		if target != "emulator-5554" || !strings.HasPrefix(socket, "scrcpy_") {
+			t.Fatal(target, socket)
+		}
+		sockets = append(sockets, socket)
+		if len(sockets) == 1 {
+			return nil, unavailable
+		}
+		return new(net.Dialer).DialContext(ctx, "tcp", listener.Addr().String())
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	received := make(chan byte, 1)
@@ -255,6 +267,9 @@ func TestOpenUsesSyncServer(t *testing.T) {
 	}
 	if !src.syncFrame || !strings.Contains(pushed.Load().(string), "scrcpy-server-auto-5.1") {
 		t.Fatal("marked package was not selected")
+	}
+	if len(sockets) != 3 || sockets[0] != sockets[1] || sockets[1] != sockets[2] || !strings.Contains(launcher.Load().(string), "scid="+sockets[0][7:]) {
+		t.Fatalf("video and control did not connect to one capture: %v", sockets)
 	}
 	if strings.Contains(launcher.Load().(string), "SG_DISPLAY_THREAD") {
 		t.Fatal("non-RTC capture received RTC display tuning")
