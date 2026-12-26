@@ -75,7 +75,7 @@ class ScrcpyInput {
         if (this._virtualKeyboard && 'overlaysContent' in this._virtualKeyboard) {
             try { this._virtualKeyboard.overlaysContent = false } catch (_) { }
         }
-        this._pendingMoveData = null
+        this._pendingMoves = new Map()
         this._moveFlushTimer = null
         // 剪贴板控制消息的序号：scrcpy 只把它回显给客户端用来忽略自己写入的内容，
         // 本客户端不读剪贴板，保持单调递增即可。
@@ -152,20 +152,24 @@ class ScrcpyInput {
         let leftButtonIsPressed = false;
         let rightButtonIsPressed = false;
         let middleButtonIsPressed = false;
-        let touchIsPressed = false;
-        let activeTouchIdentifier = null;
+        const touches = new Map();
         let suppressMouseUntil = 0;
         this._wheelDrag = null;
         this._wheelModeUntil = 0;
         this._wheelPending = null;
+        // 每根手指独立保留位置，鼠标和滚轮继续使用 scrcpy 的默认手指编号。
+        const sendTouch = (action, id, point) => {
+            const data = this.createTouchProtocolData(action, point.x, point.y, this.width, this.height, 0, 0, action === 1 ? 0 : 65535, id);
+            if (action === 2) this.sendMoveData(data, id);
+            else this.sendControlData(data);
+        };
         this._releasePointer = () => {
+            this._pendingMoves.clear();
             this.endWheelDrag();
-            const wasTouching = leftButtonIsPressed || touchIsPressed;
-            leftButtonIsPressed = false;
-            touchIsPressed = false;
-            activeTouchIdentifier = null;
-            this._pendingMoveData = null;
-            if (wasTouching && mouseX !== null && mouseY !== null) {
+            for (const [id, point] of touches) sendTouch(1, id, point);
+            touches.clear();
+            if (leftButtonIsPressed && mouseX !== null && mouseY !== null) {
+                leftButtonIsPressed = false;
                 this.sendControlData(this.createTouchProtocolData(1, mouseX, mouseY, this.width, this.height, 0, 0, 0));
             }
             if (rightButtonIsPressed) {
@@ -177,15 +181,8 @@ class ScrcpyInput {
                 this.snedKeyCode(this.syntheticKeyEvent(), 1, 3);
             }
         };
-        const findTouch = (touchList, identifier) => {
-            if (!touchList) return null;
-            for (let i = 0; i < touchList.length; i++) {
-                if (touchList[i].identifier === identifier) return touchList[i];
-            }
-            return null;
-        };
         this._onMouseDown = (event) => {
-            if (Date.now() < suppressMouseUntil) return;
+            if (touches.size || Date.now() < suppressMouseUntil) return;
             if (videoElement.contains(event.target)) {
                 this.endWheelDrag();
                 if (this.keyboardActive) {
@@ -273,7 +270,7 @@ class ScrcpyInput {
         this._onWheel = (event) => {
             // Browser pinch-to-zoom is a local display action, not a device scroll.
             if (event.ctrlKey || event.metaKey || this._destroyed || document.hidden) return;
-            if (leftButtonIsPressed || touchIsPressed || rightButtonIsPressed || middleButtonIsPressed || event.buttons) return;
+            if (leftButtonIsPressed || touches.size || rightButtonIsPressed || middleButtonIsPressed || event.buttons) return;
             // Only advertise native scrolling on interactive parts of the
             // surface. The full listening container still receives events while
             // passing through letterbox areas.
@@ -303,70 +300,55 @@ class ScrcpyInput {
         this._wheelSurface.addEventListener('wheel', this._onWheel, { capture: true, passive: false });
 
         this._onTouchStart = (event) => {
-            if (!event.changedTouches || event.changedTouches.length < 1 || touchIsPressed) return;
-            this.endWheelDrag();
-            const touch = event.changedTouches[0];
-            if (!this.keyboardActive) this.closeKeyboard(true);
-            const point = this.mapClientToDevice(touch.clientX, touch.clientY, false);
-            if (!point) return;
-
-            touchIsPressed = true;
-            activeTouchIdentifier = touch.identifier;
+            for (const touch of event.changedTouches) {
+                if (touches.size >= 10) break;
+                const id = touch.identifier >>> 0;
+                if (touches.has(id)) continue;
+                const point = this.mapClientToDevice(touch.clientX, touch.clientY, false);
+                if (!point) continue;
+                if (!touches.size) {
+                    this.releasePointer();
+                    if (!this.keyboardActive) this.closeKeyboard(true);
+                }
+                touches.set(id, point);
+                sendTouch(0, id, point);
+            }
+            if (!touches.size) return;
             suppressMouseUntil = Date.now() + 700;
-            mouseX = point.x;
-            mouseY = point.y;
-
-            this.sendControlData(this.createTouchProtocolData(0, mouseX, mouseY, this.width, this.height, 0, 0, 65535));
             event.preventDefault();
         };
         videoElement.addEventListener('touchstart', this._onTouchStart, { passive: false });
 
         this._onTouchMove = (event) => {
-            if (!touchIsPressed) return;
-            const touch = findTouch(event.changedTouches, activeTouchIdentifier) || findTouch(event.touches, activeTouchIdentifier);
-            if (!touch) return;
-            const point = this.mapClientToDevice(touch.clientX, touch.clientY, true);
-            if (!point) return;
-
-            mouseX = point.x;
-            mouseY = point.y;
-            this.sendMoveData(this.createTouchProtocolData(2, mouseX, mouseY, this.width, this.height, 0, 0, 65535));
+            if (!touches.size) return;
+            for (const touch of event.changedTouches) {
+                const id = touch.identifier >>> 0;
+                if (!touches.has(id)) continue;
+                const point = this.mapClientToDevice(touch.clientX, touch.clientY, true);
+                if (!point) continue;
+                touches.set(id, point);
+                sendTouch(2, id, point);
+            }
             event.preventDefault();
         };
         videoElement.addEventListener('touchmove', this._onTouchMove, { passive: false });
 
-        this._onTouchEnd = (event) => {
-            if (!touchIsPressed) return;
-            const touch = findTouch(event.changedTouches, activeTouchIdentifier);
-            if (!touch && findTouch(event.touches, activeTouchIdentifier)) return;
-            if (touch) {
-                const point = this.mapClientToDevice(touch.clientX, touch.clientY, true);
-                if (point) {
-                    mouseX = point.x;
-                    mouseY = point.y;
-                }
+        // touchcancel 可能只取消其中一个触点，取消时沿用该触点最后一次有效坐标。
+        this._onTouchEnd = this._onTouchCancel = (event) => {
+            if (!touches.size) return;
+            for (const touch of event.changedTouches) {
+                const id = touch.identifier >>> 0;
+                const last = touches.get(id);
+                if (!last) continue;
+                const point = event.type === 'touchend' && this.mapClientToDevice(touch.clientX, touch.clientY, true);
+                touches.delete(id);
+                sendTouch(1, id, point || last);
             }
-
-            touchIsPressed = false;
-            activeTouchIdentifier = null;
+            if (!event.touches.length && touches.size) this.releasePointer();
             suppressMouseUntil = Date.now() + 700;
-            if (mouseX !== null && mouseY !== null) {
-                this.sendControlData(this.createTouchProtocolData(1, mouseX, mouseY, this.width, this.height, 0, 0, 0));
-            }
             event.preventDefault();
         };
         videoElement.addEventListener('touchend', this._onTouchEnd, { passive: false });
-
-        this._onTouchCancel = (event) => {
-            if (!touchIsPressed) return;
-            touchIsPressed = false;
-            activeTouchIdentifier = null;
-            suppressMouseUntil = Date.now() + 700;
-            if (mouseX !== null && mouseY !== null) {
-                this.sendControlData(this.createTouchProtocolData(1, mouseX, mouseY, this.width, this.height, 0, 0, 0));
-            }
-            event.preventDefault();
-        };
         videoElement.addEventListener('touchcancel', this._onTouchCancel, { passive: false });
 
         this._onKeyDown = (event) => {
@@ -908,8 +890,9 @@ class ScrcpyInput {
         return this._clipboardSequence;
     }
 
-    sendMoveData(data) {
-        this._pendingMoveData = data;
+    // 同一批次中只合并同一触点的移动。
+    sendMoveData(data, pointerId = -2) {
+        this._pendingMoves.set(pointerId, data);
         if (this._moveFlushTimer) return;
         const flush = () => {
             this._moveFlushTimer = null;
@@ -932,10 +915,10 @@ class ScrcpyInput {
     }
 
     flushPendingMove() {
-        if (!this._pendingMoveData) return;
-        const data = this._pendingMoveData;
-        this._pendingMoveData = null;
-        this.callback(data);
+        for (const [id, data] of this._pendingMoves) {
+            this._pendingMoves.delete(id);
+            this.callback(data);
+        }
     }
 
     invalidateGeometry() {
@@ -1232,7 +1215,8 @@ class ScrcpyInput {
         return this.sendControlData(data);
     }
 
-    createTouchProtocolData(action, x, y, width, height, actionButton, buttons, pressure) {
+    // 浏览器触点使用无符号 32 位编号，鼠标模拟触点保留 scrcpy 的 -2。
+    createTouchProtocolData(action, x, y, width, height, actionButton, buttons, pressure, pointerId = -2) {
         const type = 2; // touch event
 
         const buffer = new ArrayBuffer(1 + 1 + 8 + 4 + 4 + 2 + 2 + 2 + 4 + 4);
@@ -1246,22 +1230,9 @@ class ScrcpyInput {
         view.setUint8(offset, action);
         offset += 1;
 
-        view.setUint8(offset, 0xff);
-        offset += 1;
-        view.setUint8(offset, 0xff);
-        offset += 1;
-        view.setUint8(offset, 0xff);
-        offset += 1;
-        view.setUint8(offset, 0xff);
-        offset += 1;
-        view.setUint8(offset, 0xff);
-        offset += 1;
-        view.setUint8(offset, 0xff);
-        offset += 1;
-        view.setUint8(offset, 0xff);
-        offset += 1;
-        view.setUint8(offset, 0xfe);
-        offset += 1;
+        view.setInt32(offset, pointerId < 0 ? -1 : 0, false);
+        view.setUint32(offset + 4, pointerId, false);
+        offset += 8;
 
         view.setInt32(offset, x, false);
         offset += 4;
@@ -1421,7 +1392,7 @@ class ScrcpyInput {
                 this._moveFlushTimer = null;
             }
             this._destroyed = true;
-            this._pendingMoveData = null;
+            this._pendingMoves.clear();
             this.invalidateGeometry();
             document.removeEventListener('mousedown', this._onMouseDown);
             document.removeEventListener('mouseup', this._onMouseUp);

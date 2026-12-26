@@ -59,6 +59,7 @@ For shared access, configure an [HTTPS reverse proxy](#security-model).
 | Action | How it works |
 | --- | --- |
 | Navigate | Right-click for Back or wake, middle-click for Home. Use the toolbar on touch screens. |
+| Multi-touch | After acquiring control, pinch to zoom or hold one spot while dragging with another finger. Up to 10 simultaneous touches are supported, depending on your touch screen and browser. Switching tabs or rotating the view ends the current gesture. |
 | Enter text | Under **More → Text input**, choose the local input method for clipboard paste or the device input method for physical keystrokes. The active Android field must support paste for clipboard input. |
 | Change orientation | Rotate the local picture or restore automatic orientation under **More**. The Android rotation setting stays unchanged. |
 | Adjust quality | Select a preset in the display settings. A change may be deferred while other viewers share the stream. |

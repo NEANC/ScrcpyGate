@@ -132,7 +132,7 @@
     videoTransition: null,
     staleVideoRetireTimer: null,
     videoOrientation: '',
-    pendingControlMove: null,
+    pendingControlMoves: new Map(),
     controlMoveRetryTimer: null,
     videoLatencyTimer: null,
     videoLatencyLastSeekAt: 0,
@@ -5202,7 +5202,7 @@
         window.clearTimeout(state.controlMoveRetryTimer);
         state.controlMoveRetryTimer = null;
       }
-      state.pendingControlMove = null;
+      state.pendingControlMoves.clear();
       stopControlKeepalive();
       destroyScrcpyInput();
     }
@@ -5438,6 +5438,8 @@
   }
 
   function closeControlSocket() {
+    // 先借用仍有控制权的通道发出最后的抬起事件。
+    destroyScrcpyInput();
     if (state.pendingControl) {
       var pending = state.pendingControl;
       state.pendingControl = null;
@@ -5448,7 +5450,7 @@
       window.clearTimeout(state.controlMoveRetryTimer);
       state.controlMoveRetryTimer = null;
     }
-    state.pendingControlMove = null;
+    state.pendingControlMoves.clear();
     var hadSocket = !!state.controlSocket;
     if (state.controlSocket) {
       try { state.controlSocket.close(); } catch (e) {}
@@ -5457,22 +5459,19 @@
     state.controlSocketDevice = '';
     stopControlKeepalive();
     setControlOwnership(false);
-    destroyScrcpyInput();
     if (hadSocket) recordMediaRoute('control_socket_closed');
   }
 
-  function flushPendingControlMove(bufferedAmount) {
-    var data = state.pendingControlMove;
+  // 网络拥堵时每个触点只保留最新位置，恢复发送后逐个送出。
+  function flushPendingControlMove() {
+    var moves = state.pendingControlMoves;
     var socket = state.controlSocket;
-    if (!data) return;
+    if (!moves.size) return;
     if (!state.controlOwnership || !socket || socket.readyState !== 1) {
-      state.pendingControlMove = null;
+      moves.clear();
       return;
     }
-    var currentBufferedAmount = bufferedAmount === undefined
-      ? Number(socket.bufferedAmount || 0)
-      : bufferedAmount;
-    if (currentBufferedAmount > CONTROL_MOVE_BUFFER_LIMIT) {
+    if (socket.bufferedAmount > CONTROL_MOVE_BUFFER_LIMIT) {
       if (!state.controlMoveRetryTimer) {
         state.controlMoveRetryTimer = window.setTimeout(function () {
           state.controlMoveRetryTimer = null;
@@ -5481,9 +5480,9 @@
       }
       return;
     }
-    state.pendingControlMove = null;
     try {
-      socket.send(data);
+      for (var data of moves.values()) socket.send(data);
+      moves.clear();
     } catch (e) {
       setControlOwnership(false);
       emitControlFailure(e && e.message ? e.message : '控制通道发送失败');
@@ -5527,18 +5526,18 @@
         var socket = state.controlSocket;
         if (!state.controlOwnership || !socket || socket.readyState !== 1) return false;
         var bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : null;
-        var isTouchMove = bytes && bytes[0] === 2 && bytes[1] === 2;
-        var bufferedAmount = Number(socket.bufferedAmount || 0);
-        if (isTouchMove) {
-          state.pendingControlMove = data;
-          flushPendingControlMove(bufferedAmount);
+        var touch = bytes && bytes[0] === 2 && bytes.length === 32 ? new DataView(data) : null;
+        var pointerId = touch && (touch.getUint32(2) + ':' + touch.getUint32(6));
+        if (touch && bytes[1] === 2) {
+          state.pendingControlMoves.set(pointerId, data);
+          flushPendingControlMove();
           return true;
         }
         // Give a pending move a chance before the next important event, but
         // never delay the key, text, touch-down, or touch-up packet itself.
         flushPendingControlMove();
-        // A backpressured move must never be replayed after UP or a new DOWN.
-        if (bytes && bytes[0] === 2) state.pendingControlMove = null;
+        // Only discard retries for the pointer ending or starting its gesture.
+        if (touch) state.pendingControlMoves.delete(pointerId);
         if (!state.controlOwnership || state.controlSocket !== socket) return false;
         try {
           var touchDown = bytes && bytes[0] === 2 && bytes[1] === 0;
@@ -5662,6 +5661,7 @@
 
   function controlReleaseWs(deviceId) {
     if (!state.controlSocket || state.controlSocket.readyState !== 1) return controlReleaseHttp(deviceId);
+    destroyScrcpyInput();
     return new Promise(function (resolve) {
       state.pendingControl = { kind: 'release', resolve: resolve, reject: resolve, timer: window.setTimeout(function () {
         state.pendingControl = null;
