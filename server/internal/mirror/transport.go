@@ -35,6 +35,7 @@ type Source struct {
 	Options        Options
 	Close          func()
 	writer         sync.Mutex
+	touches        map[uint64][32]byte
 	rate           *rateState
 	RTC            *rtc.Stream
 	Fallback       string
@@ -44,11 +45,69 @@ type Source struct {
 func (s *Source) Send(payload []byte) error {
 	s.writer.Lock()
 	defer s.writer.Unlock()
+	if len(payload) != 32 || payload[0] != 2 {
+		return s.writeLocked(ControlWire(payload, s.Version))
+	}
+	id := be.Uint64(payload[2:])
+	_, down := s.touches[id]
+	if payload[1] == 0 {
+		// Both bundled scrcpy versions accept at most ten simultaneous pointers.
+		if down || len(s.touches) >= 10 {
+			return unavailable
+		}
+	} else if !down {
+		// A capture restart may leave a drag in progress on the browser.
+		return nil
+	}
+	if err := s.writeLocked(payload); err != nil {
+		return err
+	}
+	if payload[1] == 1 {
+		delete(s.touches, id)
+	} else {
+		if s.touches == nil {
+			s.touches = make(map[uint64][32]byte)
+		}
+		s.touches[id] = [32]byte(payload)
+	}
+	return nil
+}
+
+// writeLocked bounds a whole batch of control messages to one write deadline.
+func (s *Source) writeLocked(payload []byte) error {
 	if e := s.Control.SetWriteDeadline(time.Now().Add(time.Second)); e != nil {
 		return e
 	}
-	_, e := s.Control.Write(ControlWire(payload, s.Version))
+	_, e := s.Control.Write(payload)
 	return e
+}
+
+// hasTouches lets the periodic lease check skip idle and busy control sockets.
+func (s *Source) hasTouches() bool {
+	if !s.writer.TryLock() {
+		return false
+	}
+	defer s.writer.Unlock()
+	return len(s.touches) > 0
+}
+
+// releaseTouches sends UP at each last position before a different owner can send DOWN.
+func (s *Source) releaseTouches() {
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	if len(s.touches) == 0 {
+		return
+	}
+	releases := make([]byte, 0, 32*len(s.touches))
+	for _, packet := range s.touches {
+		packet[1] = 1
+		clear(packet[22:]) // pressure, action button and buttons
+		releases = append(releases, packet[:]...)
+	}
+	clear(s.touches)
+	if s.writeLocked(releases) != nil {
+		s.Control.Close()
+	}
 }
 
 // serverArgs builds only validated flags. Neither addresses nor user strings are embedded in Android shell code.

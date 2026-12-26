@@ -120,7 +120,17 @@ func (s *Server) lease(id, user, client, op string, onlyFree bool, data []byte) 
 	if _, e = tx.Exec("INSERT OR REPLACE INTO control_locks(device_id,username,client_id,acquired_at,expires_at) VALUES(?,?,?,?,?)", id, user, client, l.acquired, l.expires); e != nil || tx.Commit() != nil {
 		return result(false, controlLock{})
 	}
+	if !same {
+		s.releaseTouches(id)
+	}
 	return result(true, l)
+}
+
+// releaseTouches runs under the device mutex, after the lease transaction has ended.
+func (s *Server) releaseTouches(id string) {
+	if session := s.mirrors.Session(id); session != nil {
+		session.ReleaseTouches()
+	}
 }
 
 // release cannot remove another connection's newer grant during a delayed disconnect.
@@ -128,16 +138,25 @@ func (s *Server) release(id, user, client string, force bool) bool {
 	mu := s.deviceMutex(id)
 	mu.Lock()
 	res, e := s.db.Exec("DELETE FROM control_locks WHERE device_id=? AND (? OR expires_at<=unixepoch() OR (username=? AND client_id=?))", id, force, user, client)
-	mu.Unlock()
 	if e != nil {
+		mu.Unlock()
 		return false
 	}
-	if n, _ := res.RowsAffected(); n > 0 {
-		s.announceLock(id)
-		return true
+	n, _ := res.RowsAffected()
+	free := n > 0
+	if n == 0 {
+		// Permission revocation can delete the row before the socket closes.
+		l, err := readLock(s.db, id)
+		free = err == nil && l.user == ""
 	}
-	l, e := readLock(s.db, id)
-	return e == nil && l.user == ""
+	if free {
+		s.releaseTouches(id)
+	}
+	mu.Unlock()
+	if n > 0 {
+		s.announceLock(id)
+	}
+	return free
 }
 
 // controlRequest uses the HTTP identity until the controlling WebSocket upgrades it.

@@ -262,6 +262,7 @@ func (s *Session) closeSource(restart bool) {
 	s.total = 0
 	s.lastKey = 0
 	s.peak = 0
+	src.releaseTouches()
 	src.Close()
 	m := s.manager
 	m.mu.Lock()
@@ -308,6 +309,11 @@ func (m *Manager) Expire(now time.Time) {
 			continue
 		}
 		s.purge(now)
+		if src := s.source; src != nil && m.Owner != nil && src.hasTouches() {
+			if user, _ := m.Owner(s.id); user == "" {
+				src.releaseTouches()
+			}
+		}
 		if len(s.viewers)+len(s.pending) == 0 && (s.idle.IsZero() || now.Sub(s.idle) >= grace) {
 			s.stopLocked()
 		}
@@ -479,6 +485,16 @@ func (s *Session) Controller(id string) (string, string) {
 		return v.User, v.linked
 	}
 	return v.User, v.ID
+}
+
+// ReleaseTouches is called while lease changes and incoming input are serialized.
+func (s *Session) ReleaseTouches() {
+	s.mu.Lock()
+	src := s.source
+	s.mu.Unlock()
+	if src != nil {
+		src.releaseTouches()
+	}
 }
 
 // Send writes a validated user control message only to the current transport.

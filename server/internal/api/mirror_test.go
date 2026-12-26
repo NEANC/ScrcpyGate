@@ -1,10 +1,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -48,7 +50,7 @@ func TestMirrorSockets(t *testing.T) {
 		}
 		return "device", nil
 	}
-	out := make(chan byte, 4)
+	out := make(chan []byte, 16)
 	go func() {
 		v, e := l.Accept()
 		if e != nil {
@@ -63,12 +65,18 @@ func TestMirrorSockets(t *testing.T) {
 		defer c.Close()
 		v.Write([]byte{128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 1, 0x67, 0x11, 0, 0, 1, 0x68, 0x22})
 		v.Write([]byte{64, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 1, 0x65, 0x80})
-		var b [1]byte
 		for {
-			if _, e = c.Read(b[:]); e != nil {
+			b := make([]byte, 1)
+			if _, e = io.ReadFull(c, b); e != nil {
 				return
 			}
-			out <- b[0]
+			if b[0] == 2 {
+				b = append(b, make([]byte, 31)...)
+				if _, e = io.ReadFull(c, b[1:]); e != nil {
+					return
+				}
+			}
+			out <- b
 		}
 	}()
 	w := call(s, "PUT", "/api/admin/devices", `{"address":"test-USB"}`, admin, key)
@@ -147,7 +155,7 @@ func TestMirrorSockets(t *testing.T) {
 	if receive(ctrl, "control_lock")["ok"] != true {
 		t.Fatal("lease")
 	}
-	other, _ := dial("/control", admin)
+	other, otherHello := dial("/control", admin)
 	wsjson.Write(ctx, other, M{"type": "acquire_control"})
 	if receive(other, "control_lock")["ok"] != false {
 		t.Fatal("lease stolen")
@@ -159,24 +167,65 @@ func TestMirrorSockets(t *testing.T) {
 	ctrl.Write(ctx, websocket.MessageBinary, []byte{125, 0, 1, 2, 3})
 	receive(ctrl, "error")
 	ctrl.Write(ctx, websocket.MessageBinary, []byte{5})
-	select {
-	case v := <-out:
-		if v != 5 {
-			t.Fatal(v)
+	// Read the exact messages sent to Android, including synthetic releases.
+	next := func() []byte {
+		t.Helper()
+		select {
+		case packet := <-out:
+			return packet
+		case <-time.After(time.Second):
+			t.Fatal("missing control packet")
+			return nil
 		}
-	case <-ctx.Done():
-		t.Fatal("control timeout")
+	}
+	if packet := next(); !bytes.Equal(packet, []byte{5}) {
+		t.Fatal(packet)
+	}
+	// The high half of the pointer ID must survive a change of controller.
+	touch := func(action, finger, x byte) []byte {
+		b := make([]byte, 32)
+		b[0], b[1], b[3], b[13], b[17], b[18], b[20] = 2, action, finger, x, 42, 5, 3
+		if action != 1 {
+			b[22], b[23] = 255, 255
+		}
+		return b
+	}
+	// Confirm that each accepted event traverses the WebSocket and control socket.
+	inject := func(c *websocket.Conn, b []byte) {
+		t.Helper()
+		if err := c.Write(ctx, websocket.MessageBinary, b); err != nil {
+			t.Fatal(err)
+		}
+		if got := next(); !bytes.Equal(got, b) {
+			t.Fatalf("got %x, want %x", got, b)
+		}
 	}
 	if w = call(s, "GET", "/api/workbench/snapshot", "", sid, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"viewer_count":1`) || strings.Contains(w.Body.String(), token) || strings.Contains(w.Body.String(), "test-USB") {
 		t.Fatal(w.Code, w.Body)
 	}
+	inject(ctrl, touch(0, 1, 50))
+	inject(ctrl, touch(0, 2, 80))
+	inject(ctrl, touch(2, 1, 60))
 	wsjson.Write(ctx, other, M{"type": "takeover_control"})
 	if receive(other, "control_lock")["ok"] != true {
 		t.Fatal("takeover failed")
 	}
+	releases := map[byte][]byte{1: touch(1, 1, 60), 2: touch(1, 2, 80)}
+	for len(releases) > 0 {
+		got := next()
+		if len(got) != 32 || !bytes.Equal(got, releases[got[3]]) {
+			t.Fatalf("unexpected takeover release %x", got)
+		}
+		delete(releases, got[3])
+	}
 	ctrl.Write(ctx, websocket.MessageBinary, []byte{6})
 	if receive(ctrl, "control_lock")["ok"] != false {
 		t.Fatal("stale lease")
+	}
+	inject(other, touch(0, 1, 73))
+	other.CloseNow()
+	if got := next(); !bytes.Equal(got, touch(1, 1, 73)) {
+		t.Fatalf("disconnect release %x", got)
 	}
 	w = call(s, "POST", "/api/admin/devices/"+pub+"/control/transfer", `{"target_client_id":"`+hello["client_id"].(string)+`"}`, admin, key)
 	if w.Code != 200 {
@@ -186,7 +235,42 @@ func TestMirrorSockets(t *testing.T) {
 	if receive(ctrl, "control_lock")["ok"] != true {
 		t.Fatal("transfer did not target active websocket")
 	}
+	inject(ctrl, touch(0, 1, 21))
+	s.release(id, "admin", otherHello["client_id"].(string), false)
+	inject(ctrl, touch(2, 1, 22))
+	inject(ctrl, touch(0, 2, 23))
+	inject(ctrl, touch(1, 2, 23))
+	wsjson.Write(ctx, ctrl, M{"type": "control_keepalive"})
+	if receive(ctrl, "control_lock")["ok"] != true {
+		t.Fatal("stale disconnect affected the current owner")
+	}
+	if _, e = db.Exec("UPDATE control_locks SET expires_at=0 WHERE device_id=?", id); e != nil {
+		t.Fatal(e)
+	}
+	s.mirrors.Expire(time.Now())
+	if got := next(); !bytes.Equal(got, touch(1, 1, 22)) {
+		t.Fatalf("expired lease release %x", got)
+	}
+	wsjson.Write(ctx, ctrl, M{"type": "acquire_control"})
+	if receive(ctrl, "control_lock")["ok"] != true {
+		t.Fatal("reacquire failed")
+	}
+	// An old drag must not recreate a released pointer, even after reacquiring.
+	ctrl.Write(ctx, websocket.MessageBinary, touch(2, 1, 22))
+	ctrl.Write(ctx, websocket.MessageBinary, touch(1, 1, 22))
+	for finger := byte(1); finger <= 10; finger++ {
+		inject(ctrl, touch(0, finger, 60))
+	}
+	ctrl.Write(ctx, websocket.MessageBinary, touch(0, 11, 60))
+	receive(ctrl, "error")
+	for finger := byte(1); finger <= 10; finger++ {
+		inject(ctrl, touch(1, finger, 60))
+	}
+	inject(ctrl, touch(0, 1, 24))
 	grant("false")
+	if got := next(); !bytes.Equal(got, touch(1, 1, 24)) {
+		t.Fatalf("revocation release %x", got)
+	}
 	for _, c := range []*websocket.Conn{video, ctrl} {
 		if _, _, e = c.Read(ctx); websocket.CloseStatus(e) != 4403 {
 			t.Fatal("access not revoked", e)
