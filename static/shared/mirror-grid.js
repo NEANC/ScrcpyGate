@@ -318,6 +318,7 @@
         lastFedSequence: 0,
         lastFedSequenceSeen: false,
         awaitingKeyframe: false,
+        keyframeRequestAt: 0,
         sourceAspect: 0,
         configGeneration: 0,
         configGenerationSeen: false,
@@ -545,10 +546,11 @@
           onReady: function () {
             if (tile.jmuxer !== player) return;
             try {
-              if (RawV2.flushStartup && !RawV2.flushStartup(player, tile.video)) tile.awaitingKeyframe = true;
+              if (RawV2.flushStartup && !RawV2.flushStartup(player, tile.video)) requestKeyframe(tile);
             } catch (error) {
               destroyPlayer(tile);
               tile.keyframeSeen = false;
+              requestKeyframe(tile);
               return;
             }
             if (tile.video && typeof tile.video.play === 'function') {
@@ -577,6 +579,7 @@
       tile.lastFedSequence = 0;
       tile.lastFedSequenceSeen = false;
       tile.awaitingKeyframe = false;
+      tile.keyframeRequestAt = 0;
       tile.configGeneration = 0;
       tile.configGenerationSeen = false;
       tile.keyframeSeen = false;
@@ -639,6 +642,15 @@
        做法是让服务端认得出这是宫格连接（URL 带 view=grid，见 openSocket），
        邀请/接入对齐都跳过它；这里也不再把宫格事件喂进记录时间线。 */
 
+    // 保留上一帧并按观看端限频，避免宫格遇到断帧后一直等待自然关键帧。
+    function requestKeyframe(tile) {
+      tile.awaitingKeyframe = true;
+      var now = Date.now();
+      if (!tile.ws || tile.ws.readyState !== 1 || now - tile.keyframeRequestAt < 1000) return;
+      tile.keyframeRequestAt = now;
+      tile.ws.send(JSON.stringify({ type: 'player_reset' }));
+    }
+
     function feedPacket(tile, data) {
       // 停止/错误后仍可能有在途帧到达，此时不要再重建播放器。
       if (tile.state === 'idle' || tile.state === 'error') return;
@@ -654,24 +666,27 @@
       var packet;
       try { packet = RawV2.parse(bytes); } catch (error) { return; }
       if (!acceptPacket(tile, packet)) return;
-      if (!tile.keyframeSeen && !packet.keyframe) return;
-      if (tile.keyframeSeen && !packet.keyframe) {
-        // 观看端加入时服务端会先补发一个缓存关键帧，随后直接跳到当前进度，
-        // 中间缺失的 P 帧会让解码器输出绿屏。检测到跳号就丢弃到下一个关键帧，
-        // 期间保留上一帧画面（服务端因队列丢帧时也会走到这里，语义一致）。
+      if (!packet.keyframe) {
         var expectedSequence = ((tile.lastFedSequence + 1) >>> 0) || 1;
-        if (tile.lastFedSequenceSeen && packet.sequence !== expectedSequence) {
-          tile.awaitingKeyframe = true;
+        if (!tile.keyframeSeen || tile.awaitingKeyframe || (tile.lastFedSequenceSeen && packet.sequence !== expectedSequence)) {
+          requestKeyframe(tile);
+          return;
         }
       }
-      if (tile.awaitingKeyframe && !packet.keyframe) return;
       if (!ensurePlayer(tile)) return;
+      try {
+        RawV2.feedAccessUnit(tile.jmuxer, tile.video, packet);
+      } catch (error) {
+        destroyPlayer(tile);
+        tile.keyframeSeen = false;
+        requestKeyframe(tile);
+        return;
+      }
       tile.keyframeSeen = true;
       tile.awaitingKeyframe = false;
       tile.lastFedSequence = packet.sequence;
       tile.lastFedSequenceSeen = true;
       markFrame(tile);
-      try { RawV2.feedAccessUnit(tile.jmuxer, tile.video, packet); } catch (error) {}
     }
 
     function markFrame(tile) {
