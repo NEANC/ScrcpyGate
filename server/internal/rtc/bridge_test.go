@@ -162,6 +162,55 @@ func TestBridgeOptions(t *testing.T) {
 	}
 }
 
+// TestShellQuote preserves argument boundaries in the Android shell command.
+func TestShellQuote(t *testing.T) {
+	for input, want := range map[string]string{
+		"/data/local/tmp/sg-rtc-id": "'/data/local/tmp/sg-rtc-id'",
+		"a'b":                       "'a'\\''b'",
+	} {
+		if got := shellQuote(input); got != want {
+			t.Fatalf("shellQuote(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+// TestLaunchStreamUsesSignalingProtocol checks bidirectional signaling and close handling.
+func TestLaunchStreamUsesSignalingProtocol(t *testing.T) {
+	local, remote := net.Pipe()
+	defer remote.Close()
+	p := launchStream(local)
+	written := make(chan Message, 1)
+	go func() {
+		var m Message
+		if err := json.NewDecoder(remote).Decode(&m); err == nil {
+			written <- m
+		}
+	}()
+	if err := p.send(Message{"type": "offer", "sdp": "test"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case m := <-written:
+		if m["type"] != "offer" || m["sdp"] != "test" {
+			t.Fatalf("unexpected request %#v", m)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("stream did not write signaling request")
+	}
+	if _, err := remote.Write([]byte("{\"type\":\"connected\"}\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.wait(t.Context(), p.events, "connected", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	p.stop()
+	select {
+	case <-p.done:
+	default:
+		t.Fatal("stream reader remained open after stop")
+	}
+}
+
 // TestPackagedBridge resolves the native executable when launched without the preview script.
 func TestPackagedBridge(t *testing.T) {
 	root := t.TempDir()

@@ -180,8 +180,16 @@ func (s *Stream) offer(ctx context.Context, agent *pipe, sdp string) error {
 	return nil
 }
 
+// shellQuote wraps one argument for the Android shell command parser.
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
 // Prepare installs only the helper for the device ABI, then launches the native agent over an ADB pipe.
 func (h *Hub) Prepare(ctx context.Context, c *config.Config, root string, adb device.ADB, target, scid string) (*Stream, error) {
+	if adb.Exec == nil {
+		return nil, unavailable
+	}
 	host := bridgePath(c, root)
 	abi, e := adb.Command(ctx, target, 3*time.Second, "shell", "getprop", "ro.product.cpu.abi")
 	if e != nil {
@@ -206,9 +214,14 @@ func (h *Hub) Prepare(ctx context.Context, c *config.Config, root string, adb de
 	if e != nil {
 		return nil, e
 	}
-	s.agent, e = launch(adb.Path, "-s", target, "shell", "-T", remote, "device", scid)
+	command := shellQuote(remote) + " " + shellQuote("device") + " " + shellQuote(scid) + " 2>/dev/null"
+	var agentStream io.ReadWriteCloser
+	agentStream, e = adb.Exec(ctx, target, command)
 	if e == nil {
+		s.agent = launchStream(agentStream)
 		e = s.offer(ctx, s.agent, sdp)
+	} else if agentStream != nil {
+		_ = agentStream.Close()
 	}
 	if e != nil {
 		s.Close()

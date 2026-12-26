@@ -19,15 +19,17 @@ type event struct {
 	Port                        int
 }
 type pipe struct {
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
-	events  chan event
-	done    chan struct{}
-	mu      sync.Mutex
-	writer  sync.Mutex
-	pending map[string]chan event
-	syncs   map[string]chan struct{}
-	users   int
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	stream      io.ReadWriteCloser
+	streamClose sync.Once
+	events      chan event
+	done        chan struct{}
+	mu          sync.Mutex
+	writer      sync.Mutex
+	pending     map[string]chan event
+	syncs       map[string]chan struct{}
+	users       int
 }
 
 var unavailable = errors.New("WebRTC helper unavailable")
@@ -54,10 +56,21 @@ func launch(binary string, args ...string) (*pipe, error) {
 	return p, nil
 }
 
+// launchStream connects the existing signaling protocol to a full-duplex ADB shell stream.
+func launchStream(stream io.ReadWriteCloser) *pipe {
+	p := &pipe{stdin: stream, stream: stream, events: make(chan event, 8), done: make(chan struct{}), pending: map[string]chan event{}, syncs: map[string]chan struct{}{}}
+	go p.drain(stream)
+	return p
+}
+
 // drain demultiplexes RPC responses, encoder hints and initial handshakes independently.
 func (p *pipe) drain(out io.ReadCloser) {
 	defer close(p.done)
-	defer p.cmd.Wait()
+	if p.cmd != nil {
+		defer p.cmd.Wait()
+	} else {
+		defer p.closeStream()
+	}
 	scanner := bufio.NewScanner(out)
 	scanner.Buffer(make([]byte, 4096), 256<<10)
 	for scanner.Scan() {
@@ -85,18 +98,31 @@ func (p *pipe) drain(out io.ReadCloser) {
 		}
 		p.mu.Unlock()
 	}
-	if scanner.Err() != nil {
+	if scanner.Err() != nil && p.cmd != nil {
 		p.cmd.Process.Kill()
 	}
 }
 
+// closeStream makes concurrent timeout and shutdown paths safe for the ADB transport.
+func (p *pipe) closeStream() {
+	p.streamClose.Do(func() { _ = p.stream.Close() })
+}
+
 // stop lets the process release its UDP mux on stdin EOF, bounding shutdown for a stalled agent.
 func (p *pipe) stop() {
-	p.stdin.Close()
+	if p.stream != nil {
+		p.closeStream()
+	} else {
+		p.stdin.Close()
+	}
 	select {
 	case <-p.done:
 	case <-time.After(2 * time.Second):
-		p.cmd.Process.Kill()
+		if p.cmd != nil {
+			p.cmd.Process.Kill()
+		} else {
+			p.closeStream()
+		}
 		<-p.done
 	}
 }
@@ -123,7 +149,13 @@ func (p *pipe) wait(ctx context.Context, ch <-chan event, typ string, ttl time.D
 func (p *pipe) send(m Message) error {
 	p.writer.Lock()
 	defer p.writer.Unlock()
-	done := time.AfterFunc(3*time.Second, func() { p.cmd.Process.Kill() })
+	done := time.AfterFunc(3*time.Second, func() {
+		if p.cmd != nil {
+			p.cmd.Process.Kill()
+		} else {
+			p.closeStream()
+		}
+	})
 	defer done.Stop()
 	return json.NewEncoder(p.stdin).Encode(m)
 }
