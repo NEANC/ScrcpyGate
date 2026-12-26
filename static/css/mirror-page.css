@@ -1328,18 +1328,6 @@
     .mg-slot:focus-visible { outline:none; border-color:#007aff; box-shadow:0 0 0 2px rgba(0,122,255,.28); }
     .mg-slot .mg-btn-primary { pointer-events:none; }
     .mg-slot .mg-btn-primary { color:var(--c-text-sub); background:var(--c-hover); border:1px dashed var(--c-border); box-shadow:none; }
-    .mg-metrics { padding:6px 2px 2px; border-top:1px solid var(--c-border); color:var(--c-text-sub); font-size:11px; line-height:1.6; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
-    .mg-metric-row { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 3px; min-width:0; }
-    .mg-metric-row > span { flex:none; }
-    .mg-metric-row strong { font-weight:600; min-width:0; overflow-wrap:anywhere; }
-    .mg-metric-row [data-tone="normal"] { color:#17703d; }
-    .mg-metric-row [data-tone="warning"] { color:#936000; }
-    .mg-metric-row [data-tone="danger"], .mg-metrics-error { color:#b3243b; }
-    html.dark .mg-metric-row [data-tone="normal"] { color:#86dca4; }
-    html.dark .mg-metric-row [data-tone="warning"] { color:#f4ce86; }
-    html.dark .mg-metric-row [data-tone="danger"], html.dark .mg-metrics-error { color:#ff9caf; }
-    .mg-metrics-error { display:block; line-height:1.5; margin-top:4px; }
-    .mg-metrics-button[aria-expanded="true"] { color:var(--brand-400); border-color:var(--brand-400); }
     /* One compact status rail; full labels remain available to keyboard and screen readers. */
     .mg-alas { display:flex; align-items:center; gap:8px; flex:0 0 auto; min-width:0; padding:2px 0; }
     .mg-alas-head { flex:none; font-size:11px; color:var(--c-text-sub); }
@@ -1897,7 +1885,7 @@
     .app .mg-stage[role="button"] { cursor:pointer; touch-action:manipulation; }
     .app .mg-stage[role="button"]:focus-visible { outline:2px solid var(--brand-400); outline-offset:2px; }
     .app .mg-stage[role="button"]:active { box-shadow:inset 0 0 0 2px var(--brand-400); }
-    .app .mg-tile.is-compact > :is(.mg-actions,.mg-metrics) { display:none; }
+    .app .mg-tile.is-compact > .mg-actions { display:none; }
 
     /* Workbench motion values are project choices, not fixed HIG specifications. */
     .app {

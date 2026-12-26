@@ -96,16 +96,8 @@ func TestMonitor(t *testing.T) {
 	}
 }
 
-// TestSnapshot verifies active CPU counters and distinguishes HAL CPU readings from other sensors.
-func TestSnapshot(t *testing.T) {
-	values := parseMetrics("cpu 10 0 10 80\nMEMORY\nMemTotal: 1024 kB\nMemAvailable: 124 kB\nCPU_END\ncpu 30 0 20 150\nCPU_FALLBACK\n", "Current temperatures from HAL:\n  Temperature{mValue=42.4, mType=0, foo}\n  Temperature{mValue=89, mType=2, foo}\nThresholds:\n  Temperature{mValue=115, mType=0, foo}\nTHERMAL_SYSFS\ncpu|66000\n", "level: 80\nscale: 100\n", "mWakefulness=Awake")
-	if values["cpu_percent"] != 30.0 || values["memory_used_bytes"] != int64(900*1024) || values["temperature_celsius"] != 42.4 || values["battery_percent"] != 80.0 || values["screen_on"] != true {
-		t.Fatal(values)
-	}
-	vals := parseMetrics("\nMEMORY\n\nCPU_END\n\nCPU_FALLBACK\n 30.9% TOTAL:", "\nTHERMAL_SYSFS\ncpu-big|63000\nskin|70000", "", "")
-	if vals["cpu_percent"] != 30.9 || vals["temperature_celsius"] != 63.0 || vals["screen_on"] != nil {
-		t.Fatal(vals)
-	}
+// TestValidDeviceAddress covers accepted and rejected ADB target identifiers.
+func TestValidDeviceAddress(t *testing.T) {
 	for _, bad := range []string{"-a", "example.test", "10.0.0.1:0", "host:abc", "host:65536", "bad\nserial"} {
 		if Valid(bad, "name") {
 			t.Fatal(bad)

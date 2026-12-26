@@ -86,3 +86,21 @@ func TestDevicesAndGrants(t *testing.T) {
 		t.Fatal(w.Code, w.Body)
 	}
 }
+
+// TestDeviceMetricsAreDisabled keeps the route compatible without sampling Android hardware.
+func TestDeviceMetricsAreDisabled(t *testing.T) {
+	s, db := fixture(t)
+	admin, key := adminSession(t, s)
+	if _, e := db.Exec("INSERT INTO devices(id,name,address,created_at) VALUES ('metrics-device','Metrics','USB1','now')"); e != nil {
+		t.Fatal(e)
+	}
+	s.devices.ADB.Run = func(context.Context, ...string) (string, error) {
+		t.Fatal("metrics endpoint invoked ADB")
+		return "", nil
+	}
+	w := call(s, "GET", "/api/devices/metrics-device/metrics", "", admin, key)
+	var response map[string]any
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &response) != nil || response["status"] != "unavailable" || response["reason"] != "device_metrics_removed" {
+		t.Fatal(w.Code, w.Body)
+	}
+}

@@ -36,14 +36,12 @@ type Manager struct {
 	mu       sync.Mutex
 	status   map[string]Status
 	busy     map[string]chan struct{}
-	samples  map[string]sample
-	pending  map[string]bool
 	OnChange func(Device, Status, Status)
 }
 
 // New assembles a passive registry. Only Monitor starts periodic device access.
 func New(db *storage.Store, c *config.Config, root string) *Manager {
-	return &Manager{DB: db, cfg: c, root: root, ADB: newADB(c, root), status: map[string]Status{}, busy: map[string]chan struct{}{}, samples: map[string]sample{}, pending: map[string]bool{}}
+	return &Manager{DB: db, cfg: c, root: root, ADB: newADB(c, root), status: map[string]Status{}, busy: map[string]chan struct{}{}}
 }
 
 // Get resolves an opaque device reference and reads its current ADB target.
