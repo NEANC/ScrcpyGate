@@ -39,6 +39,46 @@ type Source struct {
 	rate           *rateState
 	RTC            *rtc.Stream
 	Fallback       string
+	syncFrame      bool
+	syncMu         sync.Mutex
+	syncPending    bool
+	syncRequests   chan struct{}
+}
+
+// RequestSyncFrame coalesces viewer recovery hints for the shared encoder.
+func (s *Source) RequestSyncFrame() bool {
+	if !s.syncFrame || s.syncRequests == nil {
+		return false
+	}
+	s.syncMu.Lock()
+	if !s.syncPending {
+		s.syncPending = true
+		select {
+		case s.syncRequests <- struct{}{}:
+		default:
+		}
+	}
+	s.syncMu.Unlock()
+	return true
+}
+
+// syncLoop serializes encoder hints and exits with the capture workers.
+func (s *Source) syncLoop(ctx context.Context) {
+	var last time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.syncRequests:
+			if time.Since(last) >= 500*time.Millisecond {
+				last = time.Now()
+				s.Send([]byte{126})
+			}
+			s.syncMu.Lock()
+			s.syncPending = false
+			s.syncMu.Unlock()
+		}
+	}
 }
 
 // Send keeps control messages and encoder rate commands on whole-message boundaries.
@@ -170,6 +210,16 @@ func serverArgs(c *config.Config, version, jar, scid, encoder, mode, address str
 	return args
 }
 
+// supportsSyncFrame trusts only the patched package's explicit zip capability marker.
+func supportsSyncFrame(path string) bool {
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		return false
+	}
+	defer archive.Close()
+	return archive.Comment == "ScrcpyGate:sync-frame-v1"
+}
+
 // dialForward waits for scrcpy's first channel acknowledgement before opening the control channel.
 func dialForward(ctx context.Context, port int, video bool) (net.Conn, error) {
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
@@ -255,6 +305,10 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 	if o.Auto {
 		file = "scrcpy-server-auto-" + version
 	}
+	syncFrame := version == "5.1" && o.Mode == "raw" && supportsSyncFrame(filepath.Join(root, "scrcpy-server-auto-5.1"))
+	if syncFrame {
+		file = "scrcpy-server-auto-5.1"
+	}
 	ctx, cancel := context.WithCancel(parent)
 	var stream *rtc.Stream
 	var video, control net.Conn
@@ -287,19 +341,11 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 			stop()
 		}
 	}()
-	syncFrame := false
 	if hub != nil {
 		var err error
 		stream, err = hub.Prepare(ctx, c, root, adb, d.Address, scid)
 		if err != nil {
 			return nil, err
-		}
-		if jar, e := zip.OpenReader(filepath.Join(root, "scrcpy-server-auto-5.1")); e == nil {
-			syncFrame = jar.Comment == "ScrcpyGate:sync-frame-v1"
-			jar.Close()
-			if syncFrame {
-				file = "scrcpy-server-auto-5.1"
-			}
 		}
 	}
 	if _, e := adb.Command(ctx, d.Address, 15*time.Second, "push", filepath.Join(root, file), remote); e != nil {
@@ -310,7 +356,7 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 		return nil, e
 	}
 	remove = cleanup
-	args := append([]string{"-s", d.Address}, serverArgs(c, version, remote, scid, encoder, mode, d.Address, o, stream != nil, syncFrame)...)
+	args := append([]string{"-s", d.Address}, serverArgs(c, version, remote, scid, encoder, mode, d.Address, o, stream != nil, syncFrame && stream != nil)...)
 	workers.Go(func() { defer cancel(); adb.Run(ctx, args...) })
 	handshake, done := context.WithTimeout(ctx, time.Duration(max(1, c.Float("SCRCPY_SOCKET_READY_TIMEOUT", 8))*float64(time.Second)))
 	defer done()
@@ -332,19 +378,19 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 	// The control channel may reach EOF before the last buffered video frames.
 	workers.Go(func() { io.Copy(io.Discard, control) })
 	ready = true
-	src := &Source{Video: video, Control: control, Version: version, Options: o, Close: stop, RTC: stream}
+	src := &Source{Video: video, Control: control, Version: version, Options: o, Close: stop, RTC: stream, syncFrame: syncFrame}
 	if syncFrame {
+		src.syncRequests = make(chan struct{}, 1)
+		workers.Go(func() { src.syncLoop(ctx) })
+	}
+	if syncFrame && stream != nil {
 		workers.Go(func() {
-			var last time.Time
 			for {
 				select {
 				case <-ctx.Done():
 					return
 				case <-stream.Sync:
-					if time.Since(last) >= 500*time.Millisecond {
-						last = time.Now()
-						src.Send([]byte{126})
-					}
+					src.RequestSyncFrame()
 				}
 			}
 		})

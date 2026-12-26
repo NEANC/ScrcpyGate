@@ -1,17 +1,98 @@
 package mirror
 
 import (
+	"archive/zip"
 	"context"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/rtc"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+// TestSyncFrameCapability accepts only the versioned marker from the patched server package.
+func TestSyncFrameCapability(t *testing.T) {
+	path := t.TempDir() + "/server.jar"
+	writeArchive := func(comment string) {
+		t.Helper()
+		file, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive := zip.NewWriter(file)
+		archive.SetComment(comment)
+		if err = archive.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err = file.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeArchive("ScrcpyGate:sync-frame-v1")
+	if !supportsSyncFrame(path) {
+		t.Fatal("patched package not detected")
+	}
+	writeArchive("ScrcpyGate:sync-frame-v0")
+	if supportsSyncFrame(path) {
+		t.Fatal("unknown package capability accepted")
+	}
+	if supportsSyncFrame(t.TempDir() + "/missing.jar") {
+		t.Fatal("missing package accepted")
+	}
+}
+
+// TestRequestSyncFrameCoalesces sends one encoder hint for concurrent viewers.
+func TestRequestSyncFrameCoalesces(t *testing.T) {
+	local, remote := net.Pipe()
+	defer local.Close()
+	defer remote.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	src := &Source{Control: local, syncFrame: true, syncRequests: make(chan struct{}, 1)}
+	go src.syncLoop(ctx)
+	got := make(chan byte, 2)
+	go func() {
+		var b [1]byte
+		for range 2 {
+			if _, err := io.ReadFull(remote, b[:]); err != nil {
+				return
+			}
+			got <- b[0]
+		}
+	}()
+	results := make(chan bool, 16)
+	for range 16 {
+		go func() { results <- src.RequestSyncFrame() }()
+	}
+	for range 16 {
+		if !<-results {
+			t.Fatal("supported request rejected")
+		}
+	}
+	select {
+	case b := <-got:
+		if b != 126 {
+			t.Fatal(b)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("sync request was not sent")
+	}
+	select {
+	case b := <-got:
+		t.Fatalf("duplicate request sent: %d", b)
+	case <-time.After(50 * time.Millisecond):
+	}
+	unsupported := &Source{}
+	if unsupported.RequestSyncFrame() {
+		t.Fatal("unsupported source accepted request")
+	}
+}
 
 // TestTransport uses a real pair of TCP channels and a fake ADB launcher. Nothing accesses an Android host.
 func TestTransport(t *testing.T) {
@@ -95,6 +176,99 @@ func TestTransport(t *testing.T) {
 		if !strings.Contains(cmd, arg) {
 			t.Fatal(cmd)
 		}
+	}
+}
+
+// TestOpenUsesSyncServer starts a raw 5.1 capture with a marked package and requests an IDR.
+func TestOpenUsesSyncServer(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	root := t.TempDir()
+	file, err := os.Create(filepath.Join(root, "scrcpy-server-auto-5.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := zip.NewWriter(file)
+	if err = archive.SetComment("ScrcpyGate:sync-frame-v1"); err != nil {
+		t.Fatal(err)
+	}
+	if err = archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var pushed, launcher atomic.Value
+	launched := make(chan struct{})
+	adb := device.ADB{Run: func(ctx context.Context, args ...string) (string, error) {
+		cmd := strings.Join(args, " ")
+		switch {
+		case strings.Contains(cmd, "forward tcp:0"):
+			return port, nil
+		case strings.Contains(cmd, "push"):
+			pushed.Store(cmd)
+		case strings.Contains(cmd, "app_process"):
+			launcher.Store(cmd)
+			close(launched)
+			<-ctx.Done()
+		}
+		return "", nil
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	received := make(chan byte, 1)
+	go func() {
+		video, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer video.Close()
+		video.Write([]byte{0})
+		control, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer control.Close()
+		var b [1]byte
+		if _, acceptErr = io.ReadFull(control, b[:]); acceptErr == nil {
+			received <- b[0]
+		}
+	}()
+	t.Setenv("SCRCPY_SERVER_VERSION", "5.1")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := Open(ctx, cfg, root, adb, device.Device{Address: "emulator-5554"}, nil, Options{Mode: "raw", Bitrate: 3000000, Size: 1280, FPS: 30}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	select {
+	case <-launched:
+	case <-ctx.Done():
+		t.Fatal("scrcpy process did not start")
+	}
+	if !src.syncFrame || !strings.Contains(pushed.Load().(string), "scrcpy-server-auto-5.1") {
+		t.Fatal("marked package was not selected")
+	}
+	if strings.Contains(launcher.Load().(string), "SG_DISPLAY_THREAD") {
+		t.Fatal("non-RTC capture received RTC display tuning")
+	}
+	if !src.RequestSyncFrame() {
+		t.Fatal("sync request rejected")
+	}
+	select {
+	case packet := <-received:
+		if packet != 126 {
+			t.Fatal(packet)
+		}
+	case <-ctx.Done():
+		t.Fatal("sync request did not reach the encoder")
 	}
 }
 

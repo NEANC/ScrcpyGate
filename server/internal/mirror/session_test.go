@@ -5,6 +5,7 @@ import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/rtc"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -51,6 +52,59 @@ func TestStartWarmup(t *testing.T) {
 	snap := s.Snapshot("public")
 	if snap["parse_failures"] != 1 || snap["last_error"] == "" {
 		t.Fatal(snap)
+	}
+}
+
+// TestJoinRequestsSyncForEmptyCache asks a capable encoder to shorten the first-viewer wait.
+func TestJoinRequestsSyncForEmptyCache(t *testing.T) {
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, remote := net.Pipe()
+	defer local.Close()
+	defer remote.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	src := &Source{Control: local, syncFrame: true, syncRequests: make(chan struct{}, 1)}
+	go src.syncLoop(ctx)
+	s := &Session{manager: &Manager{cfg: cfg, users: map[string]int{}}, source: src, viewers: map[string]*Viewer{}, pending: map[string]reservation{}}
+	if _, err = s.Join("viewer", "", false); err != nil {
+		t.Fatal(err)
+	}
+	remote.SetReadDeadline(time.Now().Add(time.Second))
+	var packet [1]byte
+	if _, err = io.ReadFull(remote, packet[:]); err != nil || packet[0] != 126 {
+		t.Fatal("missing sync-frame request", packet, err)
+	}
+}
+
+// TestQueueDropRequestsSyncFrame recovers a slow viewer with a bounded encoder hint.
+func TestQueueDropRequestsSyncFrame(t *testing.T) {
+	t.Setenv("VIDEO_QUEUE_MAXSIZE", "4")
+	t.Setenv("VIDEO_QUEUE_SOFT_LIMIT", "1")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, remote := net.Pipe()
+	defer local.Close()
+	defer remote.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	src := &Source{Control: local, syncFrame: true, syncRequests: make(chan struct{}, 1)}
+	go src.syncLoop(ctx)
+	v := &Viewer{Frames: make(chan []byte, 4), Done: make(chan struct{}), waiting: true}
+	s := &Session{manager: &Manager{cfg: cfg}, source: src, viewers: map[string]*Viewer{"viewer": v}}
+	s.publish(src, Frame{Key: true, Seq: 1, Data: []byte{0, 0, 1, 0x65, 0x80}})
+	s.publish(src, Frame{Seq: 2, Data: []byte{0, 0, 1, 0x41, 0x80}})
+	if !v.waiting || len(v.Frames) != 0 || v.Drops() != 1 {
+		t.Fatal("slow viewer was not reset", v.waiting, len(v.Frames), v.Drops())
+	}
+	remote.SetReadDeadline(time.Now().Add(time.Second))
+	var packet [1]byte
+	if _, err = io.ReadFull(remote, packet[:]); err != nil || packet[0] != 126 {
+		t.Fatal("missing sync-frame request", packet, err)
 	}
 }
 
