@@ -59,7 +59,6 @@ func TestMirrorSockets(t *testing.T) {
 			return
 		}
 		defer v.Close()
-		v.Write([]byte{0})
 		c, e := l.Accept()
 		if e != nil {
 			return

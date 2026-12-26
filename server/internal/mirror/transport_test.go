@@ -164,6 +164,9 @@ func TestTransport(t *testing.T) {
 	if src.Fallback != "upstream_prepare" || src.RTC != nil {
 		t.Fatal("failed RTC setup did not fall back")
 	}
+	if strings.Contains(launcher.Load().(string), "send_dummy_byte=false") {
+		t.Fatal("forwarded connections still need the listener acknowledgement")
+	}
 	if e = src.Send([]byte{5}); e != nil {
 		t.Fatal(e)
 	}
@@ -249,7 +252,6 @@ func TestOpenUsesSyncServer(t *testing.T) {
 			return
 		}
 		defer video.Close()
-		video.Write([]byte{0})
 		control, acceptErr := listener.Accept()
 		if acceptErr != nil {
 			return
@@ -283,6 +285,9 @@ func TestOpenUsesSyncServer(t *testing.T) {
 	}
 	if strings.Contains(launcher.Load().(string), "SG_DISPLAY_THREAD") {
 		t.Fatal("non-RTC capture received RTC display tuning")
+	}
+	if !strings.Contains(launcher.Load().(string), "send_dummy_byte=false") {
+		t.Fatal("a direct ADB connection should start with video data")
 	}
 	if !src.RequestSyncFrame() {
 		t.Fatal("sync request rejected")

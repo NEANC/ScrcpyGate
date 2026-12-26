@@ -208,11 +208,14 @@ func supportsSyncFrame(path string) bool {
 	return archive.Comment == "ScrcpyGate:sync-frame-v1"
 }
 
-// dialVideo waits for the Android listener and its tunnel acknowledgement before opening control.
-func dialVideo(ctx context.Context, dial func(context.Context) (net.Conn, error)) (net.Conn, error) {
+// dialVideo retries until Android accepts the socket. A local forward alone can accept too early.
+func dialVideo(ctx context.Context, dial func(context.Context) (net.Conn, error), direct bool) (net.Conn, error) {
 	for ctx.Err() == nil {
 		conn, e := dial(ctx)
 		if e == nil {
+			if direct {
+				return conn, nil
+			}
 			deadline := time.Now().Add(time.Second)
 			if until, ok := ctx.Deadline(); ok && until.Before(deadline) {
 				deadline = until
@@ -355,6 +358,12 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 		}
 	}
 	args := append([]string{"-s", d.Address}, serverArgs(c, version, remote, scid, encoder, mode, d.Address, o, stream != nil, syncFrame && stream != nil)...)
+	direct := adb.Dial != nil && stream == nil
+	if direct {
+		// The ADB service already acknowledged the device socket. A second tiny
+		// packet can delay the control connection by a full TCP delayed ACK.
+		args = append(args, "send_dummy_byte=false")
+	}
 	workers.Go(func() { defer cancel(); adb.Run(ctx, args...) })
 	handshake, done := context.WithTimeout(ctx, time.Duration(max(1, c.Float("SCRCPY_SOCKET_READY_TIMEOUT", 8))*float64(time.Second)))
 	defer done()
@@ -364,7 +373,7 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 			return nil, rtc.ErrUpstreamVideo
 		}
 		video = stream.Video
-	} else if video, e = dialVideo(handshake, dial); e != nil {
+	} else if video, e = dialVideo(handshake, dial, direct); e != nil {
 		return nil, e
 	}
 	if control, e = dial(handshake); e != nil {
