@@ -94,6 +94,45 @@ describe('Raw v2 video', () => {
     expect(queue.flush(player, video)).toBe(false);
     expect(frames).toEqual([]);
   });
+
+  it('keeps only the newest contiguous startup chain and restores source cadence',()=>{
+    const queue=new RawStartupQueue()
+    const frames:number[]=[]
+    const player:JMuxerPlayer={mseReady:false,feed:f=>frames.push(f.duration),destroy:vi.fn()}
+    const video=document.createElement('video')
+    queue.feed(player,video,parseRawPacket(packet(1)))
+    queue.feed(player,video,parseRawPacket(packet(2,false)))
+    queue.feed(player,video,parseRawPacket(packet(3)))
+    const next=parseRawPacket(packet(4,false))
+    queue.feed(player,video,{...next,publishedMs:next.publishedMs+12})
+    player.mseReady=true
+    expect(queue.flush(player,video)).toBe(true)
+    expect(frames).toEqual([33,45])
+    expect(queue.flush(player,video)).toBe(false)
+    queue.clear(player)
+  })
+
+  it('drops expired and oversized startup queues and cancels pending IDR retries on disposal',()=>{
+    vi.useFakeTimers()
+    try {
+      const queue=new RawStartupQueue()
+      const player:JMuxerPlayer={mseReady:false,feed:vi.fn(),destroy:vi.fn()}
+      const video=document.createElement('video')
+      const frame=parseRawPacket(packet(1))
+      queue.feed(player,video,frame)
+      vi.advanceTimersByTime(351)
+      player.mseReady=true
+      expect(queue.flush(player,video)).toBe(false)
+      player.mseReady=false
+      queue.feed(player,video,{...frame,payload:new Uint8Array(4194305)})
+      player.mseReady=true
+      expect(queue.flush(player,video)).toBe(false)
+      queue.feed(player,video,frame)
+      queue.clear(player)
+      vi.advanceTimersByTime(500)
+      expect(player.feed).toHaveBeenCalledOnce()
+    }finally{vi.useRealTimers()}
+  })
 });
 
 describe('Viewer lifecycle and input', () => {

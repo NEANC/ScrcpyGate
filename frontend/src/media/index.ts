@@ -62,7 +62,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   let awaitingKeyframe = true;
   let rotation = 0;
   let viewerToken = '';
-  let rtcEpoch = 0;
+  let rtcEpoch = -1;
   let receiver:ReturnType<typeof openReceiver>;
   let rtcActive = false;
   let loaded:(()=>void)|undefined;
@@ -125,6 +125,14 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     player.useServerCadence=true;
   }
 
+  // Both the initial handshake and RTC fallback must deliver a playable frame.
+  function awaitFrame(socket:WebSocket) {
+    clearTimeout(frameTimeout);
+    frameTimeout=window.setTimeout(()=>{
+      if(socket===videoSocket&&!frameReported) socket.close(4000,'frame timeout');
+    },18000);
+  }
+
   // Stop the retired receiver before switching to a new epoch or returning to MSE.
   function fallbackRtc(reason:string,notify=true) {
     receiver?.close();
@@ -133,6 +141,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       rtcActive=false;
       disposePlayer();
       frameReported=false;
+      if(videoSocket) awaitFrame(videoSocket);
       options.onState('starting');
       startMuxer();
     }
@@ -142,7 +151,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
 
   // Keep WS playing until an authenticated receiver has a decoded current frame.
   function startRtc(epoch:number) {
-    if (options.grid || protocol!=='raw-v2' || !videoSocket || (receiver && epoch===rtcEpoch)) return;
+    if (options.grid || protocol!=='raw-v2' || !videoSocket || !Number.isSafeInteger(epoch) || epoch<=rtcEpoch) return;
     if(receiver) fallbackRtc('epoch_changed',false);
     rtcEpoch=epoch;
     const socket=videoSocket;
@@ -177,7 +186,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     receiver?.close();
     receiver=undefined;
     rtcActive=false;
-    rtcEpoch=0;
+    rtcEpoch=-1;
     if (socket) {
       socket.onclose = socket.onerror = socket.onmessage = socket.onopen = null;
       socket.close(1000);
@@ -342,10 +351,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     videoSocket = socket;
     sampleBytes=sampleFrames=probe=probeAt=0;
     sampleAt=performance.now();
-    // A successful handshake without a playable frame must not leave a permanent spinner.
-    frameTimeout=window.setTimeout(()=>{
-      if(socket===videoSocket&&!frameReported) socket.close(4000,'frame timeout');
-    },18000);
+    awaitFrame(socket);
     socket.binaryType = 'arraybuffer';
     socket.onmessage = event => { if (videoSocket === socket) handleVideoMessage(event.data as string | ArrayBuffer); };
     socket.onclose = event => {

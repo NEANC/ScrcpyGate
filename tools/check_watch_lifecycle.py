@@ -269,6 +269,7 @@ def webrtc(page, video, messages, frame):
     wait_message("rtc_playing")
     wait_frame(page, 640)
     print("WebRTC rendered")
+    v.send(json.dumps({"type": "rtc_ready", "rtc_epoch": 2}))
     v.send(json.dumps({"type": "rtc_fallback", "rtc_epoch": 1}))
     page.wait_for_timeout(80)
     assert page.evaluate("document.querySelector('video').videoWidth===640")
