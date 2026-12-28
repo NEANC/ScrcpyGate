@@ -29,7 +29,7 @@ describe('Alas', () => {
   it('refreshes an unknown status before starting and stops when it remains unavailable', async () => {
     const fresh = {...overview,status:{...overview.status,config_statuses:[]}}
     request.mockImplementation((path:string,options?:{query?:Record<string,string>}) => {
-      if (path === '/api/admin/alas' && options?.query?.refresh === '1') return Promise.resolve(fresh)
+      if (path === '/api/admin/alas' && !options?.query?.config) return Promise.resolve(fresh)
       if (path === '/api/admin/alas' && options?.query?.config === 'farm') return Promise.resolve({status:{config:'farm',status:'unknown'}})
       return Promise.resolve({})
     })
@@ -41,6 +41,29 @@ describe('Alas', () => {
     await flushPromises()
     expect(request).toHaveBeenCalledWith('/api/admin/alas',expect.objectContaining({query:{config:'farm',refresh:'1'}}))
     expect(request).not.toHaveBeenCalledWith('/api/admin/alas/toggle',expect.anything())
+  })
+
+  it('does not apply a delayed preflight or its action to the next config', async()=>{
+    const data={...overview,bound_configs:['farm','other'],status:{...overview.status,config_statuses:[
+      {config:'farm',status:'unknown'},{config:'other',status:'stopped',task:'other-task'}]}}
+    let finish!:(data:unknown)=>void
+    request.mockImplementation((path:string,options?:{query?:{config?:string}})=>{
+      if(options?.query?.config==='farm')return new Promise(resolve=>{finish=resolve})
+      if(options?.query?.config==='other')return {status:{config:'other',status:'stopped',task:'other-task'}}
+      if(path==='/api/admin/alas')return data
+      return {ok:true}
+    })
+    const wrapper=mount(Alas)
+    await flushPromises()
+    await wrapper.findAll('.tabs button')[1].trigger('click')
+    await wrapper.get('button[data-action=start]').trigger('click')
+    await wrapper.findAll('.list button').find(b=>b.text().includes('other'))!.trigger('click')
+    await flushPromises()
+    finish({status:{config:'farm',status:'stopped',task:'old-task'}})
+    await flushPromises()
+    expect(wrapper.text()).toContain('other-task')
+    expect(request).not.toHaveBeenCalledWith('/api/admin/alas/toggle',expect.anything())
+    wrapper.unmount()
   })
 
   it('retries a binding move only after the conflict dialog is confirmed', async () => {

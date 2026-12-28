@@ -56,34 +56,46 @@ async function load() {
   finally { loading.value = false }
 }
 
-// Load the status for the selected config without replacing other overview rows.
+let statusRead=0,menuRead=0
+
+// A delayed response must not update the next selection, including A → B → A.
 async function refreshConfig() {
-  if (!selectedConfig.value) return
+  const config=selectedConfig.value,snapshot=overview.value
+  if(!config||!snapshot)return
+  const stamp=++statusRead
   try {
-    const data = await request<{status:ConfigState}>('/api/admin/alas',{query:{config:selectedConfig.value,refresh:'1'},timeout:22000})
-    const states = overview.value?.status.config_statuses ?? []
-    const index = states.findIndex(item => item.config === selectedConfig.value)
-    if (index >= 0) states[index] = data.status
-    else states.push(data.status)
-  } catch (reason) { error.value = errorText(reason) }
+    const {status}=await request<{status:ConfigState}>('/api/admin/alas',{query:{config,refresh:'1'},timeout:22000})
+    if(stamp!==statusRead||snapshot!==overview.value||config!==selectedConfig.value||status.config!==config)return
+    const states=snapshot.status.config_statuses??=[]
+    const index=states.findIndex(item=>item.config===config)
+    if(index>=0)states[index]=status
+    else states.push(status)
+    return status
+  } catch(reason) {
+    if(stamp===statusRead&&config===selectedConfig.value)error.value=errorText(reason)
+  }
 }
 
-// Send the selected instance action and refresh its state after success.
+// Bind the confirmation, status check and action to one configuration.
 async function action(op:'start'|'stop'|'restart') {
-  if (!selectedConfig.value) return
-  if (op === 'start' && (!configState.value || ['unknown','unreachable'].includes(configState.value.status))) {
-    await refreshConfig()
-    if (!configState.value || ['unknown','unreachable'].includes(configState.value.status)) return
-    if (configState.value.status === 'running') return
-  }
-  if (op !== 'start' && !window.confirm(t(`确定${op === 'stop' ? '停止' : '重启'} ALAS 配置「${selectedConfig.value}」？`,`${op} this ALAS config?`))) return
-  busy.value = true
+  const config=selectedConfig.value
+  if(!config||busy.value)return
+  if(op!=='start'&&!window.confirm(t(`确定${op==='stop'?'停止':'重启'} ALAS 配置「${config}」？`,`${op} this ALAS config?`)))return
+  busy.value=true
+  error.value=''
   try {
-    await request('/api/admin/alas/toggle',{method:'POST',body:{config_name:selectedConfig.value,device_id:currentBinding.value?.device_id ?? '',action:op}})
-    await refreshConfig()
+    if(op==='start'&&!['stopped','idle'].includes(configState.value?.status||'')) {
+      const result=await refreshConfig()
+      if(!result||selectedConfig.value!==config||!['stopped','idle'].includes(result.status))return
+    }
+    const result=await request<{ok:boolean;error?:string}>('/api/admin/alas/toggle',{method:'POST',body:{
+      config_name:config,device_id:currentBinding.value?.device_id||'',action:op,
+    }})
+    if(result.ok===false)throw new Error(result.error||t('ALAS 操作失败','ALAS operation failed'))
+    if(config===selectedConfig.value)await refreshConfig()
     toast(t('ALAS 操作已完成','ALAS action completed'),'success')
-  } catch (reason) { error.value = errorText(reason) }
-  finally { busy.value = false }
+  } catch(reason){error.value=errorText(reason)}
+  finally {busy.value=false}
 }
 
 // Apply or remove a durable per-instance recovery preference.
@@ -175,8 +187,12 @@ async function openMenu() {
 // Read menu IDs from the selected native instance for the two hide lists.
 async function loadMenu() {
   if (!menuConfig.value) return
+  const stamp=++menuRead
+  menuItems.value=[]
+  userTasks.value=[]
   try {
     const data = await request<{items:Array<{id:string;label:string}>;user_tasks:Array<{id:string;label:string}>}>('/api/admin/alas/menu',{query:{config:menuConfig.value},timeout:22000})
+    if(stamp!==menuRead)return
     menuItems.value = data.items ?? []
     userTasks.value = data.user_tasks ?? []
     hideTasks.value = [...(overview.value?.settings.hidden_tasks ?? [])]
@@ -206,7 +222,7 @@ async function autoBind() {
 }
 
 onMounted(load)
-onBeforeUnmount(() => { overview.value = undefined })
+onBeforeUnmount(() => { ++statusRead; ++menuRead; overview.value = undefined })
 </script>
 
 <template>
