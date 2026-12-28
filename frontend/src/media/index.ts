@@ -1,6 +1,6 @@
 import { isNewerSequence, parseRawPacket, RawStartupQueue, type JMuxerPlayer } from './raw-v2';
 import { errorText, t } from '../app';
-import { request, wsUrl } from '../api';
+import { ApiError, request, wsUrl } from '../api';
 import { attachPointer, remapInput } from './pointer';
 import { attachKeyboard } from './keyboard';
 import JMuxer from 'jmuxer';
@@ -12,6 +12,7 @@ export interface ViewerOptions {
   deviceId: string;
   grid?: boolean;
   fps?: number;
+  mountRtc?: (mount: boolean) => Promise<HTMLVideoElement | undefined>;
   onState: (state: ViewerState, detail?: string) => void;
   onControl: (owned: boolean, owner?: string) => void;
   onNotice: (message: string) => void;
@@ -154,13 +155,20 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     }, 18000);
   }
 
-  // Stop the retired receiver before switching to a new epoch or returning to MSE.
-  function fallbackRtc(reason: string, notify = true) {
+  /** 释放接收器和解码节点，后续输入回到 WebSocket 画面。 */
+  function closeRtc() {
     receiver?.close();
     receiver = undefined;
-    if (rtcActive) {
-      rtcActive = false;
-      disposePlayer();
+    if (rtcEpoch >= 0) void options.mountRtc?.(false);
+    if (rtcActive) setSurface(video);
+    rtcActive = false;
+  }
+
+  // Stop the retired receiver before switching to a new epoch or returning to MSE.
+  function fallbackRtc(reason: string, notify = true) {
+    const wasActive = rtcActive;
+    closeRtc();
+    if (wasActive) {
       frameReported = false;
       if (videoSocket) awaitFrame(videoSocket);
       options.onState('starting');
@@ -171,23 +179,22 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   }
 
   // Keep WS playing until an authenticated receiver has a decoded current frame.
-  function startRtc(epoch: number) {
+  async function startRtc(epoch: number) {
     if (options.grid || protocol !== 'raw-v2' || !videoSocket || !Number.isSafeInteger(epoch) || epoch <= rtcEpoch)
       return;
     if (receiver) fallbackRtc('epoch_changed', false);
     rtcEpoch = epoch;
     const socket = videoSocket;
-    receiver = openReceiver(video, {
+    const screen = await options.mountRtc?.(true);
+    if (!screen || socket !== videoSocket || epoch !== rtcEpoch) return;
+    receiver = openReceiver(screen, {
       send: (message) => sendToSocket(socket, JSON.stringify({ ...message, rtc_epoch: epoch })),
       stats: (data) => options.onStats?.(data),
-      show: (stream) => {
+      show: () => {
         if (socket !== videoSocket || epoch !== rtcEpoch) return;
-        disposePlayer();
         rtcActive = true;
-        video.srcObject = stream;
-        void video.play().catch(() => {
-          if (socket === videoSocket && rtcActive && epoch === rtcEpoch) fallbackRtc('autoplay');
-        });
+        setSurface(screen);
+        disposePlayer();
         reportFrameOnce();
         options.onStats?.({ protocol: 'webrtc' });
       },
@@ -205,9 +212,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     watches.delete(viewer);
     viewerId = '';
     videoSocket = null;
-    receiver?.close();
-    receiver = undefined;
-    rtcActive = false;
+    closeRtc();
     rtcEpoch = -1;
     if (socket) {
       socket.onclose = socket.onerror = socket.onmessage = socket.onopen = null;
@@ -216,13 +221,15 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     disposePlayer();
   }
 
-  /** 切换控制锁状态，并在失去锁时抬起所有活动触点。 */
-  function setOwned(value: boolean, owner?: string): void {
-    if (owned === value) {
-      if (!value && owner) options.onControl(false, owner);
-      return;
-    }
-    if (!value && !clearing) {
+  /** 切换画面时先抬起旧触点，控制租约和心跳保持不变。 */
+  function setSurface(screen: HTMLVideoElement) {
+    viewerVideos.set(viewer, screen);
+    if (owned) bindInput(screen);
+  }
+
+  /** 仅在当前受控画面上监听输入。 */
+  function bindInput(screen?: HTMLVideoElement) {
+    if (!clearing) {
       clearing = true;
       keyboard?.cleanup();
       keyboard = undefined;
@@ -230,6 +237,19 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       pointer = undefined;
       clearing = false;
     }
+    if (screen) {
+      keyboard = attachKeyboard(screen, viewer);
+      pointer = attachPointer(screen, viewer, options.deviceId, () => rotation);
+    }
+  }
+
+  /** 切换控制锁状态，并在失去锁时抬起所有活动触点。 */
+  function setOwned(value: boolean, owner?: string): void {
+    if (owned === value) {
+      if (!value && owner) options.onControl(false, owner);
+      return;
+    }
+    if (!value) bindInput();
     owned = value;
     watches.get(viewer)?.control(value);
     options.onControl(value, owner);
@@ -237,8 +257,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       window.clearInterval(controlHeartbeat);
       controlHeartbeat = 0;
     } else {
-      keyboard = attachKeyboard(video, viewer);
-      pointer = attachPointer(video, viewer, options.deviceId, () => rotation);
+      bindInput(viewerVideos.get(viewer));
       controlHeartbeat = window.setInterval(
         () => sendToSocket(controlSocket, JSON.stringify({ type: 'control_keepalive' })),
         30_000,
@@ -309,9 +328,9 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         options.onStats?.({ protocol, session: message.session });
         options.onState('starting');
         if (protocol === 'raw-v2' || protocol === 'legacy-annexb') startMuxer();
-        if (message.rtc === true) startRtc(Number(message.rtc_epoch || 0));
+        if (message.rtc === true) void startRtc(Number(message.rtc_epoch || 0));
       } else if (message.type === 'rtc_ready') {
-        startRtc(Number(message.rtc_epoch));
+        void startRtc(Number(message.rtc_epoch));
       } else if (message.type === 'rtc_answer' && message.rtc_epoch === rtcEpoch && typeof message.sdp === 'string') {
         void receiver?.answer(message.sdp, message.restart === true);
       } else if (
@@ -389,7 +408,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     lastGeneration = null;
     awaitingKeyframe = true;
     frameReported = false;
-    options.onState('starting');
+    if (!retryCount) options.onState('starting');
     const body = options.grid ? { profile: 'grid', max_fps: options.fps || 1 } : {};
     const started = await apiRequest<StartResponse>(
       `/api/devices/${encodeURIComponent(options.deviceId)}/mirror/start`,
@@ -404,6 +423,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         });
       return;
     }
+    if (retryCount && started.ok === false) return retry();
     if (!started.ok || !started.viewer_token) throw new Error(t('设备无法启动投屏', 'Could not start mirroring'));
     viewerToken = started.viewer_token;
     const query = new URLSearchParams({ viewer_token: started.viewer_token });
@@ -420,9 +440,9 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     };
     socket.onclose = (event) => {
       if (videoSocket !== socket || destroyed) return;
+      viewer.release();
       closeVideo();
       viewerToken = '';
-      viewer.release();
       if (event.code === 4412 || event.code === 1000) {
         options.onState('idle');
         return;
@@ -431,25 +451,30 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         options.onState('error', event.reason || `投屏连接关闭 (${event.code})`);
         return;
       }
-      const delays = [1000, 3000, 7000, 15_000, 30_000, 60_000];
-      if (retryCount >= delays.length) {
-        options.onState('error', '视频连接多次失败，请重试');
-        return;
-      }
-      options.onState('retrying');
-      const delay = Math.round(delays[retryCount++] * (0.8 + Math.random() * 0.4));
-      retryTimer = window.setTimeout(() => {
-        void scheduleStart();
-      }, delay);
+      retry();
     };
     socket.onerror = () => socket.close();
+  }
+
+  /** 视频断线与设备重启期间的启动失败共用重试次数，收到首帧后重置。 */
+  function retry() {
+    const delays = [1000, 3000, 7000, 15_000, 30_000, 60_000];
+    if (retryCount >= delays.length) {
+      options.onState('error', t('视频连接多次失败，请重试', 'Could not reconnect. Please retry.'));
+      return;
+    }
+    const delay = Math.round(delays[retryCount++] * (0.8 + Math.random() * 0.4));
+    retryTimer = window.setTimeout(() => void scheduleStart(), delay);
+    options.onState('retrying');
   }
 
   // Only the current reservation can surface a failure or clear the pending operation.
   function scheduleStart() {
     const job = connectVideo()
       .catch((error) => {
-        if (starting === job && !destroyed) options.onState('error', errorText(error));
+        if (starting !== job || destroyed) return;
+        if (retryCount && error instanceof ApiError && (!error.status || error.status >= 500)) return retry();
+        options.onState('error', errorText(error));
       })
       .finally(() => {
         if (starting === job) starting = undefined;

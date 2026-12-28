@@ -16,17 +16,18 @@ import (
 
 type M = map[string]any
 type Manager struct {
-	mu       sync.Mutex
-	cfg      *config.Config
-	open     func(context.Context, device.Device, Options) (*Source, error)
-	ctx      context.Context
-	cancel   context.CancelFunc
-	readers  sync.WaitGroup
-	sessions map[string]*Session
-	targets  map[string]*Session
-	users    map[string]int
-	OnStop   func(string)
-	Owner    func(string) (string, string)
+	mu        sync.Mutex
+	cfg       *config.Config
+	open      func(context.Context, device.Device, Options) (*Source, error)
+	ctx       context.Context
+	cancel    context.CancelFunc
+	readers   sync.WaitGroup
+	sessions  map[string]*Session
+	targets   map[string]*Session
+	users     map[string]int
+	OnStop    func(string)
+	OnViewers func(string, int)
+	Owner     func(string) (string, string)
 }
 type reservation struct {
 	user  string
@@ -39,6 +40,7 @@ type Session struct {
 	source               *Source
 	options              Options
 	viewers              map[string]*Viewer
+	notifying            bool
 	pending              map[string]reservation
 	idle, started        time.Time
 	epoch                uint64
@@ -67,6 +69,7 @@ type Viewer struct {
 	feedback        feedback
 	Frames          chan []byte
 	Done            chan struct{}
+	Interrupted     bool // Read only after Done closes.
 	drops           atomic.Uint64
 	queued          atomic.Int64
 	waiting         bool
@@ -221,6 +224,10 @@ func (s *Session) launch(d device.Device, o Options) error {
 				s.parseFailures++
 				s.discarded++
 				s.lastError = "视频数据格式无效"
+			} else {
+				for _, v := range s.viewers {
+					v.Interrupted = true
+				}
 			}
 			s.stopLocked()
 		}
@@ -347,6 +354,7 @@ func (s *Session) Join(user, token string, grid bool) (*Viewer, error) {
 	delete(s.pending, token)
 	v := &Viewer{Joined: time.Now(), ID: storage.Token(16), User: user, Token: token, Grid: grid, Frames: make(chan []byte, min(2048, max(1, m.cfg.Int("VIDEO_QUEUE_MAXSIZE", 24)))), Done: make(chan struct{}), waiting: true}
 	s.viewers[v.ID] = v
+	s.viewersChanged()
 	s.idle = time.Time{}
 	s.prime(v)
 	return v, nil
@@ -358,6 +366,7 @@ func (s *Session) leave(v *Viewer) {
 		return
 	}
 	delete(s.viewers, v.ID)
+	s.viewersChanged()
 	close(v.Done)
 	m := s.manager
 	m.mu.Lock()
@@ -369,6 +378,28 @@ func (s *Session) leave(v *Viewer) {
 	if len(s.viewers) == 0 {
 		s.idle = time.Now()
 	}
+}
+
+// viewersChanged coalesces concurrent joins and leaves without holding the capture lock during permission checks.
+func (s *Session) viewersChanged() {
+	if s.notifying || s.manager.OnViewers == nil {
+		return
+	}
+	s.notifying = true
+	s.manager.readers.Go(func() {
+		s.mu.Lock()
+		for {
+			count := len(s.viewers)
+			s.mu.Unlock()
+			s.manager.OnViewers(s.id, count)
+			s.mu.Lock()
+			if count == len(s.viewers) {
+				break
+			}
+		}
+		s.notifying = false
+		s.mu.Unlock()
+	})
 }
 
 // Leave is safe to call after an administrator disconnected a viewer.

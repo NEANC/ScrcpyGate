@@ -17,7 +17,7 @@ interface Feedback {
 interface Hooks {
   send: (message: Record<string, unknown>) => void;
   fallback: (reason: string) => void;
-  show: (stream: MediaStream) => void;
+  show: () => void;
   stats: (metrics: Record<string, unknown>) => void;
 }
 
@@ -91,7 +91,7 @@ export function decodeHealth() {
 }
 
 // Negotiate a single receive-only H.264 stream. Keep MSE visible until decoding succeeds.
-export function openReceiver(video: HTMLVideoElement, hooks: Hooks) {
+export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
   const codecs = window.RTCRtpReceiver?.getCapabilities?.('video')?.codecs.filter(
     (c) => c.mimeType.toLowerCase() === 'video/h264' && /packetization-mode=1/.test(c.sdpFmtpLine || ''),
   );
@@ -106,10 +106,7 @@ export function openReceiver(video: HTMLVideoElement, hooks: Hooks) {
     hooks.fallback('unavailable');
     return;
   }
-  const probe = document.createElement('video');
   probe.playsInline = probe.muted = true;
-  probe.setAttribute('aria-hidden', 'true');
-  probe.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none';
   let closed = false,
     playing = false,
     connected = false,
@@ -131,13 +128,12 @@ export function openReceiver(video: HTMLVideoElement, hooks: Hooks) {
   let finishIce: (() => void) | undefined;
   const startup = window.setTimeout(() => fail('startup_timeout'), 6000);
 
-  // The probe and every callback belong to this peer only.
-  function detachProbe() {
+  // Stop waiting for the first frame without detaching the only decoded image.
+  function stopProbe() {
     if (frame) probe.cancelVideoFrameCallback?.(frame);
+    frame = 0;
     clearTimeout(loaded);
     probe.onplaying = probe.onloadeddata = null;
-    probe.srcObject = null;
-    probe.remove();
   }
 
   // Close without ever echoing a server-originated fallback.
@@ -150,7 +146,8 @@ export function openReceiver(video: HTMLVideoElement, hooks: Hooks) {
     clearTimeout(statsTimeout);
     clearInterval(interval);
     document.removeEventListener('visibilitychange', reset);
-    detachProbe();
+    stopProbe();
+    probe.srcObject = null;
     pc.onconnectionstatechange = pc.ontrack = null;
     pc.close();
   }
@@ -230,9 +227,8 @@ export function openReceiver(video: HTMLVideoElement, hooks: Hooks) {
       return;
     playing = true;
     clearTimeout(startup);
-    const stream = probe.srcObject as MediaStream;
-    detachProbe();
-    hooks.show(stream);
+    stopProbe();
+    hooks.show();
     if (closed) return;
     hooks.send({ type: 'rtc_playing' });
     document.addEventListener('visibilitychange', reset);
@@ -242,7 +238,6 @@ export function openReceiver(video: HTMLVideoElement, hooks: Hooks) {
   pc.ontrack = (event) => {
     if (closed || playing || event.track.kind !== 'video' || probe.srcObject) return;
     try {
-      video.parentElement?.appendChild(probe);
       probe.onloadeddata = probe.onplaying = () => {
         clearTimeout(loaded);
         loaded = window.setTimeout(present, 120);

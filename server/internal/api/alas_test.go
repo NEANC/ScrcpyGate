@@ -98,6 +98,32 @@ func TestConcurrentALASChanges(t *testing.T) {
 	}
 }
 
+// TestLocalALASSettings lets administrators repair a broken connection without probing it.
+func TestLocalALASSettings(t *testing.T) {
+	s, db := fixture(t)
+	if err := db.Provision(); err != nil {
+		t.Fatal(err)
+	}
+	admin, _ := adminSession(t, s)
+	var visits atomic.Int32
+	up := serveALAS(t, testALAS{visit: func() { visits.Add(1) }})
+	defer up.Close()
+	sealed, err := db.Seal("a1:", "private test password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Save(map[string]string{"alas_enabled": "true", "alas_base_url": up.URL, "alas_password": sealed}); err != nil {
+		t.Fatal(err)
+	}
+	w := call(s, "GET", "/api/admin/alas?settings=1", "", admin, "")
+	var data struct{ Settings M }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &data) != nil || visits.Load() != 0 ||
+		data.Settings["base_url"] != up.URL || data.Settings["password_set"] != true || data.Settings["password_key"] == nil ||
+		strings.Contains(w.Body.String(), sealed) || strings.Contains(w.Body.String(), "private test password") {
+		t.Fatalf("local settings: HTTP %d, remote visits %d", w.Code, visits.Load())
+	}
+}
+
 // TestOverviewLoginFailure checks that a rejected credential is not retried per assignment.
 func TestOverviewLoginFailure(t *testing.T) {
 	s, db := fixture(t)

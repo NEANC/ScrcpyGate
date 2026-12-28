@@ -197,6 +197,72 @@ func TestNoOldFrameReplay(t *testing.T) {
 	}
 }
 
+// TestStillJoin requires the complete picture chain and isolates the new decoder from existing viewers.
+func TestStillJoin(t *testing.T) {
+	v := &viewer{box: newMailbox()}
+	h := &hub{viewers: map[string]*viewer{"v": v}, mirror: newMailbox()}
+	key := &frame{Key: true, Data: completeKey(), Timestamp: 90000}
+	delta := &frame{Data: deltaBytes, Timestamp: 93000}
+	h.publish(key)
+	h.publish(delta)
+	if !h.activate("v", v) || len(h.stillStart("v", v)) != 0 {
+		t.Fatal("must prefer live video during active capture")
+	}
+	h.lastPicture = time.Now().Add(-time.Minute)
+	if frames := h.stillStart("v", &viewer{}); len(frames) != 0 {
+		t.Fatal("retired peer received video")
+	}
+	frames := h.stillStart("v", v)
+	if len(frames) != 2 || frames[0] != key || frames[1] != delta {
+		t.Fatal("static screen needs both the keyframe and its dependent picture")
+	}
+	if len(h.stillStart("v", v)) != 0 {
+		t.Fatal("must not replay a second time")
+	}
+	next := &frame{Data: deltaBytes, Timestamp: 96000}
+	h.publish(next)
+	if len(v.box.queue) != 1 || <-v.box.queue != next {
+		t.Fatal("first live delta was lost")
+	}
+	h.publish(&frame{Key: true, Data: completeKey()})
+	if frames[0] != key || frames[1] != delta {
+		t.Fatal("new capture overwrote the pending startup chain")
+	}
+}
+
+// TestStillJoinDropsBrokenChain rejects incomplete, damaged or oversized startup video.
+func TestStillJoinDropsBrokenChain(t *testing.T) {
+	v := &viewer{box: newMailbox()}
+	h := &hub{viewers: map[string]*viewer{"v": v}, mirror: newMailbox()}
+	key := &frame{Key: true, Data: completeKey()}
+	delta := &frame{Data: deltaBytes}
+	h.publish(key)
+	h.publish(delta)
+	h.discardPictures()
+	h.publish(delta)
+	if len(h.pictures) != 0 {
+		t.Fatal("decoder gap kept stale frames")
+	}
+	h.publish(key)
+	for range 150 {
+		h.publish(delta)
+	}
+	if len(h.pictures) != 0 {
+		t.Fatal("unbounded startup cache")
+	}
+	h.publish(key)
+	h.publish(&frame{Data: make([]byte, maxFrame)})
+	if len(h.pictures) != 0 {
+		t.Fatal("byte limit ignored")
+	}
+	h.publish(key)
+	h.activate("v", v)
+	h.lastPicture = time.Now().Add(-time.Minute)
+	if len(h.stillStart("v", v)) != 0 || len(v.box.queue) != 1 || <-v.box.queue != key {
+		t.Fatal("duplicated a live keyframe")
+	}
+}
+
 func TestPublishedFrameOwnsItsBytes(t *testing.T) {
 	var a assembler
 	a.config.prepare(completeKey())

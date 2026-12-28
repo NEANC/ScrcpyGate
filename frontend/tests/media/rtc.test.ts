@@ -66,6 +66,39 @@ it('declines unsupported H.264 before opening any peer', () => {
   expect(peer).not.toHaveBeenCalled();
 });
 
+it('keeps the one decoded frame on the very same element until shutdown', async () => {
+  vi.useFakeTimers();
+  let pc!: { ontrack: (event: unknown) => void };
+  vi.stubGlobal('RTCRtpReceiver', {
+    getCapabilities: () => ({ codecs: [{ mimeType: 'video/H264', sdpFmtpLine: 'packetization-mode=1' }] }),
+  });
+  vi.stubGlobal('RTCPeerConnection', class {
+    ontrack = vi.fn();
+    constructor() { pc = this; }
+    addTransceiver = () => ({ setCodecPreferences: vi.fn() });
+    createOffer = () => new Promise(() => {});
+    close = vi.fn();
+  });
+  const video = document.createElement('video');
+  video.play = vi.fn().mockResolvedValue(undefined);
+  const stream = {};
+  const show = vi.fn(), fallback = vi.fn();
+  const session = openReceiver(video, { send: vi.fn(), fallback, show, stats: vi.fn() });
+  pc.ontrack({ track: { kind: 'video' }, streams: [stream] });
+  expect(video.srcObject).toBe(stream);
+  Object.defineProperties(video, {
+    videoWidth: { value: 1280 }, videoHeight: { value: 720 }, readyState: { value: 2 },
+  });
+  video.dispatchEvent(new Event('loadeddata'));
+  await vi.advanceTimersByTimeAsync(7000);
+  expect(show).toHaveBeenCalledOnce();
+  expect(fallback).not.toHaveBeenCalled();
+  expect(video.srcObject).toBe(stream);
+  session!.close();
+  expect(video.srcObject).toBeNull();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it('tears down an outstanding offer so its late answer cannot replace a new stream', async () => {
   vi.useFakeTimers();
   let resolve!: (value: RTCSessionDescriptionInit) => void;

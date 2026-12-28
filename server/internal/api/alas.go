@@ -394,6 +394,11 @@ func (s *Server) alasSettings(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "ALAS unavailable")
 		return
 	}
+	// Connection repair must remain available even when discovery or login hangs.
+	if r.Method == "GET" && r.URL.Query().Get("settings") == "1" {
+		reply(w, 200, M{"settings": s.connectionSettings(v)})
+		return
+	}
 	n := v.name
 	if raw := r.URL.Query().Get("config"); raw != "" {
 		n = alas.Name(raw)
@@ -454,10 +459,15 @@ func (s *Server) alasSettings(w http.ResponseWriter, r *http.Request) {
 	if status["error"] == nil {
 		status["error"] = ""
 	}
-	settings := v.public()
-	settings["password_key"] = s.db.CurrentKeyStatus()
-	data["ok"], data["settings"], data["status"] = true, settings, status
+	data["ok"], data["settings"], data["status"] = true, s.connectionSettings(v), status
 	data["bound_configs"], data["assignments"] = bound, all
 	data["bindings"] = primaryBindings(data["users"].([]M), all)
 	reply(w, 200, data)
+}
+
+// connectionSettings exposes the same redacted local settings with or without discovery.
+func (s *Server) connectionSettings(v alasSettingsSnapshot) M {
+	settings := v.public()
+	settings["password_key"] = s.db.CurrentKeyStatus()
+	return settings
 }

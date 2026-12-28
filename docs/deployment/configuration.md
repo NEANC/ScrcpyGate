@@ -24,7 +24,9 @@ Apply changes with `docker compose up -d --wait scrcpygate` or `docker compose -
 | `ALAS_IMAGE` | `ghcr.io/neanc/scrcpygate:alas` | Override the full stack’s amd64 ALAS image |
 | `SCRCPYGATE_WS_ONLY` | `false` | Force WebSocket video with `true`. Remove the UDP mapping too if unused |
 | `SG_RTC_UDP_PORT` | `5001` | Change the shared host and container [WebRTC](../../rtc/README.md) UDP port |
+| `SG_RTC_LAN_IP` | First private IPv4 from `WEB_SCRCPY_BIND`, then `PUBLIC_BASE_URL` | Set the Docker host IPv4 reachable by devices and LAN viewers if missing or if the URL points to a separate proxy |
 | `SG_RTC_PUBLIC_HOST` | Host from `PUBLIC_BASE_URL` if suitable | Use a separate IPv4 address or DNS name for UDP |
+| `SG_RTC_PUBLIC_PORT` | Follows `SG_RTC_UDP_PORT` | Change only for an external UDP port mapping. Web ports are ignored |
 | `ADB_SERVER_SOCKET` | The gateway's own ADB service | Reuse a reachable, protected ADB server |
 | `ALAS_ALLOWED_HOSTS` / `ALAS_ALLOWED_CIDRS` | Local and selected private networks | Restrict or authorize specific ALAS destinations |
 

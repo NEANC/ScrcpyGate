@@ -129,7 +129,31 @@ func TestMirrorSockets(t *testing.T) {
 		}
 		return c, hello
 	}
+	events, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/ws/events", &websocket.DialOptions{HTTPHeader: http.Header{"Cookie": {"wsid=" + admin}, "Origin": {server.URL}}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer events.CloseNow()
+	receive(events, "hello")
+	// Only actual video connections count. Control changes share the event socket.
+	checkViewers := func(want int) {
+		t.Helper()
+		for {
+			var m M
+			if err := wsjson.Read(ctx, events, &m); err != nil {
+				t.Fatal(err)
+			}
+			if m["type"] != "viewer_count" {
+				continue
+			}
+			if len(m) != 3 || m["device_id"] != pub || m["viewer_count"] != float64(want) {
+				t.Fatal("unexpected viewer count or private fields", m)
+			}
+			return
+		}
+	}
 	video, hello := dial("/video?rtc=1&viewer_token="+token, sid)
+	checkViewers(1)
 	// Closing the previous socket first must not turn its later cleanup into a failure or stop this viewer.
 	for _, tc := range []struct {
 		body string
@@ -295,6 +319,7 @@ func TestMirrorSockets(t *testing.T) {
 			t.Fatal("access not revoked", e)
 		}
 	}
+	checkViewers(0)
 	var n int
 	if e = db.QueryRow("SELECT count(*) FROM control_locks").Scan(&n); e != nil || n != 0 {
 		t.Fatal(n, e)

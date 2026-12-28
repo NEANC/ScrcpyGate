@@ -82,13 +82,9 @@ const menuOpen = ref(false);
 const menuReady = ref(false);
 const editorOpen = ref(false);
 const busy = ref(false);
-const connection = ref({
-  enabled: false,
-  workbench_alas_visible: true,
-  base_url: '',
-  password: '',
-  clear_password: false,
-});
+const connection = ref<Settings & { password: string; clear_password: boolean }>();
+const connectionError = ref('');
+let connectionRead = 0;
 const binding = ref({
   username: '',
   config_name: '',
@@ -174,21 +170,25 @@ function stateLabel(state?: string) {
   return state ? (stateLabels.value[state] ?? state) : stateLabels.value.unknown;
 }
 
-// Fetch one authoritative ALAS snapshot and preserve a still-valid selection.
+// An earlier discovery cannot replace the snapshot returned by a later save.
 async function load() {
-  const oldConfig = selectedConfig.value;
+  const previous = overview.value;
   loading.value = true;
   error.value = '';
   try {
     const data = await request<Overview>('/api/admin/alas', { query: { refresh: '1' }, timeout: 22000 });
-    overview.value = data;
-    const available = configNames.value;
-    selectedConfig.value = available.includes(oldConfig) ? oldConfig : (available[0] ?? '');
+    if (previous === overview.value) applyOverview(data);
   } catch (reason) {
-    error.value = errorText(reason);
+    if (previous === overview.value) error.value = errorText(reason);
   } finally {
     loading.value = false;
   }
+}
+
+// Keep the current selection whenever it still exists in the refreshed catalogue.
+function applyOverview(data: Overview) {
+  overview.value = data;
+  if (!configNames.value.includes(selectedConfig.value)) selectedConfig.value = configNames.value[0] ?? '';
 }
 
 let statusRead = 0,
@@ -345,22 +345,32 @@ async function removeBinding(item: Binding) {
   }
 }
 
-// Copy current connection settings into the editable drawer.
-function openConnection() {
-  const settings = overview.value?.settings;
-  if (!settings) return;
-  connection.value = {
-    enabled: settings.enabled,
-    workbench_alas_visible: settings.workbench_alas_visible,
-    base_url: settings.base_url,
-    password: '',
-    clear_password: false,
-  };
+// Read only local settings if the remote WebUI is still being discovered or is unavailable.
+async function openConnection() {
+  const stamp = ++connectionRead;
   connectionOpen.value = true;
+  connectionError.value = '';
+  try {
+    const { settings } = overview.value ?? await request<{ settings: Settings }>('/api/admin/alas', {
+      query: { settings: 1 },
+    });
+    if (stamp === connectionRead) connection.value = { ...settings, password: '', clear_password: false };
+  } catch (reason) {
+    if (stamp === connectionRead) connectionError.value = errorText(reason);
+  }
+}
+
+// Discard secrets and late responses when dismissing a connection form.
+function closeConnection() {
+  ++connectionRead;
+  connectionOpen.value = false;
+  connection.value = undefined;
 }
 
 // Validate and save the ALAS endpoint without exposing a stored password.
 async function checkConnection() {
+  if (!connection.value || busy.value) return;
+  connectionError.value = '';
   busy.value = true;
   try {
     const result = await request<{ state: string; ok: boolean }>('/api/admin/alas/check', {
@@ -372,7 +382,7 @@ async function checkConnection() {
     });
     toast(result.ok ? t('ALAS 连接正常', 'ALAS connection is ready') : stateLabel(result.state), 'info');
   } catch (reason) {
-    error.value = errorText(reason);
+    connectionError.value = errorText(reason);
   } finally {
     busy.value = false;
   }
@@ -380,6 +390,8 @@ async function checkConnection() {
 
 // Persist connection settings and reload their returned server snapshot.
 async function saveConnection() {
+  if (!connection.value || busy.value) return;
+  connectionError.value = '';
   busy.value = true;
   const body: Record<string, unknown> = {
     enabled: connection.value.enabled,
@@ -389,12 +401,12 @@ async function saveConnection() {
   if (connection.value.clear_password) body.clear_password = true;
   else if (connection.value.password) body.password = connection.value.password;
   try {
-    await request('/api/admin/alas', { method: 'PUT', body, timeout: 22000 });
-    connectionOpen.value = false;
-    await load();
+    applyOverview(await request<Overview>('/api/admin/alas', { method: 'PUT', body, timeout: 22000 }));
+    error.value = '';
+    closeConnection();
     toast(t('ALAS 连接设置已保存', 'ALAS connection settings saved'), 'success');
   } catch (reason) {
-    error.value = errorText(reason);
+    connectionError.value = errorText(reason);
   } finally {
     busy.value = false;
   }
@@ -848,10 +860,12 @@ onBeforeUnmount(() => {
     <Dialog
       v-if="connectionOpen"
       :title="t('ALAS 连接设置', 'ALAS connection settings')"
-      @close="connectionOpen = false"
+      :locked="busy"
+      @close="closeConnection"
     >
-      <p v-if="error" role="alert" class="error mb-2">{{ error }}</p>
-      <div class="stack resource-fields">
+      <p v-if="connectionError" role="alert" class="error mb-2">{{ connectionError }}</p>
+      <p v-else-if="!connection" role="status">{{ t('正在读取连接设置…', 'Loading connection settings…') }}</p>
+      <div v-if="connection" class="stack resource-fields">
         <label class="check">
           <input v-model="connection.enabled" type="checkbox" />
           {{ t('启用 ALAS 服务', 'Enable ALAS service') }}
@@ -873,20 +887,21 @@ onBeforeUnmount(() => {
             autocomplete="new-password"
           />
         </label>
-        <label v-if="overview?.settings.password_set" class="check">
+        <label v-if="connection.password_set" class="check">
           <input v-model="connection.clear_password" type="checkbox" />
           {{ t('清除已保存的密码', 'Clear saved password') }}
         </label>
-        <p v-if="overview?.settings.password_key?.valid === false" class="error">
+        <p v-if="connection.password_key?.valid === false" class="error">
           {{ t('无法使用加密密钥，请检查数据卷或密钥配置。', 'Encryption key is unavailable.') }}
         </p>
       </div>
       <template #footer>
-        <button class="btn" :disabled="busy" @click="checkConnection">
+        <button v-if="!connection && connectionError" class="btn" @click="openConnection">{{ t('重试', 'Retry') }}</button>
+        <button v-if="connection" class="btn" :disabled="busy" @click="checkConnection">
           {{ t('检查连接', 'Check connection') }}
         </button>
-        <button class="btn" @click="connectionOpen = false">{{ t('取消', 'Cancel') }}</button>
-        <button class="btn primary" :disabled="busy" @click="saveConnection">{{ t('保存', 'Save') }}</button>
+        <button class="btn" :disabled="busy" @click="closeConnection">{{ t('取消', 'Cancel') }}</button>
+        <button v-if="connection" class="btn primary" :disabled="busy" @click="saveConnection">{{ t('保存', 'Save') }}</button>
       </template>
     </Dialog>
     <Dialog v-if="bindingOpen" :title="t('配置关联', 'Config binding')" @close="bindingOpen = false">
