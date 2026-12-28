@@ -110,7 +110,7 @@ flowchart LR
 | 参与开发 | [本地运行](docs/deployment/guide.zh.md#本地开发) · [贡献指南](CONTRIBUTING.md) · [持续集成与发布](docs/deployment/ci-cd.zh.md) |
 
 > [!IMPORTANT]
-> **3.0.0 升级提示**　保持项目名不变，只更新所选版本的 Compose 文件。升级前停服并备份全部数据卷、`.env` 和外部密钥。旧版绑定目录请先按 [迁移说明](server/PREVIEW.md#迁移演练与回退) 演练。
+> **1.1.0 升级提示**　保持项目名不变，只更新所选版本的 Compose 文件。升级前停服并备份全部数据卷、`.env` 和外部密钥。旧版绑定目录请先按 [迁移说明](server/PREVIEW.md#迁移演练与回退) 演练。
 
 ## 反馈与致谢
 
