@@ -187,7 +187,6 @@
     if (!m) return toEpoch(value);
     return Math.floor(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59).getTime() / 1000);
   }
-  function nowTs() { return Math.floor(Date.now() / 1000); }
   /* 「剩余天数」必须按日历日算，不能拿时长去除 86400：
      到期时间按本地 23:59:59 存（见 expiryEpoch），时长里总带一个不足一天的零头，
      Math.ceil 会把 30 天读成 31 天（编辑弹窗按日历日算，于是列表比弹窗多一天）。
@@ -198,37 +197,6 @@
   function calendarDaysUntil(value) {
     var date = timestampDate(value);
     return date ? localDayIndex(date) - localDayIndex(new Date()) : null;
-  }
-  function timeRangeBounds(timeRange, from, to) {
-    var out = { fromTs: null, toTs: null };
-    if (timeRange === '24h') out.fromTs = nowTs() - 86400;
-    else if (timeRange === 'today') out.fromTs = toEpoch(dateStr(nowTs()));
-    else if (timeRange === '7d') out.fromTs = nowTs() - 7 * 86400;
-    else if (timeRange === '30d') out.fromTs = nowTs() - 30 * 86400;
-    else if (timeRange === 'custom') {
-      out.fromTs = toEpoch(from);
-      out.toTs = toEpoch(to);
-      if (out.fromTs != null && out.toTs != null && out.fromTs > out.toTs) throw unsupportedError('结束时间不能早于开始时间');
-    }
-    return out;
-  }
-  function withinTimeBounds(ts, bounds) {
-    if (!bounds || (bounds.fromTs === null && bounds.toTs === null)) return true;
-    var t = toEpoch(ts);
-    if (t === null) return true;
-    if (bounds.fromTs !== null && t < bounds.fromTs) return false;
-    if (bounds.toTs !== null && t > bounds.toTs) return false;
-    return true;
-  }
-  function normalizeLogLevel(level) {
-    var v = String(level || 'info').toLowerCase();
-    if (v === 'warning') return 'warn';
-    if (v === 'critical' || v === 'fatal') return 'error';
-    return v;
-  }
-  function hasText(hay, needle) {
-    if (!needle) return true;
-    return String(hay || '').toLowerCase().indexOf(String(needle).toLowerCase()) !== -1;
   }
   function wsBase() {
     var proto = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
@@ -265,243 +233,6 @@
     err.name = 'ScrcpyGateApiError';
     err.detail = { status: Number(payload.status_code) || 502, payload: { detail: detail } };
     throw err;
-  }
-
-  /* ---------------- 审计/日志工具 ---------------- */
-
-  // Audit labels live in one browser owner. The adapter keeps these wrappers so
-  // legacy callers and the public ScrcpyGateV2 surface do not change.
-  function auditMappingOwner() {
-    return window.ScrcpyGateAuditMapping || window.ScrcpyGateDashboard || {};
-  }
-  function auditRecord(value, field) {
-    if (value && typeof value === 'object') return value;
-    var record = {};
-    record[field || 'action'] = value;
-    return record;
-  }
-  function auditIsEnglish() {
-    var owner = auditMappingOwner();
-    if (typeof owner.isEnglish === 'function') return !!owner.isEnglish();
-    return !!(window.ScrcpyGateI18n && typeof window.ScrcpyGateI18n.getLang === 'function' &&
-      window.ScrcpyGateI18n.getLang() === 'en-US');
-  }
-  function auditPick(zh, en) { return auditIsEnglish() ? (en || zh) : zh; }
-  function auditRecordAction(record) {
-    var value = record && typeof record === 'object' ? record : {};
-    return value.action || value.action_code || value.event || value.event_name ||
-      value.actionLabel || value.action_label || '';
-  }
-  function auditActionKey(action) {
-    var owner = auditMappingOwner();
-    var record = auditRecord(action, 'action');
-    if (typeof owner.actionKey === 'function') return owner.actionKey(record) || '';
-    if (typeof owner.canonicalAction === 'function') return owner.canonicalAction(auditRecordAction(record)) || '';
-    return String(auditRecordAction(record) || '').trim().toLowerCase()
-      .replace(/[\s./:-]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
-  }
-  function reverseAuditActionLabel(value) {
-    var owner = auditMappingOwner();
-    if (typeof owner.reverseActionLabel === 'function') return owner.reverseActionLabel(value) || '';
-    return '';
-  }
-  function auditIsAlertRecord(record) {
-    var owner = auditMappingOwner();
-    var value = auditRecord(record, 'action');
-    if (typeof owner.isAlert === 'function') return !!owner.isAlert(value);
-    if (typeof owner.isAlertRecord === 'function') return !!owner.isAlertRecord(value);
-    var severity = String(value.severity || value.level || '').trim().toLowerCase();
-    var outcome = String(value.result || value.outcome || value.status || '').trim().toLowerCase();
-    return ['warning', 'warn', 'error', 'critical', 'high', 'fatal', 'fail', 'failed', 'failure',
-      'denied', 'blocked', 'timeout', 'timed_out'].indexOf(severity || outcome) >= 0;
-  }
-  function auditActionLabel(action) {
-    var owner = auditMappingOwner();
-    var value = auditRecord(action, 'action');
-    if (typeof owner.title === 'function') return owner.title(value) || auditPick('审计事件', 'Audit event');
-    return auditPick('审计事件', 'Audit event');
-  }
-  function auditCategory(value) {
-    var owner = auditMappingOwner();
-    var record = auditRecord(value, 'action');
-    if (typeof owner.category === 'function') return owner.category(record) || 'admin';
-    return 'admin';
-  }
-  function auditCategoryLabel(record) {
-    var owner = auditMappingOwner();
-    var value = auditRecord(record, 'action');
-    if (typeof owner.categoryLabel === 'function') {
-      return owner.categoryLabel(value) || auditPick('管理员操作', 'Administrator actions');
-    }
-    return auditPick('管理员操作', 'Administrator actions');
-  }
-  function auditReasonLabel(record) {
-    var owner = auditMappingOwner();
-    var value = auditRecord(record, 'reason');
-    if (typeof owner.reason === 'function') return owner.reason(value) || '';
-    if (typeof owner.reasonLabel === 'function') return owner.reasonLabel(value) || '';
-    return '';
-  }
-  function auditReadableText(value) {
-    var owner = auditMappingOwner();
-    if (typeof owner.readableText === 'function') return owner.readableText(value) || '';
-    var text = String(value == null ? '' : value).trim();
-    return /^[a-z0-9]+(?:[_.:-][a-z0-9]+)*(?:成功|失败|错误|拒绝|阻止|超时)?$/i.test(text) ? '' : text;
-  }
-  function auditRecordTitle(record) {
-    var owner = auditMappingOwner();
-    var value = auditRecord(record, 'action');
-    if (typeof owner.title === 'function') return owner.title(value) || auditPick('系统操作', 'System action');
-    return auditActionLabel(auditRecordAction(value));
-  }
-  function normOutcome(outcome, action, severity) {
-    var owner = auditMappingOwner();
-    var record = { action: action, outcome: outcome, result: outcome, severity: severity, level: severity };
-    var mapped = '';
-    if (typeof owner.displayResult === 'function') mapped = owner.displayResult(record);
-    else if (typeof owner.result === 'function') mapped = owner.result(record);
-    else mapped = outcome;
-    var key = String(mapped == null ? '' : mapped).trim().toLowerCase();
-    if (['success', 'successful', 'successfully', 'ok', 'passed', '通过', '成功'].indexOf(key) >= 0) return 'success';
-    if (['failure', 'failed', 'error', 'abnormal', '异常', '不正常', '失败', '错误'].indexOf(key) >= 0) return 'fail';
-    if (key === 'timed_out') return 'timeout';
-    if (['denied', 'blocked', 'timeout', 'pending', 'cancelled', 'canceled', 'unknown'].indexOf(key) >= 0) return key;
-    return key || 'unknown';
-  }
-  var RES_LABEL = {
-    success: '成功', fail: '失败', failure: '失败', denied: '拒绝', blocked: '阻止',
-    timeout: '超时', pending: '处理中', cancelled: '已取消', canceled: '已取消', unknown: '未知'
-  };
-  var SRC_LABEL = { auth: '认证', account: '账户', device: '设备', quality: '画质传输', alas: 'ALAS', system: '系统' };
-  var SRC_ICON = { auth: 'key', account: 'user', device: 'smartphone', quality: 'sliders-horizontal', alas: 'bot', system: 'settings' };
-  function runtimeEventLabel(value) {
-    var owner = auditMappingOwner();
-    if (typeof owner.runtimeEventLabel === 'function') {
-      return owner.runtimeEventLabel(value) || auditPick('系统运行事件', 'Runtime event');
-    }
-    return auditPick('系统运行事件', 'Runtime event');
-  }
-  function sourceOfEntry(entry) {
-    var value = entry || {};
-    var hay = String((value.logger || '') + ' ' + (value.event_name || '') + ' ' + (value.message || '')).toLowerCase();
-    if (hay.indexOf('alas') >= 0) return 'alas';
-    if (hay.indexOf('video') >= 0 || hay.indexOf('mirror') >= 0 || hay.indexOf('h264') >= 0 || hay.indexOf('stream') >= 0) return 'quality';
-    if (hay.indexOf('device') >= 0 || hay.indexOf('adb') >= 0) return 'device';
-    if (hay.indexOf('auth') >= 0 || hay.indexOf('login') >= 0 || hay.indexOf('security') >= 0 || hay.indexOf('csrf') >= 0) return 'auth';
-    if (hay.indexOf('user') >= 0 || hay.indexOf('account') >= 0 || hay.indexOf('audit') >= 0) return 'account';
-    return 'system';
-  }
-
-  function adaptAuditRecord(rec) {
-    rec = rec && typeof rec === 'object' ? rec : {};
-    var action = auditRecordAction(rec);
-    var timestamp = rec.ts != null ? rec.ts : (rec.timestamp != null ? rec.timestamp : (rec.created_at != null ? rec.created_at : rec.createdAt));
-    var username = rec.username || rec.user_name || rec.operator || rec.actor_name || rec.actorName || '';
-    var reason = rec.reason || rec.error_code || rec.failure_reason || '';
-    var outcome = normOutcome(rec.outcome || rec.result || rec.status || rec.outcome_code || rec.result_code, action, rec.severity || rec.level);
-    var displayRecord = Object.assign({}, rec, {
-      action: action,
-      outcome: outcome,
-      result: outcome,
-      reason: reason,
-      username: username,
-      isAlert: auditIsAlertRecord(rec)
-    });
-    var cat = auditCategory(displayRecord);
-    var actionLabel = auditRecordTitle(displayRecord);
-    var categoryLabel = auditCategoryLabel(displayRecord);
-    var reasonLabel = auditReasonLabel(displayRecord);
-    var detail = rec.detail || rec.summary || rec.message || '';
-    var displayDetail = auditReadableText(detail) || reasonLabel || actionLabel;
-    var message = displayDetail;
-    var id = rec.id || rec.event_id || rec.eventId || '';
-    var raw = '';
-    try { raw = JSON.stringify(rec); } catch (e) { raw = String(id || ''); }
-    return {
-      id: id,
-      eventId: rec.event_id || rec.eventId || id,
-      time: fmtTs(timestamp),
-      ts: timestamp,
-      createdAt: fmtTs(timestamp),
-      operator: username,
-      operatorId: rec.operator_id || username,
-      operatorLabel: username || '未认证用户',
-      actor: username,
-      actorName: username,
-      actorRole: rec.actor_role || rec.actorRole || '',
-      ip: rec.source_ip || rec.sourceIp || rec.ip || '',
-      sourceIp: rec.source_ip || rec.sourceIp || rec.ip || '',
-      category: cat,
-      cat: cat,
-      eventType: cat,
-      categoryLabel: categoryLabel,
-      catLabel: categoryLabel,
-      action: action,
-      actionCode: action,
-      actionLabel: actionLabel,
-      event: rec.event || rec.event_name || action,
-      target: rec.target_id || rec.targetId || rec.target || rec.object || rec.resource || '',
-      targetId: rec.target_id || rec.targetId || rec.target || '',
-      targetType: rec.target_type || rec.targetType || '',
-      result: outcome,
-      outcome: outcome,
-      resultLabel: window.ScrcpyGateDashboard && typeof window.ScrcpyGateDashboard.resultLabel === 'function'
-        ? window.ScrcpyGateDashboard.resultLabel(displayRecord)
-        : (RES_LABEL[outcome] || outcome),
-      level: normalizeLogLevel(rec.severity || rec.level),
-      severity: rec.severity || rec.level || 'info',
-      reason: reason,
-      reasonLabel: reasonLabel,
-      detail: rec.detail || '',
-      displayDetail: displayDetail,
-      message: message || actionLabel,
-      desc: message || actionLabel,
-      sessionId: rec.request_id || rec.requestId || rec.session_id || rec.sessionId || '',
-      requestId: rec.request_id || rec.requestId || '',
-      userAgent: rec.user_agent || rec.userAgent || '',
-      schemaVersion: rec.schema_version || rec.schemaVersion,
-      metadata: rec.metadata && typeof rec.metadata === 'object' ? rec.metadata : {},
-      sequenceId: rec.sequence_id || rec.sequenceId || rec.id,
-      previousHash: rec.prev_hash || rec.previous_hash || rec.previousHash || '',
-      eventHash: rec.event_hash || rec.eventHash || '',
-      dedupeKey: rec.dedupe_key || rec.dedupeKey || '',
-      raw: raw,
-      isAlert: auditIsAlertRecord(displayRecord)
-    };
-  }
-
-  function adaptRuntimeEntry(e) {
-    var attrs = e.attributes || {};
-    var source = sourceOfEntry(e);
-    var message = auditReadableText(e.message || '');
-    var eventLabel = runtimeEventLabel(e.event_name || e.event || '');
-    var summary = message || eventLabel;
-    var raw = e.raw || e.message || '';
-    var deviceVal = attrs.device_id || attrs.device || attrs.deviceId || '';
-    var userVal = attrs.username || attrs.user || attrs.user_id || '';
-    return {
-      time: fmtTs(e.timestamp),
-      timestamp: e.timestamp,
-      level: normalizeLogLevel(e.severity),
-      severity: e.severity,
-      source: source,
-      sourceLabel: SRC_LABEL[source] || source,
-      sourceIcon: SRC_ICON[source] || 'file-text',
-      device: deviceVal ? String(deviceVal) : 'none',
-      deviceId: deviceVal ? String(deviceVal) : 'none',
-      deviceLabel: deviceVal ? String(deviceVal) : '无设备',
-      user: userVal ? String(userVal) : 'none',
-      userId: userVal ? String(userVal) : 'none',
-      userLabel: userVal ? String(userVal) : '无用户',
-      ip: attrs.ip || attrs.client_ip || '—',
-      sessionId: attrs.session || attrs.session_id || '—',
-      eventId: e.request_id || e.event_name || '—',
-      summary: summary || '—',
-      message: message || summary,
-      eventLabel: eventLabel,
-      event: e.event_name,
-      raw: raw || '—'
-    };
   }
 
   /* ---------------- 画质 ---------------- */
@@ -910,89 +641,6 @@
     if (u.expiration_state === 'expiring') return 'expiring';
     if (u.is_active === false) return 'disabled';
     return 'normal';
-  }
-
-  /* ---------------- 日志 ---------------- */
-
-  function adaptAuditList(payload) {
-    // 兼容后端按时间正序返回单页的历史契约；界面与游标追加统一保持最新事件优先。
-    payload = payload && typeof payload === 'object' ? payload : {};
-    var serverLogs = (payload.logs || []).slice().reverse();
-    if (!serverLogs.length && Array.isArray(payload.audits)) serverLogs = payload.audits.slice().reverse();
-    if (!serverLogs.length && Array.isArray(payload.items)) serverLogs = payload.items.slice().reverse();
-    var pageInfo = payload.page || payload.pagination || {};
-    var filtered = serverLogs.map(adaptAuditRecord);
-    var actors = {};
-    filtered.forEach(function (a) {
-      if (a.operator && !actors[a.operator]) actors[a.operator] = { id: a.operator, username: a.operator };
-    });
-    return {
-      audits: filtered,
-      logs: filtered,
-      total: pageInfo.total,
-      totalAll: filtered.length,
-      hasMore: !!pageInfo.has_more,
-      nextCursor: pageInfo.next_cursor,
-      facets: payload.facets || { actors: Object.keys(actors).map(function (k) { return actors[k]; }) },
-      updatedAt: new Date().toLocaleString()
-    };
-  }
-
-  function adaptRuntimeLogs(payload, query, offset, limit) {
-    var entries = payload.entries || [];
-    var meta = payload.meta || {};
-    var bounds = timeRangeBounds(query.timeRange, query.from, query.to);
-    var filtered = entries.slice().reverse()
-      .map(adaptRuntimeEntry)
-      .filter(function (e) {
-        if (!withinTimeBounds(e.timestamp, bounds)) return false;
-        if (query.q && !hasText(e.summary + ' ' + e.raw + ' ' + e.source, query.q)) return false;
-        if (query.severity && query.severity !== 'all' && e.level !== normalizeLogLevel(query.severity)) return false;
-        if (query.source && query.source !== 'all' && e.source !== query.source) return false;
-        if (query.device && query.device !== 'all' && String(e.device) !== String(query.device)) return false;
-        if (query.user && query.user !== 'all' && String(e.user) !== String(query.user)) return false;
-        return true;
-      });
-    var slice = filtered.slice(offset || 0, (offset || 0) + (limit || 40));
-    var devices = {};
-    var users = {};
-    filtered.forEach(function (e) {
-      if (e.deviceId && e.deviceId !== 'none' && !devices[e.deviceId]) devices[e.deviceId] = { id: e.deviceId, name: e.deviceLabel };
-      if (e.userId && e.userId !== 'none' && !users[e.userId]) users[e.userId] = { id: e.userId, username: e.userLabel };
-    });
-    var serverFacets = meta.facets || payload.facets || {};
-    function mergeFacet(local, remote, labelKey) {
-      var merged = {};
-      (remote || []).forEach(function (item) {
-        if (!item || item.id == null) return;
-        var id = String(item.id);
-        merged[id] = { id: id, count: Number(item.count) || 0 };
-        merged[id][labelKey] = item[labelKey] || item.name || item.username || id;
-      });
-      (local || []).forEach(function (item) {
-        if (!item || item.id == null) return;
-        var id = String(item.id);
-        if (!merged[id]) merged[id] = item;
-      });
-      return Object.keys(merged).map(function (key) { return merged[key]; });
-    }
-    return {
-      logs: slice,
-      matched: filtered,
-      fileId: meta.file_id,
-      nextEnd: meta.next_end,
-      total: filtered.length,
-      totalAll: meta.returned_entries != null ? meta.returned_entries : filtered.length,
-      logsTotal: meta.returned_entries != null ? meta.returned_entries : filtered.length,
-      hasMore: (offset || 0) + slice.length < filtered.length,
-      facets: {
-        devices: mergeFacet(Object.keys(devices).map(function (k) { return devices[k]; }), serverFacets.devices, 'name'),
-        users: mergeFacet(Object.keys(users).map(function (k) { return users[k]; }), serverFacets.users, 'username'),
-        loggers: serverFacets.loggers || [],
-        events: serverFacets.events || []
-      },
-      updatedAt: new Date().toLocaleString()
-    };
   }
 
   /* ---------------- ALAS ---------------- */
@@ -1447,128 +1095,6 @@
     });
   }
 
-  function handlerLogsList(opts) {
-    var query = (opts && opts.query) || {};
-    var limit = Number(query.limit) || 40;
-    var offset = Number(query.offset) || 0;
-    var serverQuery = { lines: 2000, segment: query.segment || 0 };
-    if (query.end) {
-      serverQuery.end = query.end;
-      serverQuery.identity = query.identity;
-    }
-    return apiGet('/api/admin/runtime-logs', serverQuery).then(function (payload) {
-      return adaptRuntimeLogs(payload, query, offset, limit);
-    });
-  }
-
-  function auditServerFilters(query) {
-    var bounds = timeRangeBounds(query.timeRange, query.from, query.to);
-    var filters = {};
-    if (bounds.fromTs !== null) filters.from_ts = bounds.fromTs;
-    if (bounds.toTs !== null) filters.to_ts = bounds.toTs;
-    if (query.q) filters.keyword = query.q;
-    if (query.eventType) filters.category = query.eventType;
-    if (query.actor && query.actor !== 'all') filters.actor = query.actor;
-    if (query.device && query.device !== 'all') filters.device_id = query.device;
-    if (query.ip) filters.source_ip = query.ip;
-    if (query.target) filters.target = query.target;
-    if (query.result && query.result !== 'all') filters.outcome = query.result;
-    return filters;
-  }
-
-  var auditFacetsRequest = null;
-  var auditFacetsAt = 0;
-  function fetchAuditFacets() {
-    if (!auditFacetsRequest || Date.now() - auditFacetsAt > 60000) {
-      auditFacetsAt = Date.now();
-      auditFacetsRequest = apiGet('/api/admin/logs/facets').catch(function () {
-        auditFacetsRequest = null;
-        return null;
-      });
-    }
-    return auditFacetsRequest;
-  }
-
-  function handlerLogsAudit(opts) {
-    var query = (opts && opts.query) || {};
-    var limit = Number(query.limit) || 40;
-    var serverQuery = Object.assign({}, query.savedFilters || auditServerFilters(query), { limit: Math.min(200, Math.max(1, limit)) });
-    if (query.before !== undefined && query.before !== null && query.before !== '') serverQuery.before = query.before;
-    return Promise.all([apiGet('/api/admin/logs', serverQuery), fetchAuditFacets()]).then(function (results) {
-      var payload = results[0];
-      if (results[1]) payload.facets = results[1];
-      var result = adaptAuditList(payload);
-      delete serverQuery.limit;
-      result.filters = serverQuery;
-      if (result.audits.length) result.filters.before = Number(result.audits[0].id) + 1;
-      return result;
-    });
-  }
-
-  function handlerLogsAuditDetail(opts) {
-    var params = (opts && opts.params) || {};
-    var eventId = params.id || params.eventId;
-    if (!eventId) return Promise.reject(new Error('缺少审计事件 ID'));
-    return apiGet('/api/admin/logs/' + encodeURIComponent(eventId)).then(function (payload) {
-      return { event: adaptAuditRecord((payload && payload.event) || {}) };
-    });
-  }
-
-  function handlerLogsExport(opts) {
-    var body = (opts && opts.body) || {};
-    var filters = body.filters || {};
-    if (body.type === 'audit') {
-      // 统一走 JSON 分支取回完整事件,再由客户端合成目标格式:
-      // 避免 text/csv 附件响应在个别浏览器(headless Chrome)被吞成 204 空响应。
-      var reqBody = Object.assign({ format: 'json' }, filters);
-      reqBody.all_time = filters.from_ts == null && filters.to_ts == null;
-      if ((filters.to_ts != null && filters.from_ts == null) || (filters.from_ts != null && (filters.to_ts || nowTs()) - filters.from_ts > 31 * 86400))
-        return Promise.reject(unsupportedError('自定义导出最长 31 天，请缩小范围或使用完整日志'));
-      return apiPost('/api/admin/logs/export', reqBody).then(function (payload) {
-        var events = payload && Array.isArray(payload.events) ? payload.events : [];
-        if (payload && payload.truncated) throw unsupportedError('结果过多，请缩小时间范围后导出');
-        if (events.length !== body.count) throw unsupportedError('审计记录已变化，请刷新后重新导出');
-        if (body.format === 'csv') {
-          return { content: Api.toCsv(['ts', 'event_id', 'username', 'actor_role', 'action', 'target_type', 'target_id', 'outcome', 'reason', 'severity', 'request_id', 'source_ip', 'detail', 'metadata'], events), filename: 'scrcpygate-audit.csv' };
-        }
-        if (body.format === 'text') {
-          var lines = events.map(function (e) {
-            return [fmtTs(e.ts), e.username || '', e.action || '', e.outcome || '', e.source_ip || '', e.detail || ''].join(' | ');
-          });
-          return { content: lines.join('\n') || '(无记录)', filename: 'scrcpygate-audit.txt' };
-        }
-        return { content: JSON.stringify(events, null, 2), filename: 'scrcpygate-audit.json' };
-      });
-    }
-    var rows = body.rows || [];
-    var content = rows.map(function (e) { return e.raw; }).join('\n');
-    var ext = 'txt';
-    if (body.format === 'json') { ext = 'json'; content = JSON.stringify(rows, null, 2); }
-    if (body.format === 'csv') {
-      ext = 'csv';
-      content = Api.toCsv(['time', 'level', 'source', 'user', 'device', 'summary', 'raw'], rows);
-    }
-    return Promise.resolve({ content: content, filename: 'scrcpygate-runtime.' + ext });
-  }
-
-  function handlerLogsIntegrity() {
-    return apiPost('/api/admin/logs/integrity-check', {}).then(function (r) {
-      var ok = !!(r && r.ok);
-      return {
-        ok: ok,
-        status: ok ? '通过' : '未通过',
-        state: ok ? 'passed' : 'failed',
-        resultLabel: ok ? '通过' : '未通过',
-        checkedAt: new Date().toLocaleString(),
-        range: '全部保留的审计记录',
-        verifiedCount: r && r.checked != null ? r.checked : 0,
-        reason: r.error || '',
-        auditId: r.audit_id,
-        pruned: r.pruned_count
-      };
-    });
-  }
-
   function internalIdFor(publicId) {
     var ref = state.deviceRefMap && state.deviceRefMap[publicId];
     if (ref && ref.internalId) return ref.internalId;
@@ -1719,7 +1245,7 @@
 
   function notificationMessage(kind, data) {
     data = data || {};
-    var en = auditIsEnglish();
+    var en = window.ScrcpyGateDashboard.isEnglish();
     var days = Number(data.days);
     var expires = notificationDate(data.expires_at);
     var device = String(data.device || '').trim();
@@ -1793,8 +1319,8 @@
     var raw = item && typeof item === 'object' ? item : {};
     var kind = String(raw.kind || '').trim();
     var data = raw.data && typeof raw.data === 'object' ? raw.data : {};
-    var titlePair = NOTIFICATION_TITLES[kind] || [];
-    var title = titlePair.length ? titlePair[auditIsEnglish() ? 1 : 0] : (auditIsEnglish() ? 'Notice' : '通知');
+    var titlePair = NOTIFICATION_TITLES[kind] || ['通知', 'Notice'];
+    var title = titlePair[window.ScrcpyGateDashboard.isEnglish() ? 1 : 0];
     var message = notificationMessage(kind, data);
     var severity = String(raw.severity || 'info').toLowerCase();
     return {
@@ -1864,30 +1390,6 @@
     return apiPut('/api/admin/settings', request).then(function (payload) { return accountPolicyPayload(payload); });
   }
 
-  /* 日志保存时长：同样只读写 /api/admin/settings 的一个字段（0 = 永久保留）。 */
-  function logRetentionPayload(payload) {
-    var settings = (payload && payload.settings) || payload || {};
-    var days = settings.logRetentionDays;
-    days = days == null ? 90 : Number(days);
-    if (!isFinite(days) || days < 0) days = 0;
-    return { logRetentionDays: Math.floor(days), runtimeRetentionDays: settings.runtimeRetentionDays,
-      accessRetentionDays: settings.accessRetentionDays };
-  }
-
-  function handlerLogRetention() {
-    return apiGet('/api/admin/settings').then(function (payload) { return logRetentionPayload(payload); });
-  }
-
-  function handlerLogRetentionUpdate(opts) {
-    var body = (opts && opts.body) || {};
-    var updates = {};
-    ['logRetentionDays', 'runtimeRetentionDays', 'accessRetentionDays'].forEach(function (key) {
-      if (body[key] !== undefined) updates[key] = Number(body[key]);
-    });
-    return apiPut('/api/admin/settings', updates)
-      .then(function (payload) { return logRetentionPayload(payload); });
-  }
-
   function handlerAccountPassword(opts) {
     var body = (opts && opts.body) || {};
     return apiPut('/api/account/password', {
@@ -1918,8 +1420,6 @@
     'account.password': handlerAccountPassword,
     'account.policy': handlerAccountPolicy,
     'account.policy.update': handlerAccountPolicyUpdate,
-    'logs.retention': handlerLogRetention,
-    'logs.retention.update': handlerLogRetentionUpdate,
     'dashboard.overview': handlerDashboardOverview,
     'devices.list': handlerDevicesList,
     'quality.config': handlerQualityConfig,
@@ -1938,17 +1438,6 @@
     'devices.create': handlerDevicesCreate,
     'devices.update': handlerDevicesUpdate,
     'devices.delete': handlerDevicesDelete,
-    'logs.list': handlerLogsList,
-    'logs.audit': handlerLogsAudit,
-    'logs.audit.detail': handlerLogsAuditDetail,
-    'logs.export': handlerLogsExport,
-    'logs.storage': function () {
-      return Api.request('/api/admin/logs/storage', { method: 'GET', force: true, cache: false });
-    },
-    'logs.cleanup': function (opts) {
-      return Api.request('/api/admin/logs/cleanup', { method: 'POST', body: opts.body });
-    },
-    'logs.integrity': handlerLogsIntegrity,
     'notifications.list': handlerNotificationsList,
     'notifications.markRead': handlerNotificationsMarkRead
   });
@@ -1957,21 +1446,6 @@
     ...media?.publicApi,
     state: state,
     resolutionCapLabel: profileLabel,
-    fmtTs: fmtTs,
-    timeRangeBounds: timeRangeBounds,
-    withinTimeBounds: withinTimeBounds,
-    normalizeLogLevel: normalizeLogLevel,
-    auditActionKey: auditActionKey,
-    reverseAuditActionLabel: reverseAuditActionLabel,
-    auditIsAlertRecord: auditIsAlertRecord,
-    auditActionLabel: auditActionLabel,
-    auditCategoryLabel: auditCategoryLabel,
-    auditReasonLabel: auditReasonLabel,
-    auditReadableText: auditReadableText,
-    auditRecordTitle: auditRecordTitle,
-    runtimeEventLabel: runtimeEventLabel,
-    adaptAuditList: adaptAuditList,
-    adaptRuntimeLogs: adaptRuntimeLogs,
     // 本浏览器的稳定设备标识（同一台设备进出记录/登录会话都用它）。
     browserDeviceId: browserDeviceId,
     getWorkbenchAlasVisible: function () { return state.workbenchAlasVisible !== false; },

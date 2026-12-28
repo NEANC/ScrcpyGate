@@ -676,19 +676,5 @@
     }
   };
 
-  // Explicit aliases keep the split owner compatible with the historical
-  // dashboard vocabulary while exposing the new fixed audit-mapping API.
-  mapping.actionKey = action;
-  mapping.category = category;
-  mapping.reason = reasonLabel;
-  mapping.result = result;
-  mapping.resultLabel = resultLabel;
-  mapping.resultClass = resultClass;
-  mapping.severity = severity;
-  mapping.isAlert = isAlertRecord;
-  mapping.readableText = readableText;
-
-  var owner = Object.freeze(mapping);
-  global.ScrcpyGateAuditMapping = owner;
-  global.ScrcpyGateDashboard = owner;
+  global.ScrcpyGateDashboard = Object.freeze(mapping);
 })(window);

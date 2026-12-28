@@ -343,7 +343,6 @@ document.addEventListener('DOMContentLoaded',function(){
           tr: tr,
           escHtml: function(value){ return String(value == null ? '' : value).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); },
           api: window.ScrcpyGateApi,
-          dashboardLabels: window.ScrcpyGateDashboard || {},
           closeFixedPops: closeFixedPops,
           refreshIcons: function(){ if(window.lucide) lucide.createIcons(); }
         })

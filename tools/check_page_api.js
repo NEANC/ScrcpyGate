@@ -143,6 +143,41 @@ test('dashboard and security panels point to live section labels', () => {
   }
 });
 
+// Logs use Go's page cursors and event IDs directly, without initializing the workbench.
+test('log queries, maintenance and exports work without V2', async () => {
+  const api = client();
+  const assets = scripts['logs.html'].join(' ');
+  assert.doesNotMatch(assets, /v2-adapter|dashboard-state/);
+  assert.match(assets, /audit-mapping\.js.*logs-page\.js/);
+  for (const [name, path, method] of [
+    ['list','runtime-logs','GET'], ['audit','logs','GET'], ['audit.facets','logs/facets','GET'],
+    ['audit.detail','logs/event%2F42','GET'], ['export','logs/export','POST'],
+    ['integrity','logs/integrity-check','POST'], ['storage','logs/storage','GET'],
+    ['cleanup','logs/cleanup','POST'], ['retention','settings','GET'], ['retention.update','settings','PUT']
+  ]) {
+    const route = await api.configured('logs.'+name, {params:{id:'event/42'}});
+    assert.deepEqual(route, ['/api/admin/'+path, method]);
+  }
+});
+
+// A localized warning must not hide a failed event or rewrite the exported record.
+test('audit labels follow the locale and the strongest event signal', () => {
+  let lang = 'zh-CN';
+  const window = {ScrcpyGateI18n:{getLang:() => lang}};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/audit-mapping.js'),'utf8'), {window});
+  const labels = window.ScrcpyGateDashboard;
+  const event = Object.freeze({action:'mirror_start',severity:'error',outcome:'success',reason:'device_offline'});
+  assert.equal(labels.title(event),'设备离线');
+  assert.equal(labels.resultClass(event),'fail');
+  assert.equal(labels.resultLabel(event),'失败');
+  lang = 'en-US';
+  assert.equal(labels.title(event),'Device offline');
+  assert.equal(labels.runtimeEventLabel('http.request'),'HTTP request');
+  assert.equal(labels.resultClass({action:'login',outcome:'success'}),'success');
+  assert.equal(labels.resultClass({severity:'warning',outcome:'success'}),'denied');
+  assert.equal(event.outcome,'success');
+});
+
 // Log exports must preserve CSV quoting and treat user-controlled formulas as text.
 test('access, runtime and audit CSV share escaping without the V2 adapter', () => {
   const csv = client().toCsv(['account','path'], [{account:'  =1+1',path:'/a,"b"'}]);

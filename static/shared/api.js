@@ -77,16 +77,6 @@
     return Array.isArray(value) ? value : [];
   }
 
-  function allowedDownloadOrigins() {
-    var out = [];
-    ['allowedDownloadOrigins', 'allowedExportOrigins', 'downloadAllowedOrigins'].forEach(function (key) {
-      var value = config()[key];
-      if (typeof value === 'string') value = [value];
-      if (Array.isArray(value)) out = out.concat(value);
-    });
-    return out;
-  }
-
   function normalizeOrigin(origin) {
     try {
       return new URL(String(origin), window.location.origin).origin;
@@ -103,20 +93,6 @@
     var allowed = allowedApiOrigins().map(normalizeOrigin).filter(Boolean);
     if (allowed.indexOf(url.origin) === -1) {
       throw createError('API_ORIGIN_NOT_ALLOWED', '接口来源未被允许：' + url.origin);
-    }
-  }
-
-  function safeDownloadUrl(raw) {
-    var value = String(raw == null ? '' : raw).trim();
-    if (!value || value === '#') return '';
-    try {
-      var url = new URL(value, window.location.origin);
-      if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
-      if (url.origin === window.location.origin) return url.href;
-      var allowed = allowedDownloadOrigins().map(normalizeOrigin).filter(Boolean);
-      return allowed.indexOf(url.origin) >= 0 ? url.href : '';
-    } catch (error) {
-      return '';
     }
   }
 
@@ -422,7 +398,6 @@
     register: function (actions) { Object.assign(handlers, actions); },
     isConfigured: function (name) { return !!handlers[name] || !!routes()[name]?.path; },
     list: payloadList,
-    errorMessage: errorMessage,
-    safeDownloadUrl: safeDownloadUrl
+    errorMessage: errorMessage
   };
 })(window, document);

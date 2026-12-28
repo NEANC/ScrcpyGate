@@ -20,102 +20,32 @@
     kw: '', time: '24h', dateFrom: '', dateTo: '',
     severity: 'all', source: 'all', device: 'all', user: 'all',
     auditKw: '', auditTime: '24h', auditDateFrom: '', auditDateTo: '',
-    eventType: 'all', result: 'all', actor: 'all', auditDevice: 'all', ip: '', target: '',
+    eventType: 'all', result: 'all', actor: 'all', auditDevice: 'all', target: '',
     rawWrap: true, autoOn: false
   };
   var page = {
     logs: { total: null, hasMore: false },
     audit: { total: null, hasMore: false, nextCursor: null }
   };
-  var meta = { logsTotal: null, lastUpdated: '' };
+  var lastUpdated = '';
 
   var SEV_LABEL = { debug:'调试', info:'信息', warn:'警告', warning:'警告', error:'错误', critical:'严重' };
   var SRC_LABEL = { auth:'认证', account:'账户', device:'设备', quality:'画质传输', alas:'ALAS', system:'系统' };
   var SRC_ICON = { auth:'key', account:'user', device:'smartphone', quality:'sliders-horizontal', alas:'bot', system:'settings' };
-  var RES_LABEL = { success:'成功', fail:'失败', denied:'拒绝' };
-  var CAT_LABEL = {
-    login:'登录与退出审计', authfail:'认证失败', acct:'账户状态变更', perm:'用户权限调整',
-    dev:'设备操作', quality:'画质与传输配置修改', alas:'ALAS 配置与运行操作', admin:'管理员操作'
-  };
-  // The dashboard and the audit page intentionally share one vocabulary. The
-  // raw action/reason values remain on each row for filtering and diagnostics.
-  var DASH = window.ScrcpyGateDashboard || {};
-  var ADAPTER = window.ScrcpyGateV2 || {};
-  function dashAction(item) {
-    if (DASH.action) return DASH.action(item);
-    var raw = item && (item.action || item.action_code || item.event || item.event_name || '');
-    return DASH.canonicalAction ? DASH.canonicalAction(raw) : String(raw).trim().toLowerCase();
+  const api = window.ScrcpyGateApi;
+  const labels = window.ScrcpyGateDashboard;
+  const {fmtTs, timestampDate} = window.ScrcpyGateSession;
+
+  // Keep timestamps in their original form until a row enters the visible page.
+  function timeMarkup(value) {
+    const iso = labels.dateTime(value);
+    const datetime = iso ? ' datetime="' + esc(iso) + '"' : '';
+    return '<time class="log-time"' + datetime + ' title="' + esc(labels.formatTime(value) || '—') + '">' + esc(labels.timeLabel(value) || '—') + '</time>';
   }
-  function dashResult(item) { return DASH.result ? DASH.result(item) : String(item && (item.result || item.outcome || item.status || 'unknown')).trim().toLowerCase(); }
-  function dashDisplayResult(item) {
-    return DASH.displayResult ? DASH.displayResult(item) : dashResult(item);
-  }
-  function dashResultLabel(item) {
-    return DASH.resultLabel ? DASH.resultLabel(item) : (RES_LABEL[dashResult(item)] || dashResult(item) || tr('未知'));
-  }
-  function dashResultClass(item) { return DASH.resultClass ? DASH.resultClass(item) : (dashResult(item) === 'success' ? 'success' : (dashResult(item) === 'denied' ? 'denied' : 'fail')); }
-  function dashSeverityLabel(item) { return DASH.severityLabel ? DASH.severityLabel(item) : (SEV_LABEL[String(item && (item.severity || item.level) || '').toLowerCase()] || '需关注'); }
-  function dashTitle(item) {
-    if (DASH.title) return DASH.title(item);
-    if (ADAPTER.auditRecordTitle) return ADAPTER.auditRecordTitle(item);
-    return item && (item.actionLabel || item.action || item.event) || '审计事件';
-  }
-  function dashMeta(item) { return DASH.meta ? DASH.meta(item) : ''; }
-  function dashTarget(item) { return DASH.targetLabel ? DASH.targetLabel(item) : ''; }
-  function dashCategoryLabel(item) {
-    if (DASH.categoryLabel) return DASH.categoryLabel(item);
-    if (ADAPTER.auditCategoryLabel) return ADAPTER.auditCategoryLabel(item);
-    var key = String(item && (item.cat || item.category || item.type || '') || '').toLowerCase().replace(/[\s./:-]+/g, '_');
-    var aliases = { auth:'authfail', authentication:'authfail', auth_failure:'authfail', security:'authfail', account:'acct', user:'acct', permission:'perm', device:'dev', mirror:'dev', video:'quality', transport:'quality', alas_runtime:'alas' };
-    key = aliases[key] || key;
-    return CAT_LABEL[key] || tr('管理员操作');
-  }
-  function dashReason(item) {
-    if (DASH.reasonLabel) return DASH.reasonLabel(item);
-    return ADAPTER.auditReasonLabel ? ADAPTER.auditReasonLabel(item) : '';
-  }
-  function dashReadable(value) {
-    var text = String(value == null ? '' : value).trim();
-    if (!text) return '';
-    if (DASH.readableText) return DASH.readableText(text);
-    if (ADAPTER.auditReadableText) return ADAPTER.auditReadableText(text);
-    return opaqueAuditLabel(text) ? '' : text;
-  }
-  function dashRuntimeEventLabel(value) {
-    if (DASH.runtimeEventLabel) return DASH.runtimeEventLabel(value);
-    if (ADAPTER.runtimeEventLabel) return ADAPTER.runtimeEventLabel(value);
-    return '';
-  }
-  function timeParts(value) {
-    var source = value === null || value === undefined || value === '' ? '' : value;
-    var full = DASH.formatTime ? DASH.formatTime(source) : (source ? String(source) : '—');
-    var relative = DASH.timeLabel ? DASH.timeLabel(source) : full;
-    var iso = DASH.dateTime ? DASH.dateTime(source) : '';
-    return { value: source, full: full || '—', relative: relative || '—', iso: iso || '' };
-  }
-  function timeMarkup(row, className) {
-    row = row || {};
-    var parts = row.timeIso !== undefined ? {
-      iso: row.timeIso || '',
-      full: row.timeFull || row.t || '—',
-      relative: row.timeLabel || row.t || '—'
-    } : timeParts(row.timeValue !== undefined ? row.timeValue : row.t);
-    var datetime = parts.iso ? ' datetime="' + esc(parts.iso) + '"' : '';
-    return '<time class="' + esc(className || 'log-time') + '"' + datetime + ' title="' + esc(parts.full) + '">' + esc(parts.relative) + '</time>';
-  }
-  function opaqueAuditLabel(value) {
-    var text = String(value == null ? '' : value).trim();
-    return /^[a-z0-9]+(?:[_.:-][a-z0-9]+)*(?:成功|失败|错误|拒绝|阻止|超时)?$/i.test(text) ||
-      /^[a-z0-9]+(?:[_.:-][a-z0-9]+)*(?:\s+(?:successfully|success|failed|failure|error|denied|blocked|timed\s+out))$/i.test(text);
-  }
-  function normalizedResultLabel(item, display) {
-    var supplied = item.resultLabel || item.result_label || item.outcomeLabel || item.outcome_label || '';
-    var mapped = dashResultLabel(display);
-    // Prefer the stable result code mapping. Only fall back to a supplied
-    // label when the producer did not provide a usable code (for example an
-    // older endpoint that sent a localized label without ``outcome``).
-    if (dashResult(display) !== 'unknown' && dashResult(display) !== '') return mapped;
-    return supplied && !opaqueAuditLabel(supplied) ? supplied : mapped;
+
+  // The list and detail view describe the same event, including anonymous requests.
+  function auditTarget(event) {
+    return labels.targetLabel(event) || ((event.target_type ? event.target_type + ' · ' : '') + (event.target_id || '—'));
   }
 
   function $(id) { return document.getElementById(id); }
@@ -124,31 +54,8 @@
   function fmt(n) { return n == null || n === '' || isNaN(Number(n)) ? '—' : Number(n).toLocaleString('en-US'); }
   function icons() { if (window.lucide) window.lucide.createIcons(); }
   function toggle(el, on) { if (el) el.classList.toggle('is-hidden', !on); }
-  function dataObject(payload) { return payload && payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data) ? payload.data : (payload || {}); }
-  function payloadList(payload, key) {
-    var d = dataObject(payload);
-    if (Array.isArray(d)) return d;
-    if (key && Array.isArray(d[key])) return d[key];
-    if (Array.isArray(d.items)) return d.items;
-    if (d.data && Array.isArray(d.data)) return d.data;
-    if (d.data && key && Array.isArray(d.data[key])) return d.data[key];
-    if (d.data && Array.isArray(d.data.items)) return d.data.items;
-    return [];
-  }
-  function apiError(error) { return window.ScrcpyGateApi ? tr(window.ScrcpyGateApi.errorMessage(error)) : tr('数据服务不可用'); }
-  function isConfigured(name) { return !!(window.ScrcpyGateApi && window.ScrcpyGateApi.isConfigured(name)); }
-  function safeDownloadUrl(url) {
-    return window.ScrcpyGateApi && window.ScrcpyGateApi.safeDownloadUrl ? window.ScrcpyGateApi.safeDownloadUrl(url) : '';
-  }
-  function objectValue(obj, keys) {
-    if (!obj || typeof obj !== 'object') return '';
-    for (var i = 0; i < keys.length; i++) {
-      if (obj[keys[i]] !== undefined && obj[keys[i]] !== null && obj[keys[i]] !== '') return String(obj[keys[i]]);
-    }
-    return '';
-  }
-  function noneValue(v) { return v === undefined || v === null || v === '' || v === 'None' ? 'none' : String(v); }
-  function noneLabel(v, label) { return v === undefined || v === null || v === '' || v === 'None' ? label : String(v); }
+  // Local range and export errors already carry a user-facing message.
+  function apiError(error) { return tr(error.code ? api.errorMessage(error) : error.message); }
 
   function showToast(msg, type) {
     var root = $('toast-root');
@@ -185,172 +92,76 @@
     }
   }
 
-  function normalizeLog(item) {
-    item = item || {};
-    var devObj = item.device && typeof item.device === 'object' ? item.device : null;
-    var userObj = item.user && typeof item.user === 'object' ? item.user : null;
-    var deviceLabel = item.deviceName || item.deviceLabel || objectValue(devObj, ['name','displayName','serial','id']) || (typeof item.device === 'string' ? item.device : '');
-    var userLabel = item.username || item.userName || item.userLabel || objectValue(userObj, ['username','name','displayName','id']) || (typeof item.user === 'string' ? item.user : '');
-    var source = String(item.source || item.module || item.category || 'system');
-    var summary = item.summary || item.message || item.event || item.description || '';
-    var eventName = item.event_name || item.eventName || item.event || '';
-    var raw = item.raw || item.line || item.text || summary;
-    var readableSummary = dashReadable(summary);
-    var eventLabel = eventName ? dashRuntimeEventLabel(eventName) : '';
-    // Runtime entries often carry only a machine event name (for example
-    // ``http.request``). Show a stable human label in the table while keeping
-    // the original line available to the detail view and raw tab.
-    var displaySummary = readableSummary || eventLabel || summary;
-    var timestamp = item.timeValue !== undefined ? item.timeValue : (item.time || item.createdAt || item.timestamp || item.datetime || '');
-    var displayTime = timeParts(timestamp);
+  // The filter groups fatal errors with errors and both warning spellings together.
+  function normalizeLogLevel(level) {
+    var v = String(level || 'info').toLowerCase();
+    if (v === 'warning') return 'warn';
+    if (v === 'critical' || v === 'fatal') return 'error';
+    return v;
+  }
+  // Preserve source filtering for plain-text lines without a logger name.
+  function sourceOfEntry(entry) {
+    var value = entry || {};
+    var hay = String((value.logger || '') + ' ' + (value.event_name || '') + ' ' + (value.message || '')).toLowerCase();
+    if (hay.indexOf('alas') >= 0) return 'alas';
+    if (hay.indexOf('video') >= 0 || hay.indexOf('mirror') >= 0 || hay.indexOf('h264') >= 0 || hay.indexOf('stream') >= 0) return 'quality';
+    if (hay.indexOf('device') >= 0 || hay.indexOf('adb') >= 0) return 'device';
+    if (hay.indexOf('auth') >= 0 || hay.indexOf('login') >= 0 || hay.indexOf('security') >= 0 || hay.indexOf('csrf') >= 0) return 'auth';
+    if (hay.indexOf('user') >= 0 || hay.indexOf('account') >= 0 || hay.indexOf('audit') >= 0) return 'account';
+    return 'system';
+  }
+
+  // Runtime downloads and the visible table share one filtered batch.
+  function adaptRuntimeEntry(e) {
+    var attrs = e.attributes || {};
+    var source = sourceOfEntry(e);
+    var message = labels.readableText(e.message || '');
+    var eventLabel = labels.runtimeEventLabel(e.event_name || e.event || '');
+    var summary = message || eventLabel;
+    var raw = e.raw || e.message || '';
+    var deviceVal = attrs.device_id || attrs.device || attrs.device_ref || attrs.deviceId || '';
+    var userVal = attrs.username || attrs.user || attrs.user_id || attrs.userId || attrs.actor || '';
     return {
-      t: displayTime.relative,
-      timeValue: displayTime.value,
-      timeLabel: displayTime.relative,
-      timeFull: displayTime.full,
-      timeIso: displayTime.iso,
-      level: String(item.level || item.severity || 'info'),
-      sourceLabel: item.sourceLabel || SRC_LABEL[source] || source,
-      sourceIcon: item.sourceIcon || SRC_ICON[source] || 'file-text',
-      device: noneValue(item.deviceId || objectValue(devObj, ['id']) || deviceLabel),
-      deviceLabel: noneLabel(deviceLabel, '无设备'),
-      user: noneValue(item.userId || objectValue(userObj, ['id']) || userLabel),
-      userLabel: noneLabel(userLabel, '无用户'),
-      ip: item.ip || item.ipAddress || item.remoteAddr || '—',
-      sessionId: item.sessionId || item.session || '—',
-      eventId: item.eventId || item.event_id || item.id || '—',
-      summary: displaySummary || raw || '—',
-      summaryRaw: summary || raw || '—',
-      eventName: eventName,
+      time: fmtTs(e.timestamp),
+      timestamp: e.timestamp,
+      level: normalizeLogLevel(e.severity),
+      severity: e.severity,
+      source: source,
+      sourceLabel: SRC_LABEL[source] || source,
+      sourceIcon: SRC_ICON[source] || 'file-text',
+      device: deviceVal ? String(deviceVal) : 'none',
+      deviceId: deviceVal ? String(deviceVal) : 'none',
+      deviceLabel: deviceVal ? String(deviceVal) : '无设备',
+      user: userVal ? String(userVal) : 'none',
+      userId: userVal ? String(userVal) : 'none',
+      userLabel: userVal ? String(userVal) : '无用户',
+      ip: attrs.ip || attrs.client_ip || '—',
+      sessionId: attrs.session || attrs.session_id || '—',
+      eventId: e.request_id || e.event_name || '—',
+      summary: summary || '—',
+      message: message || summary,
       eventLabel: eventLabel,
+      event: e.event_name || e.event,
       raw: raw || '—'
     };
   }
-  function normalizeAudit(item) {
-    item = item || {};
-    var actorObj = item.actor && typeof item.actor === 'object' ? item.actor : null;
-    var actorLabel = item.username || item.user_name || item.operator || item.operatorLabel || item.actorName || item.actorLabel || objectValue(actorObj, ['username','name','displayName','id']) || (typeof item.actor === 'string' ? item.actor : '');
-    var actionValue = item.action || item.action_code || item.event || item.event_name || item.actionLabel || item.action_label || '';
-    var catValue = item.cat || item.category || item.type || item.eventType || '';
-    var rawResult = item.result || item.status || item.outcome || item.result_code || item.outcome_code || '';
-    var desc = item.desc || item.description || item.message || item.summary || '';
-    var raw = item.raw || item.line || item.text || desc;
-    var severity = String(item.severity || item.level || 'info').toLowerCase();
-    if (severity === 'warning') severity = 'warn';
-    // Alert projections from older servers occasionally omit outcome. An
-    // error-level row must never be presented as a successful activity.
-    var result = rawResult || ((severity === 'warn' || severity === 'error' || severity === 'critical') ? 'failure' : 'unknown');
-    var display = Object.assign({}, item, {
-      action: actionValue,
-      action_code: actionValue,
-      result: result,
-      outcome: result,
-      severity: severity,
-      level: severity,
-      operator: actorLabel,
-      actorName: actorLabel,
-      username: actorLabel,
-      target: item.target || item.targetId || item.target_id || item.object || item.resource || '',
-      category: catValue,
-      isAlert: (DASH.isAlertRecord ? DASH.isAlertRecord(item) : !!(item.alertType || item.alert_type || item.isAlert || item.kind === 'alert')) ||
-        severity === 'warn' || severity === 'error' || severity === 'critical' ||
-        ['fail', 'failure', 'error', 'denied', 'blocked', 'timeout'].indexOf(String(result).toLowerCase()) >= 0
-    });
-    var isAlert = display.isAlert === true;
-    var actionCode = dashAction(display);
-    var mappedTitle = dashTitle(display);
-    // Alert rows must use the problem/reason title from the shared mapper;
-    // otherwise a legacy ``actionLabel`` such as "开始投屏" hides the actual
-    // incident (for example "设备离线"). Activity rows use the mapped action
-    // title, with the result rendered separately below.
-    // The mapper also strips a legacy outcome suffix from activity labels, so
-    // the result chip remains the single source of truth for success/failure.
-    var normalizedTitle = mappedTitle || '审计事件';
-    var mappedResult = dashDisplayResult(display);
-    var mappedSeverity = DASH.severity ? DASH.severity(display) : severity;
-    var reasonLabel = dashReason(display);
-    var visibleDesc = desc && !opaqueAuditLabel(desc) ? desc : (reasonLabel || mappedTitle);
-    var categoryLabel = dashCategoryLabel(display);
-    var eventId = item.eventId || item.event_id || item.id || '—';
-    var timestamp = item.timeValue !== undefined ? item.timeValue : (item.ts != null ? item.ts : (item.time || item.createdAt || item.timestamp || item.datetime || ''));
-    var displayTime = timeParts(timestamp);
-    return {
-      t: displayTime.relative,
-      timeValue: displayTime.value,
-      timeLabel: displayTime.relative,
-      timeFull: displayTime.full,
-      timeIso: displayTime.iso,
-      ts: item.ts != null ? item.ts : item.timestamp || '',
-      operator: noneValue(item.operatorId || item.operator_id || objectValue(actorObj, ['id']) || actorLabel),
-      operatorLabel: noneLabel(actorLabel, '未认证用户'),
-      actorRole: item.actorRole || item.actor_role || '',
-      ip: item.sourceIp || item.ip || item.ipAddress || item.remoteAddr || '—',
-      cat: DASH.category ? DASH.category(display) : (catValue || 'admin'),
-      catLabel: categoryLabel,
-      action: actionValue,
-      actionCode: actionCode,
-      actionLabel: normalizedTitle || mappedTitle || ADAPTER.auditRecordTitle && ADAPTER.auditRecordTitle(display) || '审计事件',
-      target: item.target || item.targetId || item.object || item.resource || '—',
-      targetType: item.targetType || item.target_type || '',
-      targetId: item.targetId || item.target_id || item.target || '',
-      result: mappedResult || result,
-      rawResult: result,
-      resultLabel: normalizedResultLabel(item, display),
-      severity: mappedSeverity || severity,
-      severityLabel: item.severityLabel || dashSeverityLabel(display),
-      requestId: item.requestId || item.request_id || item.sessionId || item.session || '—',
-      sessionId: item.requestId || item.request_id || item.sessionId || item.session || '—',
-      eventId: eventId,
-      reason: item.reason || '',
-      reasonLabel: reasonLabel,
-      desc: visibleDesc || raw || '—',
-      userAgent: item.userAgent || item.user_agent || '',
-      schemaVersion: item.schemaVersion || item.schema_version || '',
-      metadata: item.metadata && typeof item.metadata === 'object' ? item.metadata : {},
-      sequenceId: item.sequenceId || item.sequence_id || '',
-      previousHash: item.previousHash || item.previous_hash || '',
-      eventHash: item.eventHash || item.event_hash || '',
-      dedupeKey: item.dedupeKey || item.dedupe_key || null,
-      displayMeta: dashMeta(display),
-      displayTarget: dashTarget(display),
-      summaryRaw: desc || '',
-      displaySummary: visibleDesc || '—',
-      displayDetail: visibleDesc || '—',
-      raw: raw || '—',
-      rawAction: actionValue || '',
-      rawTimestamp: timestamp,
-      isAlert: isAlert
-    };
-  }
 
-  function optionList(raw, valueKey, labelKey) {
-    return (Array.isArray(raw) ? raw : []).map(function (x) {
-      if (x && typeof x === 'object') return { value:x[valueKey] || x.id || x.value || x.key || x.name || x.label, label:x[labelKey] || x.label || x.name || x.displayName || x.value || x.key || x.id };
-      return { value:x, label:x };
-    }).filter(function (x) { return x.value !== undefined && x.value !== null && x.value !== ''; });
-  }
-  function uniqueOptions(rows, valueKey, labelKey) {
-    var seen = {};
-    var out = [];
-    rows.forEach(function (row) {
-      var v = row[valueKey];
-      if (!v || v === 'none' || seen[v]) return;
-      seen[v] = true;
-      out.push({ value:v, label:row[labelKey] || v });
-    });
-    return out;
+  // Server facets include the full batch. Include local values outside the facet limit.
+  function optionsFor(facets, label, rows, key) {
+    return (facets || []).map(item => ({value:item.id, label:item[label]}))
+      .concat(rows.map(row => ({value:row[key], label:row[key]})));
   }
   function setSelectOptions(id, allLabel, noneText, options) {
     var sel = $(id);
     if (!sel) return;
     var current = sel.value || 'all';
     var currentLabel = sel.selectedOptions.length ? sel.selectedOptions[0].textContent : current;
-    var seen = {};
+    var seen = Object.create(null);
     var html = '<option value="all">' + esc(tr(allLabel)) + '</option>';
     if (noneText) html += '<option value="none">' + esc(tr(noneText)) + '</option>';
     options.forEach(function (opt) {
-      var value = noneValue(opt.value);
-      if (value === 'all' || value === 'none' || seen[value]) return;
+      var value = opt.value;
+      if (!value || value === 'None' || value === 'all' || value === 'none' || seen[value]) return;
       seen[value] = true;
       html += '<option value="' + esc(value) + '">' + esc(opt.label || value) + '</option>';
     });
@@ -360,46 +171,57 @@
     sel.innerHTML = html;
     sel.value = Array.prototype.some.call(sel.options, function (o) { return o.value === current; }) ? current : 'all';
   }
-  function updateFacets(d) {
-    var facets = d.facets || d.filters || {};
-    if (facets.actors) {
-      setSelectOptions('logs-actor', '全部操作者', '未认证用户', optionList(facets.actors, 'id', 'username').concat(uniqueOptions(AUDITS, 'operator', 'operatorLabel')));
-      setSelectOptions('audit-device', '全部设备', '', optionList(facets.devices, 'id', 'name'));
-      return;
+  // Use local midnight for today and the browser's local datetime inputs for custom ranges.
+  function timeRange(range, from, to) {
+    const days = {'24h':1, '7d':7, '30d':30}[range];
+    if (days) return {from_ts:Math.floor(Date.now() / 1000) - days * 86400};
+    if (range === 'today') return {from_ts:new Date().setHours(0,0,0,0) / 1000};
+    const bounds = {};
+    if (range === 'custom') {
+      if (from) bounds.from_ts = Math.floor(Date.parse(from) / 1000);
+      if (to) bounds.to_ts = Math.floor(Date.parse(to) / 1000);
+      if (bounds.from_ts > bounds.to_ts) throw new Error('结束时间不能早于开始时间');
     }
-    setSelectOptions('logs-device', '全部设备', '无设备', optionList(facets.devices || d.devices, 'id', 'name').concat(uniqueOptions(LOGS, 'device', 'deviceLabel')));
-    setSelectOptions('logs-user', '全部用户', '无用户', optionList(facets.users || d.users, 'id', 'username').concat(uniqueOptions(LOGS, 'user', 'userLabel')));
+    return bounds;
   }
 
-  function putIf(query, key, value) {
-    if (value !== undefined && value !== null && value !== '' && value !== 'all') query[key] = value;
+  // Preserve untimed text lines when applying a date filter to a mixed log.
+  function runtimeMatches(row, bounds, keyword) {
+    const time = timestampDate(row.timestamp);
+    if (time) {
+      const ts = Math.floor(time.getTime() / 1000);
+      if (ts < bounds.from_ts || ts > bounds.to_ts) return false;
+    }
+    if (keyword && ![row.summary, row.raw, row.source].join(' ').toLowerCase().includes(keyword)) return false;
+    return (state.severity === 'all' || state.severity === row.level) &&
+      (state.source === 'all' || state.source === row.source) &&
+      (state.device === 'all' || state.device === row.device) &&
+      (state.user === 'all' || state.user === row.user);
   }
-  function logQuery(offset) {
-    var query = { limit:PAGE_SIZE, offset:offset || 0 };
-    putIf(query, 'q', state.kw.trim());
-    putIf(query, 'timeRange', state.time);
-    putIf(query, 'from', state.dateFrom);
-    putIf(query, 'to', state.dateTo);
-    putIf(query, 'severity', state.severity);
-    putIf(query, 'source', state.source);
-    putIf(query, 'device', state.device);
-    putIf(query, 'user', state.user);
-    return query;
+
+  // Keep the first page's absolute time range for pagination and export.
+  function auditFilters() {
+    const filters = timeRange(state.auditTime, state.auditDateFrom, state.auditDateTo);
+    const fields = {keyword:state.auditKw.trim(), category:state.eventType, outcome:state.result,
+      actor:state.actor, device_id:state.auditDevice, target:state.target.trim()};
+    for (const [key, value] of Object.entries(fields)) {
+      if (value && value !== 'all') filters[key] = value;
+    }
+    return filters;
   }
-  function auditQuery(cursor) {
-    var query = { limit:PAGE_SIZE };
-    if (cursor !== undefined && cursor !== null && cursor !== '') query.before = cursor;
-    putIf(query, 'q', state.auditKw.trim());
-    putIf(query, 'timeRange', state.auditTime);
-    putIf(query, 'from', state.auditDateFrom);
-    putIf(query, 'to', state.auditDateTo);
-    putIf(query, 'eventType', state.eventType);
-    putIf(query, 'result', state.result);
-    putIf(query, 'actor', state.actor);
-    putIf(query, 'device', state.auditDevice);
-    putIf(query, 'ip', state.ip.trim());
-    putIf(query, 'target', state.target.trim());
-    return query;
+
+  var auditFacetsRequest = null;
+  var auditFacetsAt = 0;
+  // Filter options can be reused across pages and never block a retry after a failed read.
+  function fetchAuditFacets() {
+    if (!auditFacetsRequest || Date.now() - auditFacetsAt > 60000) {
+      auditFacetsAt = Date.now();
+      auditFacetsRequest = api.configured('logs.audit.facets', {timeout:20000}).catch(function () {
+        auditFacetsRequest = null;
+        return {};
+      });
+    }
+    return auditFacetsRequest;
   }
 
   function setLoading(on) {
@@ -409,27 +231,6 @@
       btn.disabled = !!on;
     }
   }
-  function setUnavailable(kind, message) {
-    var msg = tr(message);
-    if (kind === 'logs') {
-      LOGS = [];
-      $('logs-tbody').innerHTML = '';
-      $('logs-empty').querySelector('span').textContent = msg;
-      toggle($('logs-empty'), true);
-    } else {
-      AUDITS = [];
-      $('audit-tbody').innerHTML = '';
-      $('audit-raw-list').innerHTML = '';
-      $('audit-empty').querySelector('span').textContent = msg;
-      toggle($('audit-empty'), true);
-    }
-    $('logs-down-banner').classList.remove('is-hidden');
-    $('logs-down-banner').querySelector('.banner-msg').textContent = msg;
-    renderStats();
-    renderFooter();
-    icons();
-  }
-
   var runtimeRows = [], runtimeEnds = [], runtimeId = '', nextEnd = 0;
   function resetRuntime() {
     runtimeEnds = [];
@@ -437,10 +238,10 @@
     nextEnd = 0;
   }
   function listRuntimeFiles() {
-    window.ScrcpyGateApi.configured('logs.storage', { method:'GET' }).then(function (payload) {
+    api.configured('logs.storage', {force:true, cache:false}).then(function (payload) {
       var select = $('runtime-file'), selected = select.value;
       select.options.length = 1;
-      (dataObject(payload).segments || []).forEach(function (n) {
+      (payload.segments || []).forEach(function (n) {
         select.add(new Option('webscrcpy.log.' + n, n));
       });
       select.value = selected;
@@ -455,99 +256,91 @@
     nextEnd = 0;
     loadLogs().catch(function () {});
   };
-  function loadLogs(options) {
-    options = options || {};
-    var requestSeq = ++logsLoadSeq;
+  // Page within a single filtered batch without downloading the file again.
+  async function loadLogs(options = {}) {
+    const requestSeq = ++logsLoadSeq;
     page.logs.pending = true;
     renderFooter();
-    if (!isConfigured('logs.list')) {
-      setUnavailable('logs', '接口尚未配置：logs.list');
-      return Promise.reject(new Error('logs.list unavailable'));
-    }
-    if (options.append) {
-      LOGS = runtimeRows.slice(0, LOGS.length + PAGE_SIZE).map(normalizeLog);
-      page.logs.pending = false;
-      page.logs.hasMore = LOGS.length < runtimeRows.length;
-      renderAll();
-      return Promise.resolve();
-    }
-    var query = logQuery(0);
-    query.segment = Number($('runtime-file').value);
-    query.end = runtimeEnds[runtimeEnds.length - 1];
-    query.identity = runtimeId;
-    $('runtime-older').disabled = true;
     setLoading(!options.silent);
-    return window.ScrcpyGateApi.configured('logs.list', { method:'GET', query:query }).then(function (payload) {
-      if (requestSeq !== logsLoadSeq) return payload;
-      var d = dataObject(payload);
-      runtimeRows = d.matched || [];
-      runtimeId = d.fileId;
-      nextEnd = d.nextEnd;
-      $('runtime-older').disabled = !nextEnd;
-      $('runtime-range').textContent = tr('当前批次') + ' ' + (runtimeEnds.length + 1) + ' · ' + tr('筛选和导出仅限本批，最多 2000 行');
-      LOGS = runtimeRows.slice(0, PAGE_SIZE).map(normalizeLog);
-      page.logs.total = runtimeRows.length;
-      page.logs.pending = false;
-      page.logs.hasMore = LOGS.length < runtimeRows.length;
-      meta.logsTotal = d.totalAll || d.totalRecords || d.logsTotal || page.logs.total;
-      meta.lastUpdated = d.updatedAt || d.lastUpdated || new Date().toLocaleString();
-      updateFacets(d);
-      $('logs-fail-banner').classList.add('is-hidden');
-      $('logs-down-banner').classList.add('is-hidden');
-      renderAll();
-      if (options.show) showToast('日志已刷新', 'success');
-      return payload;
-    }).catch(function (error) {
-      if (requestSeq !== logsLoadSeq) return;
-      if (!options.silent || state.activeTab !== 'maintenance') {
-        $('logs-fail-banner').classList.remove('is-hidden');
-        $('logs-fail-banner').querySelector('.banner-msg').textContent = apiError(error);
-        showToast(apiError(error), 'error');
+    try {
+      if (!options.append) {
+        const bounds = timeRange(state.time, state.dateFrom, state.dateTo);
+        const keyword = state.kw.trim().toLowerCase();
+        const query = {lines:2000, segment:Number($('runtime-file').value)};
+        if (runtimeEnds.length) {
+          query.end = runtimeEnds[runtimeEnds.length - 1];
+          query.identity = runtimeId;
+        }
+        $('runtime-older').disabled = true;
+        const {entries, meta} = await api.configured('logs.list', {query, timeout:20000});
+        if (requestSeq !== logsLoadSeq) return;
+        runtimeRows = entries.slice().reverse().map(adaptRuntimeEntry).filter(row => runtimeMatches(row, bounds, keyword));
+        runtimeId = meta.file_id;
+        nextEnd = meta.next_end;
+        $('runtime-older').disabled = !nextEnd;
+        $('runtime-range').textContent = tr('当前批次') + ' ' + (runtimeEnds.length + 1) + ' · ' + tr('筛选和导出仅限本批，最多 2000 行');
+        setSelectOptions('logs-device', '全部设备', '无设备', optionsFor(meta.facets.devices, 'name', runtimeRows, 'device'));
+        setSelectOptions('logs-user', '全部用户', '无用户', optionsFor(meta.facets.users, 'username', runtimeRows, 'user'));
+        lastUpdated = new Date().toLocaleString();
       }
+      LOGS = runtimeRows.slice(0, (options.append ? LOGS.length : 0) + PAGE_SIZE);
+      page.logs = {total:runtimeRows.length, hasMore:LOGS.length < runtimeRows.length};
+      renderLoaded(options, '日志已刷新');
+    } catch (error) {
+      if (requestSeq !== logsLoadSeq) return;
+      showLoadError(options, error);
       throw error;
-    }).finally(function () { if (requestSeq === logsLoadSeq) setLoading(false); });
+    } finally { if (requestSeq === logsLoadSeq) setLoading(false); }
   }
-  function loadAudits(options) {
-    options = options || {};
-    var requestSeq = ++auditLoadSeq;
+
+  // Keep raw events for copying and translate only while rendering.
+  async function loadAudits(options = {}) {
+    const requestSeq = ++auditLoadSeq;
     page.audit.pending = true;
     renderFooter();
-    if (!isConfigured('logs.audit')) {
-      setUnavailable('audit', '接口尚未配置：logs.audit');
-      return Promise.reject(new Error('logs.audit unavailable'));
-    }
-    var cursor = options.append ? page.audit.nextCursor : null;
     setLoading(!options.silent);
-    var query = auditQuery(cursor);
-    if (options.append) query.savedFilters = page.audit.filters;
-    return window.ScrcpyGateApi.configured('logs.audit', { method:'GET', query:query }).then(function (payload) {
-      if (requestSeq !== auditLoadSeq) return payload;
-      var d = dataObject(payload);
-      var list = payloadList(payload, 'audits').map(normalizeAudit);
+    try {
+      const filters = options.append ? page.audit.filters : auditFilters();
+      const query = {...filters, limit:PAGE_SIZE};
+      if (options.append) query.before = page.audit.nextCursor;
+      const [{logs, page:info}, facets] = await Promise.all([
+        api.configured('logs.audit', {query, timeout:20000}), fetchAuditFacets()
+      ]);
+      if (requestSeq !== auditLoadSeq) return;
+      const list = logs.slice().reverse();
       AUDITS = options.append ? AUDITS.concat(list) : list;
       if (!options.append) {
-        page.audit.total = d.total == null ? AUDITS.length : d.total;
-        page.audit.filters = d.filters;
+        page.audit.total = info.total;
+        page.audit.filters = filters;
       }
-      $('logs-fail-banner').classList.add('is-hidden');
       page.audit.pending = false;
-      page.audit.hasMore = !!d.hasMore;
-      page.audit.nextCursor = d.nextCursor == null ? null : d.nextCursor;
-      meta.lastUpdated = d.updatedAt || d.lastUpdated || meta.lastUpdated || new Date().toLocaleString();
-      updateFacets(d);
-      renderAll();
+      page.audit.hasMore = info.has_more;
+      page.audit.nextCursor = info.next_cursor;
+      lastUpdated = new Date().toLocaleString();
+      setSelectOptions('logs-actor', '全部操作者', '未认证用户', optionsFor(facets.actors, 'username', AUDITS, 'username'));
+      setSelectOptions('audit-device', '全部设备', '', (facets.devices || []).map(item => ({value:item.id, label:item.name})));
+      renderLoaded(options, '审计记录已刷新');
       openRequestedEvent();
-      if (options.show) showToast('审计记录已刷新', 'success');
-      return payload;
-    }).catch(function (error) {
+    } catch (error) {
       if (requestSeq !== auditLoadSeq) return;
-      if (!options.silent || state.activeTab !== 'maintenance') {
-        $('logs-fail-banner').classList.remove('is-hidden');
-        $('logs-fail-banner').querySelector('.banner-msg').textContent = apiError(error);
-        showToast(apiError(error), 'error');
-      }
+      showLoadError(options, error);
       throw error;
-    }).finally(function () { if (requestSeq === auditLoadSeq) setLoading(false); });
+    } finally { if (requestSeq === auditLoadSeq) setLoading(false); }
+  }
+
+  // Both tabs clear stale warnings only after a successful read.
+  function renderLoaded(options, message) {
+    $('logs-fail-banner').classList.add('is-hidden');
+    renderAll();
+    if (options.show) showToast(message, 'success');
+  }
+
+  // The maintenance tab has its own request status.
+  function showLoadError(options, error) {
+    if (options.silent && state.activeTab === 'maintenance') return;
+    $('logs-fail-banner').classList.remove('is-hidden');
+    $('logs-fail-banner').querySelector('.banner-msg').textContent = apiError(error);
+    showToast(apiError(error), 'error');
   }
   function debounceFilter(key, fn) {
     if (page[state.activeTab]) page[state.activeTab].pending = true;
@@ -557,22 +350,18 @@
   }
   function loadActive(options) { return state.activeTab === 'logs' ? loadLogs(options) : loadAudits(options); }
 
-  function timeLabel() {
-    var v = state.activeTab === 'logs' ? state.time : state.auditTime;
-    return ({ '24h':'最近 24 小时', today:'今天', '7d':'近 7 天', '30d':'近 30 天', all:'全部时间', custom:'自定义' })[v] || v;
-  }
   function renderStats() {
     $('tab-logs-count').textContent = fmt(page.logs.total == null ? LOGS.length : page.logs.total);
     $('tab-audit-count').textContent = fmt(page.audit.total == null ? AUDITS.length : page.audit.total);
-    $('refresh-meta-text').textContent = meta.lastUpdated ? tr('最后更新') + ' ' + meta.lastUpdated + (state.autoOn ? '' : ' · ' + tr('自动刷新已关闭')) : tr('等待服务端数据');
+    $('refresh-meta-text').textContent = lastUpdated ? tr('最后更新') + ' ' + lastUpdated + (state.autoOn ? '' : ' · ' + tr('自动刷新已关闭')) : tr('等待服务端数据');
   }
   function renderLogs() {
     $('logs-tbody').innerHTML = LOGS.map(function (l, i) {
       return '<tr data-idx="' + i + '" tabindex="0">'
-        + '<td>' + timeMarkup(l) + '</td>'
+        + '<td>' + timeMarkup(l.timestamp) + '</td>'
         + '<td><span class="level-chip ' + esc(l.level) + '"><span class="mini-dot"></span>' + esc(tr(SEV_LABEL[l.level] || l.level)) + '</span></td>'
         + '<td><span class="source-chip"><i data-lucide="' + esc(l.sourceIcon) + '"></i>' + esc(tr(l.sourceLabel)) + '</span></td>'
-        + '<td>' + esc(l.deviceLabel) + '</td><td>' + esc(l.userLabel) + '</td>'
+        + '<td>' + esc(l.device === 'none' ? tr('无设备') : l.deviceLabel) + '</td><td>' + esc(l.user === 'none' ? tr('无用户') : l.userLabel) + '</td>'
         + '<td class="summary-cell">' + esc(l.summary) + '</td>'
         + '<td style="text-align:right"><button class="row-btn view" type="button" data-idx="' + i + '"><i data-lucide="eye"></i>' + esc(tr('查看')) + '</button></td></tr>';
     }).join('');
@@ -581,19 +370,19 @@
   }
   function renderAudits() {
     $('audit-tbody').innerHTML = AUDITS.map(function (a, i) {
-      var resultClass = dashResultClass(a);
-      var target = a.displayTarget || dashTarget(a) || ((a.targetType ? a.targetType + ' · ' : '') + (a.target || '—'));
+      var resultClass = labels.resultClass(a);
+      var target = auditTarget(a);
       return '<tr data-idx="' + i + '" tabindex="0">'
-        + '<td>' + timeMarkup(a) + '</td>'
-        + '<td><div class="audit-event"><strong>' + esc(a.actionLabel || dashTitle(a)) + '</strong><span>' + esc(a.catLabel || dashCategoryLabel(a)) + '</span></div></td>'
-        + '<td><div class="audit-subject"><strong>' + esc(a.operatorLabel) + '</strong><span>' + esc(target) + '</span></div></td>'
-        + '<td><span class="result-chip ' + esc(resultClass) + '"><span class="mini-dot"></span>' + esc(a.resultLabel || dashResultLabel(a)) + '</span></td>'
-        + '<td><span class="level-chip ' + esc(a.severity) + '"><span class="mini-dot"></span>' + esc(a.severityLabel || dashSeverityLabel(a)) + '</span></td>'
-        + '<td><span class="audit-request-id" title="' + esc(a.requestId) + '">' + esc(a.requestId) + '</span></td>'
+        + '<td>' + timeMarkup(a.ts) + '</td>'
+        + '<td><div class="audit-event"><strong>' + esc(labels.title(a)) + '</strong><span>' + esc(labels.categoryLabel(a)) + '</span></div></td>'
+        + '<td><div class="audit-subject"><strong>' + esc(a.username || tr('未认证用户')) + '</strong><span>' + esc(target) + '</span></div></td>'
+        + '<td><span class="result-chip ' + esc(resultClass) + '"><span class="mini-dot"></span>' + esc(labels.resultLabel(a)) + '</span></td>'
+        + '<td><span class="level-chip ' + esc(labels.severity(a)) + '"><span class="mini-dot"></span>' + esc(labels.severityLabel(a)) + '</span></td>'
+        + '<td><span class="audit-request-id" title="' + esc(a.request_id || '—') + '">' + esc(a.request_id || '—') + '</span></td>'
         + '<td style="text-align:right"><button class="row-btn view audit-view-btn" type="button" data-idx="' + i + '" aria-label="查看事件详情"><i data-lucide="chevron-right"></i></button></td></tr>';
     }).join('');
     $('audit-raw-list').innerHTML = AUDITS.map(function (a, i) {
-      return '<div class="raw-line" tabindex="0" data-idx="' + i + '"><code>' + esc(a.raw) + '</code><button class="raw-copy" type="button" data-idx="' + i + '"><i data-lucide="copy"></i>' + esc(tr('复制')) + '</button></div>';
+      return '<div class="raw-line" tabindex="0" data-idx="' + i + '"><code>' + esc(JSON.stringify(a)) + '</code><button class="raw-copy" type="button" data-idx="' + i + '"><i data-lucide="copy"></i>' + esc(tr('复制')) + '</button></div>';
     }).join('');
     $('audit-raw-list').classList.toggle('wrap', state.rawWrap);
     $('raw-count').textContent = AUDITS.length + ' ' + tr('条记录');
@@ -624,13 +413,13 @@
     var l = LOGS[i]; if (!l) return;
     if (!$('log-drawer').classList.contains('open')) logDialogOpener = document.activeElement;
     currentLogIndex = i;
-    $('log-drawer-meta').textContent = l.timeFull + ' · ' + l.sourceLabel + ' · ' + l.eventId;
+    $('log-drawer-meta').textContent = (labels.formatTime(l.timestamp) || '—') + ' · ' + tr(l.sourceLabel) + ' · ' + l.eventId;
     $('log-drawer-raw').textContent = l.raw;
-    $('ld-time').textContent = l.timeFull || l.t;
-    $('ld-level').textContent = SEV_LABEL[l.level] || l.level;
-    $('ld-source').textContent = l.sourceLabel;
-    $('ld-device').textContent = l.deviceLabel;
-    $('ld-user').textContent = l.userLabel;
+    $('ld-time').textContent = labels.formatTime(l.timestamp) || '—';
+    $('ld-level').textContent = tr(SEV_LABEL[l.level] || l.level);
+    $('ld-source').textContent = tr(l.sourceLabel);
+    $('ld-device').textContent = l.device === 'none' ? tr('无设备') : l.deviceLabel;
+    $('ld-user').textContent = l.user === 'none' ? tr('无用户') : l.userLabel;
     $('ld-session').textContent = l.sessionId;
     $('ld-event').textContent = l.eventId;
     $('log-drawer-prev').disabled = i <= 0;
@@ -657,28 +446,30 @@
   function auditJson(value) {
     try { return JSON.stringify(value == null ? {} : value, null, 2); } catch (e) { return '{}'; }
   }
+  // Display the same fields for a list row and a freshly fetched event.
   function renderAuditDetail(a) {
-    a = a || {};
-    var resultClass = dashResultClass(a);
-    $('am-time').textContent = a.timeFull || a.t || '—';
-    $('am-event').textContent = a.eventId || '—';
-    $('am-request').textContent = a.requestId || '—';
-    $('am-actor').textContent = (a.operatorLabel || '未认证用户') + (a.actorRole ? ' · ' + a.actorRole : '');
-    $('am-action').textContent = a.actionLabel || dashTitle(a) || a.action || '—';
+    const title = labels.title(a);
+    const reason = labels.reasonLabel(a);
+    $('am-time').textContent = labels.formatTime(a.ts) || '—';
+    $('am-event').textContent = a.event_id || a.id;
+    $('am-request').textContent = a.request_id || '—';
+    $('am-actor').textContent = (a.username || tr('未认证用户')) + (a.actor_role ? ' · ' + a.actor_role : '');
+    $('am-action').textContent = title;
     $('am-action').title = a.action || '';
-    $('am-target').textContent = a.displayTarget || dashTarget(a) || ((a.targetType ? a.targetType + ' · ' : '') + (a.target || '—'));
-    $('am-result').textContent = a.resultLabel || dashResultLabel(a) || '—';
-    $('am-result').className = 'v ' + resultClass;
-    $('am-severity').textContent = a.severityLabel || dashSeverityLabel(a) || '—';
-    $('am-ip').textContent = a.ip || '—';
-    $('am-schema').textContent = a.schemaVersion || '—';
-    $('am-reason').textContent = a.reasonLabel || dashReason(a) || (a.reason && !opaqueAuditLabel(a.reason) ? a.reason : tr('未记录'));
+    $('am-target').textContent = auditTarget(a);
+    $('am-result').textContent = labels.resultLabel(a);
+    $('am-result').className = 'v ' + labels.resultClass(a);
+    $('am-severity').textContent = labels.severityLabel(a);
+    $('am-ip').textContent = a.source_ip || '—';
+    $('am-schema').textContent = a.schema_version || '—';
+    $('am-reason').textContent = reason || tr('未记录');
     $('am-reason').title = a.reason || '';
-    $('am-desc').textContent = a.desc || '未记录';
-    $('am-user-agent').textContent = a.userAgent || '未记录';
+    $('am-desc').textContent = labels.readableText(a.detail) || reason || title;
+    $('am-user-agent').textContent = a.user_agent || tr('未记录');
     $('am-metadata').textContent = auditJson(a.metadata);
-    $('am-integrity').textContent = auditJson({ sequence_id:a.sequenceId || null, previous_hash:a.previousHash || null, event_hash:a.eventHash || null, dedupe_key:a.dedupeKey || null });
-    $('audit-modal-copy').dataset.raw = a.raw || auditJson(a);
+    $('am-integrity').textContent = auditJson({sequence_id:a.id, previous_hash:a.prev_hash || null,
+      event_hash:a.event_hash || null, dedupe_key:a.dedupe_key || null});
+    $('audit-modal-copy').dataset.raw = JSON.stringify(a);
   }
   function auditDetailError(error) {
     // 审计日志有保留上限，被裁剪掉的事件再点开就会 404 —— 给出明确原因，
@@ -687,26 +478,31 @@
     if (status === 404) return tr('该事件已被日志保留策略裁剪，可按事件 ID 在审计链里核对');
     return apiError(error);
   }
-  function openAuditDetail(i) {
-    var a = AUDITS[i]; if (!a) return;
-    var sequence = ++auditDetailSequence;
-    renderAuditDetail(a);
+  // A deep link may point outside the currently loaded audit page.
+  function openAuditDetail(i, id) {
+    const row = AUDITS[i];
+    if (row) {
+      id = row.event_id || row.id;
+      renderAuditDetail(row);
+      $('audit-modal-mask').classList.add('open');
+    }
+    if (!id) return;
+    const sequence = ++auditDetailSequence;
     $('audit-modal-status').textContent = tr('正在加载完整事件详情…');
     $('audit-modal-status').className = 'detail-load-status loading';
-    $('audit-modal-mask').classList.add('open');
-    if (!isConfigured('logs.audit.detail')) {
-      $('audit-modal-status').textContent = tr('当前显示列表中的事件详情');
-      $('audit-modal-status').className = 'detail-load-status';
-      return;
-    }
-    window.ScrcpyGateApi.configured('logs.audit.detail', { method:'GET', params:{ id:a.eventId } }).then(function (payload) {
+    api.configured('logs.audit.detail', {params:{id}, timeout:20000}).then(function ({event}) {
       if (sequence !== auditDetailSequence) return;
-      var d = dataObject(payload);
-      renderAuditDetail(normalizeAudit(d.event || d));
+      renderAuditDetail(event);
       $('audit-modal-status').textContent = tr('事件详情已加载');
       $('audit-modal-status').className = 'detail-load-status ready';
+      $('audit-modal-mask').classList.add('open');
     }).catch(function (error) {
       if (sequence !== auditDetailSequence) return;
+      if (!row) {
+        requestedEventOpened = false;
+        showToast(auditDetailError(error), 'error');
+        return;
+      }
       $('audit-modal-status').textContent = auditDetailError(error);
       $('audit-modal-status').className = 'detail-load-status error';
     });
@@ -716,26 +512,8 @@
     if (!requestedEventId || requestedEventOpened) return;
     state.activeTab = 'audit';
     syncTabUI();
-    var index = AUDITS.findIndex(function (item) { return String(item.eventId || '') === String(requestedEventId); });
-    if (index >= 0) {
-      requestedEventOpened = true;
-      openAuditDetail(index);
-      return;
-    }
-    if (!isConfigured('logs.audit.detail')) return;
     requestedEventOpened = true;
-    window.ScrcpyGateApi.configured('logs.audit.detail', { method:'GET', params:{ id:requestedEventId } }).then(function (payload) {
-      var d = dataObject(payload);
-      var event = normalizeAudit(d.event || d);
-      renderAuditDetail(event);
-      $('audit-modal-status').textContent = tr('事件详情已加载');
-      $('audit-modal-status').className = 'detail-load-status ready';
-      $('audit-modal-mask').classList.add('open');
-      icons();
-    }).catch(function (error) {
-      requestedEventOpened = false;
-      showToast(auditDetailError(error), 'error');
-    });
+    openAuditDetail(AUDITS.findIndex(item => String(item.event_id || item.id) === requestedEventId), requestedEventId);
   }
 
   function syncTabUI() {
@@ -766,22 +544,6 @@
   function toggleCustomRange() { toggle($('logs-date-range'), $('logs-time').value === 'custom'); }
   function toggleAuditRange() { toggle($('audit-date-range'), $('audit-time').value === 'custom'); }
 
-  function removeChip(k) {
-    if (k === 'kw') { state.kw = ''; $('logs-search').value = ''; }
-    else if (k === 'time') { state.time = '24h'; $('logs-time').value = '24h'; toggleCustomRange(); }
-    else if (k === 'severity') { state.severity = 'all'; $('logs-severity').value = 'all'; }
-    else if (k === 'source') { state.source = 'all'; $('logs-source').value = 'all'; }
-    else if (k === 'device') { state.device = 'all'; $('logs-device').value = 'all'; }
-    else if (k === 'user') { state.user = 'all'; $('logs-user').value = 'all'; }
-    else if (k === 'auditKw') { state.auditKw = ''; $('audit-search').value = ''; }
-    else if (k === 'auditTime') { state.auditTime = '24h'; $('audit-time').value = '24h'; toggleAuditRange(); }
-    else if (k === 'eventType') { state.eventType = 'all'; $('logs-event-type').value = 'all'; }
-    else if (k === 'result') { state.result = 'all'; $('logs-result').value = 'all'; }
-    else if (k === 'actor') { state.actor = 'all'; $('logs-actor').value = 'all'; }
-    else if (k === 'target') { state.target = ''; $('logs-target').value = ''; }
-    syncExtraFilterCounts();
-    loadActive({ show:false }).catch(function () {});
-  }
   function clearAllFilters() {
     state.kw = ''; $('logs-search').value = '';
     state.time = '24h'; $('logs-time').value = '24h';
@@ -841,51 +603,55 @@
     pop.style.top = Math.max(8, (r.bottom + h + 8 > window.innerHeight) ? (r.top - h - 8) : (r.bottom + 8)) + 'px';
     pop.classList.add('open');
   }
-  function triggerDownload(payload, format) {
-    var d = dataObject(payload);
-    var url = d.url || d.downloadUrl || d.href;
-    if (url) {
-      var safeUrl = safeDownloadUrl(url);
-      if (!safeUrl) {
-        return 'blocked-url';
-      }
-      var a = document.createElement('a');
-      a.href = safeUrl;
-      a.download = d.filename || '';
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      return true;
+  // Reject incomplete or changed audit snapshots instead of downloading a partial file.
+  async function auditExport(filters, count) {
+    const {from_ts, to_ts} = filters;
+    if ((to_ts != null && from_ts == null) ||
+        (from_ts != null && (to_ts ?? Math.floor(Date.now() / 1000)) - from_ts > 31 * 86400)) {
+      throw new Error('自定义导出最长 31 天，请缩小范围或使用完整日志');
     }
-    var content = typeof d.content === 'string' ? d.content : (typeof d.data === 'string' ? d.data : '');
-    if (!content && !(d.blob instanceof Blob)) return false;
-    var blob = d.blob instanceof Blob ? d.blob : new Blob([content], { type: format === 'json' ? 'application/json' : 'text/plain' });
-    window.ScrcpyGateApi.saveBlob(blob, d.filename || ('scrcpygate-logs.' + (format === 'text' ? 'txt' : format)));
-    return true;
+    const body = {...filters, format:'json', all_time:from_ts == null && to_ts == null};
+    const {events, truncated} = await api.configured('logs.export', {body, timeout:20000});
+    if (truncated) throw new Error('结果过多，请缩小时间范围后导出');
+    if (events.length !== count) throw new Error('审计记录已变化，请刷新后重新导出');
+    return events;
   }
-  function doExport(format) {
+
+  // Use the same CSV escaping for runtime and audit data, including spreadsheet formulas.
+  function exportContent(rows, audit, format) {
+    if (format === 'json') return JSON.stringify(rows, null, 2);
+    if (format === 'csv') {
+      const columns = audit
+        ? ['ts','event_id','username','actor_role','action','target_type','target_id','outcome','reason','severity','request_id','source_ip','detail','metadata']
+        : ['time','level','source','user','device','summary','raw'];
+      return api.toCsv(columns, rows);
+    }
+    if (!audit) return rows.map(row => row.raw).join('\n');
+    return rows.map(e => [fmtTs(e.ts), e.username, e.action, e.outcome, e.source_ip, e.detail].join(' | ')).join('\n');
+  }
+
+  // Runtime export covers this batch, while the audit endpoint returns all matching pages.
+  async function doExport(format) {
     closeExportPop();
     if ($('export-btn').disabled) return;
-    if (!isConfigured('logs.export')) { showToast('接口尚未配置：logs.export', 'error'); return; }
-    var body = { type:state.activeTab, format:format, count:page.audit.total,
-      rows:state.activeTab === 'logs' ? runtimeRows : null, filters:Object.assign({}, page.audit.filters) };
-    delete body.filters.limit;
-    delete body.filters.offset;
-    window.ScrcpyGateApi.configured('logs.export', { method:'POST', body:body }).then(function (payload) {
-      var downloadResult = triggerDownload(payload, format);
-      if (downloadResult === true) {
-        showToast('导出任务已提交', 'success');
-      } else if (downloadResult === 'blocked-url') {
-        showToast('导出下载链接来源未被允许', 'error');
-      } else {
-        showToast('导出内容不可用', 'error');
-      }
-    }).catch(function (error) {
-      var status = error && error.detail && error.detail.status;
-      if (status === 401 || status === 403) $('logs-permission-banner').classList.remove('is-hidden');
-      else $('logs-export-fail-banner').classList.remove('is-hidden');
-      showToast(apiError(error), 'error');
-    });
+    const audit = state.activeTab === 'audit';
+    try {
+      const rows = audit ? await auditExport(page.audit.filters, page.audit.total) : runtimeRows;
+      const content = exportContent(rows, audit, format);
+      if (!content) throw new Error('导出内容不可用');
+      const blob = new Blob([content], {type:format === 'json' ? 'application/json' : 'text/plain'});
+      api.saveBlob(blob, 'scrcpygate-' + (audit ? 'audit' : 'runtime') + '.' + (format === 'text' ? 'txt' : format));
+      showToast('导出任务已提交', 'success');
+    } catch (error) {
+      showExportError(error);
+    }
+  }
+
+  // Both download paths distinguish permission errors from unavailable data.
+  function showExportError(error) {
+    const status = error.detail?.status;
+    $(status === 401 || status === 403 ? 'logs-permission-banner' : 'logs-export-fail-banner').classList.remove('is-hidden');
+    showToast(apiError(error), 'error');
   }
 
   // Keep ZIP data binary and use a fixed filename for each export scope.
@@ -898,17 +664,14 @@
     button.querySelector('span').textContent = tr('正在导出…');
     showToast(runtimeOnly ? '正在整理运行日志，请稍候' : '正在整理全部保留的日志，请稍候', 'info');
     try {
-      const blob = await window.ScrcpyGateApi.configured('logs.export.full', {
+      const blob = await api.configured('logs.export.full', {
         query: {runtime_only: runtimeOnly}, body: {}, accept: 'application/zip', timeout: 180000
       });
       if (!(blob instanceof Blob)) throw new Error('export_content_unavailable');
-      window.ScrcpyGateApi.saveBlob(blob, runtimeOnly ? 'scrcpygate-logs-runtime.zip' : 'scrcpygate-logs-full.zip');
+      api.saveBlob(blob, runtimeOnly ? 'scrcpygate-logs-runtime.zip' : 'scrcpygate-logs-full.zip');
       showToast(runtimeOnly ? '运行日志已生成，开始下载 ZIP' : '完整日志已生成，开始下载 ZIP', 'success');
     } catch (error) {
-      var status = error && error.detail && error.detail.status;
-      if (status === 401 || status === 403) $('logs-permission-banner').classList.remove('is-hidden');
-      else $('logs-export-fail-banner').classList.remove('is-hidden');
-      showToast(apiError(error), 'error');
+      showExportError(error);
     } finally {
       button.disabled = false;
       button.removeAttribute('aria-busy');
@@ -916,29 +679,26 @@
     }
   }
 
-  function renderIntegrity(payload) {
-    var d = dataObject(payload);
-    integrityData = d;
-    $('integrity-details-btn').disabled = !d.reason;
-    var ok = d.ok === true || d.result === 'passed' || d.status === 'passed';
-    var done = d.status || d.state || '已完成';
-    $('integrity-status').className = 'result-chip ' + (ok ? 'success' : 'fail');
-    $('integrity-status').innerHTML = '<span class="mini-dot"></span>' + esc(tr(done));
-    $('integrity-result').className = 'result-chip ' + (ok ? 'success' : 'fail');
-    $('integrity-result').innerHTML = '<span class="mini-dot"></span>' + esc(tr(d.resultLabel || (ok ? '通过' : '未通过')));
-    $('integrity-time').textContent = d.checkedAt || d.updatedAt || d.time || '—';
-    $('integrity-range').textContent = tr(d.range || d.scope || '未检查');
-    $('integrity-verified').textContent = d.verifiedCount == null ? '—' : fmt(d.verifiedCount) + ' ' + tr('条');
-    $('integrity-failed').textContent = d.pruned == null ? '—' : fmt(d.pruned) + ' ' + tr('条');
+  // The verifier returns its first failing audit ID and the number of pruned rows.
+  function renderIntegrity(report) {
+    integrityData = report;
+    $('integrity-details-btn').disabled = !report.error;
+    for (const id of ['integrity-status','integrity-result']) {
+      $(id).className = 'result-chip ' + (report.ok ? 'success' : 'fail');
+      $(id).innerHTML = '<span class="mini-dot"></span>' + esc(tr(report.ok ? '通过' : '未通过'));
+    }
+    $('integrity-time').textContent = new Date().toLocaleString();
+    $('integrity-range').textContent = tr('全部保留的审计记录');
+    $('integrity-verified').textContent = fmt(report.checked ?? 0) + ' ' + tr('条');
+    $('integrity-failed').textContent = report.pruned_count == null ? '—' : fmt(report.pruned_count) + ' ' + tr('条');
     icons();
   }
   function runIntegrityCheck(showMessage) {
-    if (!isConfigured('logs.integrity')) { showToast('接口尚未配置：logs.integrity', 'error'); return Promise.reject(new Error('logs.integrity unavailable')); }
     var btn = $('integrity-check-btn');
     btn.classList.add('loading');
     btn.disabled = true;
     btn.querySelector('span').textContent = tr('检查中…');
-    return window.ScrcpyGateApi.configured('logs.integrity', { method:'POST', body:{} }).then(function (payload) {
+    return api.configured('logs.integrity', {body:{}, timeout:20000}).then(function (payload) {
       renderIntegrity(payload);
       if (showMessage) showToast(integrityData.ok ? '审计校验通过' : '审计校验未通过，请查看详情', integrityData.ok ? 'success' : 'error');
       return payload;
@@ -956,8 +716,8 @@
       event_hash_mismatch:'记录内容与哈希不一致', chain_head_mismatch:'记录数量或链尾不一致',
       verification_failed:'校验服务异常，请稍后重试' };
     $('integrity-issue-empty').classList.add('is-hidden');
-    $('integrity-issue-list').textContent = tr(reasons[integrityData.reason] || '未知错误') +
-      (integrityData.auditId ? ' · ID ' + integrityData.auditId : '') + ' (' + integrityData.reason + ')';
+    $('integrity-issue-list').textContent = tr(reasons[integrityData.error] || '未知错误') +
+      (integrityData.audit_id ? ' · ID ' + integrityData.audit_id : '') + ' (' + integrityData.error + ')';
     $('integrity-modal-mask').classList.add('open');
   }
 
@@ -993,7 +753,6 @@
   $('auto-switch').addEventListener('change', function () { state.autoOn = this.checked; updateRefreshUI(); showToast(state.autoOn ? '自动刷新已开启' : '自动刷新已关闭', 'info'); });
   $('refresh-btn').addEventListener('click', function () { loadActive({ show:true }).catch(function () {}); });
   $('logs-fail-retry').addEventListener('click', function () { loadActive({ show:true }).catch(function () {}); });
-  $('logs-down-close').addEventListener('click', function () { $('logs-down-banner').classList.add('is-hidden'); });
   $('export-btn').addEventListener('click', function (e) { e.stopPropagation(); showExportPop(); });
   var storageReport = null;
   function fileSize(value) {
@@ -1008,7 +767,7 @@
     $('storage-summary').textContent = tr('检测中…');
     storageReport = null;
     try {
-      var report = dataObject(await window.ScrcpyGateApi.configured('logs.storage', { method: 'GET' }));
+      var report = await api.configured('logs.storage', {force:true, cache:false});
       storageReport = report;
       $('disk-runtime').textContent = fileSize(report.active_bytes + report.rotated_bytes);
       $('disk-active').textContent = tr('当前写入') + ' ' + fileSize(report.active_bytes);
@@ -1040,9 +799,9 @@
     $('storage-confirm').close();
     $('storage-check').disabled = $('storage-clean').disabled = true;
     try {
-      var result = dataObject(await window.ScrcpyGateApi.configured('logs.cleanup', {
-        method:'POST', body:{ scope:'rotated', snapshot:storageReport.snapshot }
-      }));
+      var result = await api.configured('logs.cleanup', {
+        body:{ scope:'rotated', snapshot:storageReport.snapshot }
+      });
       var message = tr('已清理') + ' ' + fileSize(result.removed_bytes);
       if (result.failed) message += ' · ' + tr('删除失败') + ' × ' + result.failed;
       showToast(message, result.failed ? 'error' : 'success');
@@ -1096,15 +855,13 @@
     var rawCopy = e.target.closest ? e.target.closest('.raw-copy') : null;
     if (rawCopy) {
       var item = AUDITS[parseInt(rawCopy.getAttribute('data-idx'), 10)];
-      if (item) copyText(item.raw, rawCopy);
+      if (item) copyText(JSON.stringify(item), rawCopy);
       return;
     }
     var rawLine = e.target.closest ? e.target.closest('#audit-raw-list .raw-line') : null;
     if (rawLine) { openAuditDetail(parseInt(rawLine.getAttribute('data-idx'), 10)); return; }
     var auditRow = e.target.closest ? e.target.closest('#audit-tbody tr[data-idx]') : null;
     if (auditRow) { openAuditDetail(parseInt(auditRow.getAttribute('data-idx'), 10)); return; }
-    var chip = e.target.closest ? e.target.closest('[data-chip]') : null;
-    if (chip) { removeChip(chip.getAttribute('data-chip')); return; }
     if (!e.target.closest('#export-pop') && !e.target.closest('#export-btn')) closeExportPop();
   });
   document.addEventListener('keydown', function (e) {
@@ -1152,20 +909,20 @@
     if (!retentionDirty()) return;
     event.preventDefault(); event.returnValue = '';
   });
-  function renderLogRetention(payload) {
+  function renderLogRetention({settings}) {
     var names = {logRetentionDays:tr('审计'), runtimeRetentionDays:tr('运行日志'), accessRetentionDays:tr('访问记录')};
     var labels = Object.keys(retentionInputs).map(function (key) {
-      var days = payload[key];
+      var days = settings[key];
       if (LOG_RETENTION_OPTIONS.indexOf(days) < 0) throw new Error('Invalid retention value');
       $(retentionInputs[key]).value = String(days);
       return names[key] + ' ' + (days ? days + ' ' + tr('天') : tr('不清理'));
     });
-    savedRetention = payload;
+    savedRetention = settings;
     $('log-retention-state').textContent = labels.join(' · ');
     syncRetentionSave();
   }
   function loadLogRetention() {
-    return window.ScrcpyGateApi.configured('logs.retention', { method:'GET' }).then(renderLogRetention)
+    return api.configured('logs.retention', {timeout:20000}).then(renderLogRetention)
       .catch(function (error) { $('log-retention-state').textContent = apiError(error); });
   }
   $('log-retention-save').onclick = function () {
@@ -1179,7 +936,7 @@
     if (updates.logRetentionDays !== undefined) updates.runtimeRetentionDays = Number($('runtime-retention-days').value);
     if (!Object.keys(updates).length) return;
     $('log-retention-save').disabled = true;
-    window.ScrcpyGateApi.configured('logs.retention.update', { method:'PUT', body:updates }).then(function (payload) {
+    api.configured('logs.retention.update', {body:updates, timeout:20000}).then(function (payload) {
       renderLogRetention(payload);
       showToast('日志保存时长已保存', 'success');
     }).catch(function (error) { showToast(apiError(error), 'error'); })
@@ -1193,10 +950,12 @@
   updateRefreshUI();
   if (window.ScrcpyGateI18n && typeof window.ScrcpyGateI18n.on === 'function') {
     window.ScrcpyGateI18n.on(function () {
-      // Re-run normalization so labels derived from the current locale do not
-      // remain in the language used when the audit response first arrived.
-      LOGS = LOGS.map(normalizeLog);
-      AUDITS = AUDITS.map(normalizeAudit);
+      // Runtime summaries are localized, while the original log line stays unchanged.
+      for (const row of runtimeRows) {
+        const localized = labels.runtimeEventLabel(row.event);
+        if (row.summary === row.eventLabel) row.summary = row.message = localized;
+        row.eventLabel = localized;
+      }
       renderAll();
       if (window.lucide) window.lucide.createIcons();
     });

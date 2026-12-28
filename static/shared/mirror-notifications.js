@@ -12,7 +12,7 @@
       });
     };
     var api = options.api || global.ScrcpyGateApi || null;
-    var labels = options.dashboardLabels || global.ScrcpyGateDashboard || {};
+    const display = global.ScrcpyGateDashboard;
     var closeFixedPops = options.closeFixedPops || function () {};
     var refreshIcons = options.refreshIcons || function () {
       if (global.lucide && typeof global.lucide.createIcons === 'function') global.lucide.createIcons();
@@ -25,10 +25,6 @@
     var notifications = [];
     var loaded = false;
     var unreadFromServer = null;
-
-    function currentLabels() {
-      return global.ScrcpyGateDashboard || labels || {};
-    }
 
     function unreadCount() {
       if (unreadFromServer !== null && isFinite(unreadFromServer)) {
@@ -44,10 +40,9 @@
     }
 
     function time(value) {
-      var display = currentLabels();
-      var full = display.formatTime ? display.formatTime(value) : String(value == null ? '' : value);
-      var relative = display.timeLabel ? display.timeLabel(value) : full;
-      var iso = display.dateTime ? display.dateTime(value) : '';
+      var full = display.formatTime(value);
+      var relative = display.timeLabel(value);
+      var iso = display.dateTime(value);
       var datetime = iso ? ' datetime="' + escHtml(iso) + '"' : '';
       return '<time class="notify-time"' + datetime + ' title="' + escHtml(full) + '">' + escHtml(relative || '—') + '</time>';
     }
@@ -56,15 +51,8 @@
       /* 收件箱条目（带 kind）用图标表达语气，不再叠一个「成功/拒绝」状态胶囊：
          对「即将到期」这类提醒来说那个词毫无意义。 */
       if (item && item.kind) return '';
-      var display = currentLabels();
-      var value = display.displayResult
-        ? display.displayResult(item)
-        : String(item.result || item.outcome || item.status || 'unknown').trim().toLowerCase();
-      var label = display.resultLabel ? display.resultLabel(item) : value;
-      var tone = display.resultClass ? display.resultClass(item) : (
-        value === 'success' || value === 'ok' || value === 'passed' ? 'success' :
-          (value === 'denied' || value === 'blocked' || value === 'timeout' ? 'denied' : (value === 'unknown' ? 'unknown' : 'fail'))
-      );
+      var label = display.resultLabel(item);
+      var tone = display.resultClass(item);
       return '<span class="notify-status ' + escHtml(tone) + '">' + escHtml(label || tr('未知')) + '</span>';
     }
 
@@ -110,21 +98,19 @@
 
     function apply(payload) {
       var list = api && typeof api.list === 'function' ? api.list(payload) : [];
-      var display = currentLabels();
-      var adapter = global.ScrcpyGateV2 || {};
       unreadFromServer = payload && typeof payload === 'object' && payload.unread != null
         ? Number(payload.unread)
         : null;
       notifications = list.map(function (raw) {
         var item = raw || {};
         var severity = String(item.severity || item.level || '').trim().toLowerCase();
-        var resultValue = display.displayResult ? display.displayResult(item) : (adapter.displayResult ? adapter.displayResult(item) : String(item.result || item.outcome || item.status || '').trim().toLowerCase());
-        var alert = display.isAlertRecord ? display.isAlertRecord(item) : (adapter.auditIsAlertRecord ? adapter.auditIsAlertRecord(item) : !!(item.alertType || item.alert_type || item.isAlert || item.kind === 'alert') || severity === 'warn' || severity === 'warning' || severity === 'error' || severity === 'critical' || ['fail', 'failure', 'error', 'denied', 'blocked', 'timeout'].indexOf(resultValue) >= 0);
+        var resultValue = display.displayResult(item);
+        var alert = display.isAlertRecord(item);
         var rawTitle = String(item.title || item.message || '').trim();
-        var readableTitle = display.readableText ? display.readableText(rawTitle) : (adapter.auditReadableText ? adapter.auditReadableText(rawTitle) : rawTitle);
+        var readableTitle = display.readableText(rawTitle);
         var action = item.action || item.action_code || item.event || item.event_name || item.actionLabel || item.action_label || rawTitle;
         var mapped = Object.assign({}, item, { isAlert: alert, action: action, result: resultValue, severity: severity });
-        var reasonLabel = item.reasonLabel || item.reason_label || (display.reasonLabel ? display.reasonLabel(mapped) : (adapter.auditReasonLabel ? adapter.auditReasonLabel(mapped) : ''));
+        var reasonLabel = item.reasonLabel || item.reason_label || display.reasonLabel(mapped);
         /* 收件箱条目（带 kind）的标题/正文由适配层按 kind 生成；
            审计标题映射是给日志记录用的，不能把它覆盖成「系统事件」。 */
         var isInboxItem = !!item.kind;
@@ -134,12 +120,10 @@
           title = String(item.title || '').trim() || rawTitle;
           message = String(item.message || '').trim() || title;
         } else {
-          title = display.title ? display.title(mapped) : (adapter.auditRecordTitle ? adapter.auditRecordTitle(mapped) : rawTitle);
+          title = display.title(mapped);
           if (!title || title === '系统操作' || title === 'System action') title = readableTitle || rawTitle;
           title = String(title || tr('系统事件')).replace(/(?:成功|通过|失败|错误|拒绝|阻止|超时)$/, '').replace(/\s+(?:successfully|success|failed|failure|error|denied|blocked|timed\s+out)$/i, '').trim() || tr('系统事件');
-          message = String(item.message || '').trim();
-          if (display.readableText) message = display.readableText(message) || reasonLabel || title;
-          else if (adapter.auditReadableText) message = adapter.auditReadableText(message) || reasonLabel || title;
+          message = display.readableText(item.message) || reasonLabel || title;
         }
         return {
           id: item.id,
@@ -155,7 +139,7 @@
           target: item.target || item.targetId || item.target_id || '',
           targetType: item.targetType || item.target_type || '',
           deviceName: item.deviceName || item.device_name || '',
-          operatorLabel: display.readableActor ? display.readableActor(item) : (item.operatorLabel || item.operator || item.username || ''),
+          operatorLabel: display.readableActor(item),
           type: item.type || (severity === 'error' || severity === 'critical' || ['fail', 'failure', 'error', 'denied', 'blocked', 'timeout'].indexOf(resultValue) >= 0 ? 'error' : (alert ? 'warn' : 'info')),
           createdAt: item.createdAt || item.time,
           read: item.read === true || item.read === '1'
@@ -236,7 +220,6 @@
     }
     if (global.ScrcpyGateI18n && typeof global.ScrcpyGateI18n.on === 'function') {
       global.ScrcpyGateI18n.on(function () {
-        labels = global.ScrcpyGateDashboard || labels;
         if (loaded) render();
       });
     }
