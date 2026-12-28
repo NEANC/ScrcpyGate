@@ -192,7 +192,11 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-stopped:
 			reason = "stream_stopped"
-			c.Close(4412, "viewer ended")
+			if v.Interrupted {
+				c.Close(websocket.StatusServiceRestart, "capture interrupted")
+			} else {
+				c.Close(4412, "viewer ended")
+			}
 			return
 		case <-ctx.Done():
 			return

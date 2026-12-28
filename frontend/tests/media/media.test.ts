@@ -176,6 +176,61 @@ describe('Raw v2 video', () => {
 });
 
 describe('Viewer lifecycle and input', () => {
+  it('resumes after the emulator boots and cancels further retries on stop', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ ok: true, viewer_token: 'old' }))
+      .mockResolvedValueOnce(Response.json({ ok: false, adb_state: 'offline' }))
+      .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ ok: true, viewer_token: 'fresh' }));
+    vi.stubGlobal('fetch', fetcher);
+    const { viewer, state, frame } = setup();
+    try {
+      await viewer.start();
+      for (const i of [0, 1]) {
+        const socket = sockets[i];
+        socket.open();
+        socket.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2' }));
+        socket.message(packet(1));
+        expect(frame).toHaveBeenCalledTimes(i + 1);
+        socket.onclose!(new CloseEvent('close', { code: 1012 }));
+        expect(state).toHaveBeenLastCalledWith('retrying');
+        if (i === 0) {
+          await vi.advanceTimersByTimeAsync(14_000);
+          expect(sockets[1]?.url).toContain('viewer_token=fresh');
+        }
+      }
+      await viewer.stop();
+      await vi.advanceTimersByTimeAsync(150_000);
+      expect(fetcher).toHaveBeenCalledTimes(4);
+      expect(state).toHaveBeenLastCalledWith('idle');
+    } finally {
+      viewer.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends recovery when access is revoked while the emulator is restarting', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(Response.json({ ok: true, viewer_token: 'old' }))
+      .mockResolvedValueOnce(Response.json({}, { status: 403 }));
+    vi.stubGlobal('fetch', fetcher);
+    const { viewer, state } = setup();
+    try {
+      await viewer.start();
+      sockets[0].onclose!(new CloseEvent('close', { code: 1012 }));
+      await vi.advanceTimersByTimeAsync(150_000);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(state.mock.calls.at(-1)?.[0]).toBe('error');
+    } finally {
+      viewer.destroy();
+      vi.useRealTimers();
+    }
+  });
+
   it('makes a single reservation for a repeated grid start and reports measured video RTT', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('WebSocket', FakeSocket);

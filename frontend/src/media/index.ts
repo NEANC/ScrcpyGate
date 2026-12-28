@@ -1,6 +1,6 @@
 import { isNewerSequence, parseRawPacket, RawStartupQueue, type JMuxerPlayer } from './raw-v2';
 import { errorText, t } from '../app';
-import { request, wsUrl } from '../api';
+import { ApiError, request, wsUrl } from '../api';
 import { attachPointer, remapInput } from './pointer';
 import { attachKeyboard } from './keyboard';
 import JMuxer from 'jmuxer';
@@ -389,7 +389,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     lastGeneration = null;
     awaitingKeyframe = true;
     frameReported = false;
-    options.onState('starting');
+    if (!retryCount) options.onState('starting');
     const body = options.grid ? { profile: 'grid', max_fps: options.fps || 1 } : {};
     const started = await apiRequest<StartResponse>(
       `/api/devices/${encodeURIComponent(options.deviceId)}/mirror/start`,
@@ -404,6 +404,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         });
       return;
     }
+    if (retryCount && started.ok === false) return retry();
     if (!started.ok || !started.viewer_token) throw new Error(t('设备无法启动投屏', 'Could not start mirroring'));
     viewerToken = started.viewer_token;
     const query = new URLSearchParams({ viewer_token: started.viewer_token });
@@ -431,25 +432,30 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         options.onState('error', event.reason || `投屏连接关闭 (${event.code})`);
         return;
       }
-      const delays = [1000, 3000, 7000, 15_000, 30_000, 60_000];
-      if (retryCount >= delays.length) {
-        options.onState('error', '视频连接多次失败，请重试');
-        return;
-      }
-      options.onState('retrying');
-      const delay = Math.round(delays[retryCount++] * (0.8 + Math.random() * 0.4));
-      retryTimer = window.setTimeout(() => {
-        void scheduleStart();
-      }, delay);
+      retry();
     };
     socket.onerror = () => socket.close();
+  }
+
+  /** 视频断线与设备重启期间的启动失败共用重试次数，收到首帧后重置。 */
+  function retry() {
+    const delays = [1000, 3000, 7000, 15_000, 30_000, 60_000];
+    if (retryCount >= delays.length) {
+      options.onState('error', t('视频连接多次失败，请重试', 'Could not reconnect. Please retry.'));
+      return;
+    }
+    const delay = Math.round(delays[retryCount++] * (0.8 + Math.random() * 0.4));
+    retryTimer = window.setTimeout(() => void scheduleStart(), delay);
+    options.onState('retrying');
   }
 
   // Only the current reservation can surface a failure or clear the pending operation.
   function scheduleStart() {
     const job = connectVideo()
       .catch((error) => {
-        if (starting === job && !destroyed) options.onState('error', errorText(error));
+        if (starting !== job || destroyed) return;
+        if (retryCount && error instanceof ApiError && (!error.status || error.status >= 500)) return retry();
+        options.onState('error', errorText(error));
       })
       .finally(() => {
         if (starting === job) starting = undefined;

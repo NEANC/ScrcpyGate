@@ -67,6 +67,7 @@ type Viewer struct {
 	feedback        feedback
 	Frames          chan []byte
 	Done            chan struct{}
+	Interrupted     bool // Read only after Done closes.
 	drops           atomic.Uint64
 	queued          atomic.Int64
 	waiting         bool
@@ -221,6 +222,10 @@ func (s *Session) launch(d device.Device, o Options) error {
 				s.parseFailures++
 				s.discarded++
 				s.lastError = "视频数据格式无效"
+			} else {
+				for _, v := range s.viewers {
+					v.Interrupted = true
+				}
 			}
 			s.stopLocked()
 		}

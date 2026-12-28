@@ -44,7 +44,19 @@ func TestStartWarmup(t *testing.T) {
 	if s.Snapshot("public")["stream_health"] != "healthy" {
 		t.Fatal("late IDR ignored")
 	}
-	s.Stop()
+	v, err := s.Join("admin", token, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Close()
+	select {
+	case <-v.Done:
+		if !v.Interrupted {
+			t.Fatal("unexpected upstream loss must allow the viewer to reconnect")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("upstream loss did not wake the viewer")
+	}
 	bad = true
 	if token, err = m.Start(d, Options{Mode: "raw"}, "admin"); err == nil || token != "" || s.Running() {
 		t.Fatal("invalid stream returned a usable reservation")
@@ -208,6 +220,9 @@ func TestIdleRejoinWithoutCache(t *testing.T) {
 		t.Fatal("no initial frame after rejoin", err)
 	}
 	s.Leave(v)
+	if v.Interrupted {
+		t.Fatal("a deliberate disconnect must stay stopped")
+	}
 	next := s.source
 	if _, err = m.Start(d, o, "a"); err != nil || s.source != next {
 		t.Fatal("discarded a usable cache", err)
