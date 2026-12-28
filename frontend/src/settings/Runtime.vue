@@ -29,10 +29,11 @@ const busy=ref(false)
 const failure=ref('')
 const device=ref(props.deviceId??'')
 const search=ref('')
+let loadRevision=0
 const groups=computed(()=>[...new Set((data.value?.fields??[]).map(f=>f.group))])
-const selectedGroup=ref(props.group??'')
+const selectedGroup=ref(props.group??new URLSearchParams(location.search).get('group')??'')
 const visibleFields=computed(()=>data.value?.fields.filter(f=>
-  (!selectedGroup.value||f.group===selectedGroup.value)&&
+  (search.value||!selectedGroup.value||f.group===selectedGroup.value)&&
   (!search.value||[f.name,f.zh,f.en,f.group].some(v=>v.toLowerCase().includes(search.value.toLowerCase()))),
 )??[])
 const header=computed(()=>({
@@ -47,20 +48,23 @@ const groupName=(key:string)=>({
 
 // Load only the runtime settings owned by the current page and optional device.
 async function load() {
+  const revision=++loadRevision
   busy.value=true
   failure.value=''
   try {
     const result=await request<RuntimeData>('/api/admin/video/runtime',{query:{
       area:props.area,device_id:device.value||undefined,
     }})
+    if(revision!==loadRevision) return
     if(result.area!==props.area) throw new Error(t('设置版本不匹配，请刷新页面','Settings version mismatch. Reload this page.'))
     data.value=result
     draft.value={}
     for(const field of result.fields) draft.value[field.name]=result.values[field.name]??field.default
     original.value={...result.values}
     overrides.value=new Set(Object.keys(result.values))
-  } catch(e) { failure.value=errorText(e) }
-  finally { busy.value=false }
+    if(!selectedGroup.value||!groups.value.includes(selectedGroup.value)) selectedGroup.value=props.group??result.fields[0]?.group??''
+  } catch(e) { if(revision===loadRevision) failure.value=errorText(e) }
+  finally { if(revision===loadRevision) busy.value=false }
 }
 
 // Use server validation as the final boundary and retain optimistic revision checks.
@@ -94,7 +98,18 @@ function change(field:Field) { overrides.value.add(field.name) }
 
 // Reset the visible group to the current server defaults, leaving other groups intact.
 function resetGroup() {
-  for(const field of visibleFields.value) inherit(field)
+  const group=selectedGroup.value||groups.value[0]
+  for(const field of data.value?.fields.filter(field=>field.group===group)??[]) inherit(field)
+}
+
+// Preserve the existing quality-group deep link while keeping device-scoped choices local.
+function selectGroup(name:string) {
+  selectedGroup.value=name
+  if(props.area!=='quality'||device.value) return
+  const url=new URL(location.href)
+  if(name===groups.value[0]) url.searchParams.delete('group')
+  else url.searchParams.set('group',name)
+  history.replaceState(history.state,'',url)
 }
 
 // Keep route changes reflected when this editor is reused in a parent view.
@@ -118,7 +133,7 @@ onMounted(()=>{void load()})
       <small v-if="device&&data.ceiling" class="muted">{{t('全局上限','Global ceiling')}} · {{data.ceiling}} Mbps</small>
     </div>
     <nav v-if="groups.length>1" class="tabs" aria-label="Settings groups">
-      <button type="button" v-for="name in groups" :key="name" :class="{active:(selectedGroup||groups[0])===name}" @click="selectedGroup=name">
+      <button type="button" v-for="name in groups" :key="name" :class="{active:(selectedGroup||groups[0])===name}" @click="selectGroup(name)">
         {{groupName(name)}} <span class="muted">{{data?.fields.filter(f=>f.group===name).length}}</span>
       </button>
     </nav>
@@ -151,7 +166,7 @@ onMounted(()=>{void load()})
         </label>
       </div>
       <div class="actions">
-        <button type="button" class="btn" :disabled="busy||!visibleFields.some(f=>overrides.has(f.name))" @click="resetGroup">{{t('重置当前分组','Reset group')}}</button>
+        <button type="button" class="btn" :disabled="busy||!data.fields.some(f=>f.group===(selectedGroup||groups[0])&&overrides.has(f.name))" @click="resetGroup">{{t('重置当前分组','Reset group')}}</button>
         <button type="submit" class="btn primary" :disabled="busy||!dirty.size"><Save/>{{t('保存设置','Save settings')}}<small v-if="dirty.size"> · {{dirty.size}}</small></button>
       </div>
     </form>
