@@ -36,6 +36,42 @@ describe('Alas', () => {
     request.mockReset();
   });
 
+  it('opens connection settings during discovery without overwriting edits when it finishes', async () => {
+    let discovery!: (data: unknown) => void;
+    let local!: (data: unknown) => void;
+    request.mockReturnValueOnce(new Promise(resolve => { discovery = resolve; }))
+      .mockReturnValueOnce(new Promise(resolve => { local = resolve; }));
+    const wrapper = mount(Alas);
+    await wrapper.findAll('button').find(b => b.text().includes('连接设置'))!.trigger('click');
+    expect(wrapper.find('dialog [role=status]').exists()).toBe(true);
+    expect(wrapper.find('dialog input').exists()).toBe(false);
+    local({ settings: overview.settings });
+    await flushPromises();
+    const url = wrapper.get('dialog input[type=url]');
+    expect((url.element as HTMLInputElement).value).toBe('http://alas:22267');
+    expect(wrapper.get('dialog').text()).toContain('清除已保存的密码');
+    await url.setValue('http://other:22267');
+    discovery(overview);
+    await flushPromises();
+    expect((url.element as HTMLInputElement).value).toBe('http://other:22267');
+    wrapper.unmount();
+  });
+
+  it('allows retry inside the dialog after a local settings read fails', async () => {
+    request.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('retry'))
+      .mockResolvedValueOnce({ settings: overview.settings });
+    const wrapper = mount(Alas);
+    await flushPromises();
+    await wrapper.findAll('button').find(b => b.text().includes('连接设置'))!.trigger('click');
+    await flushPromises();
+    expect(wrapper.get('dialog [role=alert]').text()).toContain('retry');
+    expect(wrapper.find('dialog input').exists()).toBe(false);
+    await wrapper.findAll('dialog button').find(b => b.text().includes('重试'))!.trigger('click');
+    await flushPromises();
+    expect(wrapper.find('dialog input[type=url]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
   it('keeps the full native WebUI proxy link and sends the selected config action', async () => {
     request.mockImplementation((path: string, options?: { query?: Record<string, string> }) =>
       path === '/api/admin/alas' && options?.query?.refresh === '1'
