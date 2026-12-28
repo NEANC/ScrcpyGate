@@ -2003,11 +2003,11 @@
     currentUserIsAdmin, pad2, browserDeviceId, adaptQuality, adoptViewerStopSettings, currentLatencyTuning,
     PROFILE_LATENCY_TUNING, profileWidth, profileHeight, targetVideoMbps
   });
-  const shared = { state, apiGet, apiPost, apiPut, apiRequest, requireSuccessful, settingBoolean, userStatusOf, dateStr };
+  const shared = { state, apiGet, apiPost, apiPut, apiRequest, requireSuccessful, settingBoolean, userStatusOf, dateStr, deviceConnection };
   Api.register({
     ...media?.handlers,
     ...window.ScrcpyGateUsersApi?.({ ...shared, calendarDaysUntil, expiryEpoch }),
-    ...window.ScrcpyGateAlasApi?.({ ...shared, dashboardAlasEntry, deviceConnection, fmtTs, unsupportedError }),
+    ...window.ScrcpyGateAlasApi?.({ ...shared, dashboardAlasEntry, fmtTs, unsupportedError }),
     'account.password': handlerAccountPassword,
     'account.policy': handlerAccountPolicy,
     'account.policy.update': handlerAccountPolicyUpdate,

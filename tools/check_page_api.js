@@ -48,7 +48,7 @@ function workbenchClient(notify = () => {}) {
   const ctx = {window, document, CustomEvent:class {
     constructor(type, options) { this.type = type; this.detail = options.detail; }
   }};
-  for (const name of ['api','session','v2-adapter']) {
+  for (const name of ['api','session','users-api','v2-adapter']) {
     vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/'+name+'.js'),'utf8'),ctx);
   }
   window.ScrcpyGateSession.current = () => ({roleKey:'admin'});
@@ -192,4 +192,58 @@ test('quality stop policies expose applicable timers and open the encoder cleanu
     '最后一名观看者离开后停止编码设置','离开页面后停止观看','焦点模式下，页面停止倒计时在失焦宽限期结束后开始。']) {
     assert.ok(i18n.includes("'"+copy+"':"), copy);
   }
+});
+
+// Use the real dispatcher so missing adapter dependencies fail with a non-empty catalog.
+test('users reuse the permission catalog and preserve grants between same-name devices', async () => {
+  const api = workbenchClient(), calls = [];
+  const users = [{username:'alice',role:'user',enabled:true}];
+  const devices = ['A','B'].map(id => ({id,public_id:'dev_'+id,name:'Twin',adb_state:'device'}));
+  const permissions = [{username:'alice',device_id:'A',public_device_id:'dev_A',can_view:true,can_control:false}];
+  api.request = async path => {
+    calls.push(path);
+    return {users,devices,permissions,assignments:[],configs:['Demo']};
+  };
+  const data = await api.configured('users.list');
+  assert.equal(data.devices.length, 2);
+  assert.equal(data.devices[0].online, true);
+  assert.deepEqual(Array.from(data.items[0].deviceIds), ['dev_A']);
+  assert.equal(data.items[0].devicePermissions[0].canControl, false);
+  assert.equal(data.configs[0].name, 'Demo');
+  assert.deepEqual(calls.sort(), ['/api/admin/alas/configs','/api/admin/alas/permissions','/api/admin/permissions']);
+});
+
+// The single batch write must not drop newer grants or add unassigned devices.
+test('permission save preserves concurrent grants without reading the remote catalog', async () => {
+  const api = workbenchClient(), writes = [], reads = [];
+  api.request = async (path, opts) => {
+    if (opts.method === 'PUT') { writes.push([path,opts.body]); return {ok:true}; }
+    reads.push(path);
+    return {assignments:[{username:'alice',config_name:'new',can_edit:true}],
+      permissions:[{username:'alice',device_id:'A',public_device_id:'dev_A',assigned:true,can_view:true},
+        {username:'alice',device_id:'B',public_device_id:'dev_B',assigned:false,can_view:false}]};
+  };
+  const update = body => api.configured('users.permissions',{method:'PUT',params:{id:'alice'},body});
+  await update({});
+  assert.equal(writes.length, 0);
+  await update({devicePermissions:[],deviceIdsBaseline:[],configIds:[],configIdsBaseline:[]});
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][0], '/api/admin/users/alice/permissions');
+  assert.deepEqual(Array.from(writes[0][1].device_permissions,p=>p.device_id), ['dev_A']);
+  assert.equal(writes[0][1].alas_assignments[0].can_edit, true);
+  assert.deepEqual(reads.sort(), ['/api/admin/alas/permissions','/api/admin/permissions']);
+});
+
+// The page refreshes after all writes, including related grant and notification changes.
+test('account mutations return push results without an intermediate users refresh', async () => {
+  const api = workbenchClient(), calls = [];
+  api.request = async path => {
+    calls.push(path);
+    return {ok:true,push_setup:{status:'saved'},push_cleanup:{status:'removed'}};
+  };
+  const opts = {params:{id:'guest'},body:{username:'guest'}};
+  await api.configured('users.create',opts);
+  assert.equal((await api.configured('users.update',opts)).push_setup.status, 'saved');
+  assert.equal((await api.configured('users.delete',opts)).push_cleanup.status, 'removed');
+  assert.deepEqual(calls, ['/api/admin/users','/api/admin/users','/api/admin/users/guest']);
 });
