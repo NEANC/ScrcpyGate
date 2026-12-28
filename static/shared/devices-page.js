@@ -408,8 +408,8 @@
       function loadAccessData() {
         return Promise.all([
           window.ScrcpyGateApi.configured('permissions.catalog', { method: 'GET' }),
-          alasEnabled ? window.ScrcpyGateApi.configured('alas.permissions.catalog', { method: 'GET' }) : {},
-          alasEnabled ? window.ScrcpyGateApi.configured('alas.catalog', { method: 'GET' }) : {}
+          alasEnabled ? window.ScrcpyGateApi.configured('alas.permissions.catalog', { timeout:20000 }) : {},
+          alasEnabled ? window.ScrcpyGateApi.configured('alas.catalog', { timeout:20000 }) : {}
         ]).then(function (items) {
           accessState.permissions = items[0].permissions || [];
           accessState.users = items[0].users || items[1].users || [];
@@ -450,10 +450,10 @@
         var changes = accessPermissionChanges();
         if (!changes.length) return Promise.reject(new Error('没有需要保存的用户访问变更'));
         return Promise.allSettled(changes.map(function (change) {
-          return window.ScrcpyGateApi.configured('devices.permissions.update', { method: 'PUT', body: {
-            username: change.username, deviceId: selectedId,
-            canView: change.canView,
-            canControl: change.canControl,
+          return window.ScrcpyGateApi.configured('devices.permissions.update', { timeout:20000, body: {
+            username: change.username, device_id: selectedId,
+            can_view: change.canView,
+            can_control: change.canControl,
             enabled: change.canView || change.canControl
           }});
         })).then(function (results) {

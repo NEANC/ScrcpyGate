@@ -23,7 +23,7 @@ test('shared UI escapes attributes and counts calendar days through local midnig
   const {escapeHtml} = window.ScrcpyGateUi;
   assert.equal(escapeHtml(`<&"'>`),'&lt;&amp;&quot;&#39;&gt;');
   assert.deepEqual([null,undefined,0,false].map(escapeHtml),['','','0','false']);
-  const {timestampDate,fmtTs,dateStr,calendarDaysUntil} = window.ScrcpyGateSession;
+  const {timestampDate,fmtTs,dateStr,calendarDaysUntil,expiryEpoch} = window.ScrcpyGateSession;
   const end = new Date();
   end.setDate(end.getDate()+30);
   end.setHours(23,59,59,0);
@@ -34,6 +34,8 @@ test('shared UI escapes attributes and counts calendar days through local midnig
   assert.equal(timestampDate('99999999999999999'),null);
   assert.equal(calendarDaysUntil(''),null);
   assert.equal(calendarDaysUntil('invalid'),null);
+  assert.equal(expiryEpoch('2026-03-08'),new Date(2026,2,8,23,59,59).getTime()/1000);
+  assert.equal(expiryEpoch(''),null);
 });
 
 // Browser focus needs to stay in the originating keyboard gesture.
@@ -77,16 +79,23 @@ function workbenchClient(notify = () => {}) {
   return window.ScrcpyGateApi;
 }
 
-// The same date must survive a round trip even west of UTC and across DST.
-test('user expiry saves the selected local day through 23:59:59 and clears explicitly',async () => {
-  const api = workbenchClient();
+// Simple settings and account writes share the manifest, without page adapters.
+test('direct account and ALAS routes keep methods, escaped IDs and request fields', async () => {
+  const api = client();
+  for (const [name,path,method] of [
+    ['settings.get','settings','GET'], ['settings.update','settings','PUT'],
+    ['alas.catalog','alas/configs','GET'], ['alas.permissions.catalog','alas/permissions','GET'],
+    ['alas.autoBind','alas/auto-bind','POST'], ['alas.configMatches','alas/config-matches','GET'],
+    ['devices.permissions.update','permissions','PUT'], ['users.save','users','PUT'],
+    ['users.password-reminder','users/A%2FB/password-reminder','POST'],
+    ['users.delete','users/A%2FB','DELETE']
+  ]) {
+    assert.deepEqual(await api.configured(name,{params:{id:'A/B'}}),['/api/admin/'+path,method]);
+  }
+  assert.deepEqual(await api.configured('account.password'),['/api/account/password','PUT']);
   api.request = async (_,opts) => opts.body;
-  const saved = await api.configured('users.update',{params:{id:'u'},body:{expiry:'2026-03-08'}});
-  assert.equal(saved.expires_at,new Date(2026,2,8,23,59,59).getTime()/1000);
-  const cleared = await api.configured('users.update',{params:{id:'u'},body:{expiry:''}});
-  assert.equal(cleared.expires_at,null);
-  const unchanged = await api.configured('users.update',{params:{id:'u'},body:{enabled:false}});
-  assert.ok(!('expires_at' in unchanged));
+  const body = {username:'guest',password:'test',current_password:'test',must_change_password:false};
+  assert.deepEqual(await api.configured('users.save',{body}),body);
 });
 
 // A failed read must never multiply requests or bypass the permission-scoped snapshot.
@@ -162,7 +171,7 @@ test('security actions are available without the workbench adapter', async () =>
   const api = client();
   assert.deepEqual(await api.configured('access.records'), ['/api/admin/access/records','GET']);
   assert.deepEqual(await api.configured('access.export'), ['/api/admin/access/export','POST']);
-  assert.deepEqual(await api.configured('access.settings.update'), ['/api/admin/settings','PUT']);
+  assert.deepEqual(await api.configured('settings.update'), ['/api/admin/settings','PUT']);
   const params = {ip:'2001:db8::1'};
   assert.deepEqual(await api.configured('ban.lift',{params}), ['/api/admin/ip-bans/2001%3Adb8%3A%3A1','DELETE']);
 });
@@ -187,7 +196,7 @@ test('log queries, maintenance and exports work without V2', async () => {
     ['list','runtime-logs','GET'], ['audit','logs','GET'], ['audit.facets','logs/facets','GET'],
     ['audit.detail','logs/event%2F42','GET'], ['export','logs/export','POST'],
     ['integrity','logs/integrity-check','POST'], ['storage','logs/storage','GET'],
-    ['cleanup','logs/cleanup','POST'], ['retention','settings','GET'], ['retention.update','settings','PUT']
+    ['cleanup','logs/cleanup','POST']
   ]) {
     const route = await api.configured('logs.'+name, {params:{id:'event/42'}});
     assert.deepEqual(route, ['/api/admin/'+path, method]);
@@ -327,18 +336,24 @@ test('permission save preserves concurrent grants without reading the remote cat
   api.request = async (path, opts) => {
     if (opts.method === 'PUT') { writes.push([path,opts.body]); return {ok:true}; }
     reads.push(path);
-    return {assignments:[{username:'alice',config_name:'new',can_edit:true}],
+    return {assignments:[{username:'alice',config_name:'new',can_edit:true},
+      {username:'alice',config_name:'removed',is_default:true}],
       permissions:[{username:'alice',device_id:'A',public_device_id:'dev_A',assigned:true,can_view:true},
-        {username:'alice',device_id:'B',public_device_id:'dev_B',assigned:false,can_view:false}]};
+        {username:'alice',device_id:'B',public_device_id:'dev_B',assigned:false,can_view:false},
+        {username:'alice',device_id:'C',public_device_id:'dev_C',assigned:true,can_view:true}]};
   };
   const update = body => api.configured('users.permissions',{method:'PUT',params:{id:'alice'},body});
   await update({});
+  await assert.rejects(update({configIds:[]}));
+  await assert.rejects(update({devicePermissions:[]}));
   assert.equal(writes.length, 0);
-  await update({devicePermissions:[],deviceIdsBaseline:[],configIds:[],configIdsBaseline:[]});
+  await update({devicePermissions:[],deviceIdsBaseline:['C'],configIds:[],configIdsBaseline:['removed']});
   assert.equal(writes.length, 1);
   assert.equal(writes[0][0], '/api/admin/users/alice/permissions');
   assert.deepEqual(Array.from(writes[0][1].device_permissions,p=>p.device_id), ['dev_A']);
+  assert.deepEqual(Array.from(writes[0][1].alas_assignments,a=>a.config_name),['new']);
   assert.equal(writes[0][1].alas_assignments[0].can_edit, true);
+  assert.equal(writes[0][1].alas_assignments[0].is_default, true);
   assert.deepEqual(reads.sort(), ['/api/admin/alas/permissions','/api/admin/permissions']);
 });
 
@@ -350,8 +365,8 @@ test('account mutations return push results without an intermediate users refres
     return {ok:true,push_setup:{status:'saved'},push_cleanup:{status:'removed'}};
   };
   const opts = {params:{id:'guest'},body:{username:'guest'}};
-  await api.configured('users.create',opts);
-  assert.equal((await api.configured('users.update',opts)).push_setup.status, 'saved');
+  await api.configured('users.save',opts);
+  assert.equal((await api.configured('users.save',opts)).push_setup.status, 'saved');
   assert.equal((await api.configured('users.delete',opts)).push_cleanup.status, 'removed');
   assert.deepEqual(calls, ['/api/admin/users','/api/admin/users','/api/admin/users/guest']);
 });

@@ -4565,10 +4565,9 @@ document.addEventListener('DOMContentLoaded',function(){
         upBusy=true;
         upSave.disabled=true;
         upSetStatus('正在保存…','busy');
-        var p=(window.ScrcpyGateApi&&window.ScrcpyGateApi.isConfigured('account.password'))
-          ? window.ScrcpyGateApi.configured('account.password',{ method:'PUT', body:{ current:cur, password:nw, confirm:cf } })
-          : Promise.reject(new Error('账户服务未连接'));
-        p.then(function(){
+        window.ScrcpyGateApi.configured('account.password', {
+          timeout:20000, body:{ current_password:cur, new_password:nw, confirm_password:cf }
+        }).then(function(){
           upBusy=false;
           upSave.disabled=false;
           upCur.value='';

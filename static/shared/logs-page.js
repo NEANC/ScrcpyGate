@@ -922,7 +922,7 @@
     syncRetentionSave();
   }
   function loadLogRetention() {
-    return api.configured('logs.retention', {timeout:20000}).then(renderLogRetention)
+    return api.configured('settings.get', {timeout:20000}).then(renderLogRetention)
       .catch(function (error) { $('log-retention-state').textContent = apiError(error); });
   }
   $('log-retention-save').onclick = function () {
@@ -936,7 +936,7 @@
     if (updates.logRetentionDays !== undefined) updates.runtimeRetentionDays = Number($('runtime-retention-days').value);
     if (!Object.keys(updates).length) return;
     $('log-retention-save').disabled = true;
-    api.configured('logs.retention.update', {body:updates, timeout:20000}).then(function (payload) {
+    api.configured('settings.update', {body:updates, timeout:20000}).then(function (payload) {
       renderLogRetention(payload);
       showToast('日志保存时长已保存', 'success');
     }).catch(function (error) { showToast(apiError(error), 'error'); })

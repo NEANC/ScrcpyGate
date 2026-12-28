@@ -1176,35 +1176,6 @@
     });
   }
 
-  /* 账户到期提醒只读写 /api/admin/settings 的对应字段。 */
-  function accountPolicyPayload(payload) {
-    var settings = (payload && payload.settings) || payload || {};
-    return {
-      expiryReminderDays: settings.expiryReminderDays == null ? 3 : Number(settings.expiryReminderDays)
-    };
-  }
-
-  function handlerAccountPolicy() {
-    return apiGet('/api/admin/settings').then(function (payload) { return accountPolicyPayload(payload); });
-  }
-
-  function handlerAccountPolicyUpdate(opts) {
-    var body = (opts && opts.body) || {};
-    var request = {};
-    if (body.expiryReminderDays !== undefined) request.expiryReminderDays = Number(body.expiryReminderDays);
-    if (!Object.keys(request).length) return Promise.reject(unsupportedError('没有需要保存的账户策略'));
-    return apiPut('/api/admin/settings', request).then(function (payload) { return accountPolicyPayload(payload); });
-  }
-
-  function handlerAccountPassword(opts) {
-    var body = (opts && opts.body) || {};
-    return apiPut('/api/account/password', {
-      current_password: body.current,
-      new_password: body.password || body.new_password,
-      confirm_password: body.confirm
-    });
-  }
-
   function unsupportedError(detail) {
     var err = new Error(detail || '该功能暂未支持');
     err.code = 'HTTP_ERROR';
@@ -1218,14 +1189,11 @@
     currentUserIsAdmin, adaptQuality, adoptViewerStopSettings, currentLatencyTuning,
     PROFILE_LATENCY_TUNING, profileWidth, profileHeight, targetVideoMbps
   });
-  const shared = { state, apiGet, apiPost, apiPut, apiRequest, requireSuccessful, settingBoolean, userStatusOf, dateStr, deviceConnection };
+  const shared = { apiPut, requireSuccessful, settingBoolean, userStatusOf, dateStr, deviceConnection };
   Api.register({
     ...media?.handlers,
-    ...window.ScrcpyGateUsersApi?.(shared),
-    ...window.ScrcpyGateAlasApi?.({ ...shared, dashboardAlasEntry:dashboardState.entry, fmtTs, unsupportedError }),
-    'account.password': handlerAccountPassword,
-    'account.policy': handlerAccountPolicy,
-    'account.policy.update': handlerAccountPolicyUpdate,
+    ...window.ScrcpyGateUsersApi?.({ ...shared, state }),
+    ...window.ScrcpyGateAlasApi?.({ ...shared, apiGet, apiPost, apiRequest, dashboardAlasEntry:dashboardState.entry, fmtTs, unsupportedError }),
     'dashboard.overview': handlerDashboardOverview,
     'devices.list': handlerDevicesList,
     'quality.config': handlerQualityConfig,

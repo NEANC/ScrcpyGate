@@ -903,7 +903,7 @@
     '用户到期提醒提前天数': 'Expiry reminder lead', '账号到期前多少天开始提醒用户续期，0': 'Days before expiry to remind. 0 ',
     '表示不提醒': 'means no reminder', '用户到期后自动停止': 'Auto-stop after expiry',
     '自动化任务': 'automation tasks', '开启': 'On',
-    '账户到期策略': 'Account expiry policy', '即将到期的判定与到期后的自动处理': 'Expiring window and post-expiry handling',
+    '账户到期策略': 'Account expiry policy',
     '到期提醒提前天数': 'Expiry reminder lead', '列表与仪表盘在这段时间内标记为「即将到期」，0 表示不提前提醒。':
       'Rows and the dashboard show "expiring soon" within this window; 0 disables the reminder.',
     '账户到期或停用后，仅自动停止没有其他有效账户可以运行的 ALAS 配置。':

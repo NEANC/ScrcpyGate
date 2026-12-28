@@ -32,6 +32,14 @@
     const date = timestampDate(value);
     return date ? localDayIndex(date) - localDayIndex(new Date()) : null;
   }
+  // A selected calendar date grants access until the end of that local day.
+  function expiryEpoch(value) {
+    const date = timestampDate(value);
+    if (!date) return null;
+    if (/^\d{4}-\d\d-\d\d$/.test(String(value).trim())) date.setHours(23, 59, 59, 0);
+    return Math.floor(date.getTime() / 1000);
+  }
+
   function fmtTs(ts) {
     if (ts === null || ts === undefined || ts === '') return '—';
     var d = timestampDate(ts);
@@ -190,7 +198,7 @@
   }, true);
 
   window.ScrcpyGateSession = {
-    pad2, timestampDate, fmtTs, dateStr, calendarDaysUntil,
+    pad2, timestampDate, fmtTs, dateStr, calendarDaysUntil, expiryEpoch,
     state: state,
     load: load,
     start: start,

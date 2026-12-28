@@ -189,7 +189,7 @@
          if (!window.ScrcpyGateApi.isConfigured('alas.autoBind')) { return; }
          if (!serviceEnabled) return;
          autoBindState = 'running';
-         window.ScrcpyGateApi.configured('alas.autoBind', { method: 'POST', body: {} }).then(function (payload) {
+         window.ScrcpyGateApi.configured('alas.autoBind', { timeout:20000, body:{} }).then(function (payload) {
            var d = unwrapData(payload) || {};
            autoBindState = 'done';
            if (!d.ok) { toast('读取 ALAS 配置失败', 'error'); return; }

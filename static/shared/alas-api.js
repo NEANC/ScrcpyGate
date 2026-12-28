@@ -219,13 +219,9 @@ window.ScrcpyGateAlasApi = function createAlasApi({
   }
 
   return {
-    // 设备 ↔ ALAS 配置配对（只读）：用户页「选设备自动带出配置 / 选配置自动带出设备」用。
-    'alas.configMatches': function () { return apiGet('/api/admin/alas/config-matches'); },
     'alas.configs': handlerAlasConfigs,
     'alas.status': handlerAlasStatus,
     'alas.toggle': handlerAlasToggle,
-    'alas.permissions.catalog': function () { return apiGet('/api/admin/alas/permissions'); },
-    'alas.catalog': function () { return apiGet('/api/admin/alas/configs'); },
     'alas.overview': handlerAlasOverview,
     'alas.settings.update': handlerAlasSettingsUpdate,
     'alas.config.action': handlerAlasConfigAction,
@@ -234,9 +230,5 @@ window.ScrcpyGateAlasApi = function createAlasApi({
     'alas.config.status': handlerAlasConfigStatus,
     'alas.grid.status': readAlasStatuses,
     'alas.cached': cachedAlasStates,
-    // 仅在管理员明确发起匹配时写入设备绑定。
-    'alas.autoBind': function () {
-      return apiPost('/api/admin/alas/auto-bind', {}).then(function (payload) { return payload || { ok: true }; });
-    },
   };
 };

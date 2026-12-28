@@ -78,7 +78,7 @@
 
   /* saveSettings persists the user's collection preference through the admin settings API. */
   function saveSettings(changes, message) {
-    window.ScrcpyGateApi.configured('access.settings.update', { method: 'PUT', body: changes }).then(function () {
+    window.ScrcpyGateApi.configured('settings.update', { body: changes }).then(function () {
       status.textContent = message;
       loadRecords(true);
     }).catch(function (error) {

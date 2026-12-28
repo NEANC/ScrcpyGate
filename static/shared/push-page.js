@@ -308,7 +308,7 @@
   source.onchange=field.oninput=changeAlas;
   source.disabled=field.disabled=saveAlas.disabled=true;
   syncAlas();
-  Promise.all([api.configured('push.alasTemplate'),api.configured('push.alasConfigs')]).then(function(values){
+  Promise.all([api.configured('push.alasTemplate'),api.configured('alas.catalog')]).then(function(values){
     var current=values[0].config_name || '';
     var names=(values[1].configs || []).slice();
     if (current && !names.includes(current)) names.unshift(current);
