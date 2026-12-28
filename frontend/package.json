@@ -1,0 +1,33 @@
+{
+  "name": "scrcpygate-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@lucide/vue": "^1.96.0",
+    "jmuxer": "^2.1.4",
+    "vue": "^3.5.48"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "@vue/test-utils": "^2.6.0",
+    "jsdom": "^31.3.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.4.5"
+  },
+  "overrides": {
+    "js-beautify": {
+      "glob": "^15.0.17"
+    },
+    "editorconfig": {
+      "minimatch": "^11.0.28"
+    }
+  }
+}
