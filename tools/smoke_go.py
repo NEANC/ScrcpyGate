@@ -1,6 +1,7 @@
 """Check a fresh Go preview privately on loopback, with or without Docker."""
 
 import argparse
+from contextlib import contextmanager
 import http.cookiejar
 import json
 import os
@@ -63,17 +64,10 @@ def check(port):
     print("Go preview OK: health, login, admin, PoW, settings, logs, ALAS permissions, logout")
 
 
-def main():
-    """Always launch binaries against new disposable data and never use a production password."""
-    parser = argparse.ArgumentParser()
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--binary", type=Path)
-    source.add_argument("--container-port", type=int)
-    args = parser.parse_args()
-    if args.container_port:
-        check(args.container_port)
-        return
-    exe = args.binary.resolve()
+@contextmanager
+def preview(exe):
+    """Share a disposable loopback-only gateway between HTTP and browser smoke tests."""
+    exe = exe.resolve()
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -84,11 +78,25 @@ def main():
         password_path = Path(tmp, "initial_admin_password.txt")
         proc = subprocess.Popen([str(exe), "serve"], env=env, cwd=exe.parent)
         try:
-            check(port)
+            yield port
             assert not password_path.exists()
         finally:
             proc.terminate()
             proc.wait(timeout=20)
+
+
+def main():
+    """Test a built gateway binary or a caller-provided container port."""
+    parser = argparse.ArgumentParser()
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--binary", type=Path)
+    source.add_argument("--container-port", type=int)
+    args = parser.parse_args()
+    if args.container_port:
+        check(args.container_port)
+        return
+    with preview(args.binary) as port:
+        check(port)
 
 
 if __name__ == "__main__":

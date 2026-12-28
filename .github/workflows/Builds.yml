@@ -73,13 +73,18 @@ jobs:
           SG_RTC_INTEROP: '1'
         run: |
           python -m unittest discover -s tools -p 'check_*.py'
-          node --test tools/check_*.js
           for module in server rtc; do
             go -C "$module" mod download
             go -C "$module" mod verify
             go -C "$module" test -mod=readonly -race -count=1 -cover ./...
             go -C "$module" vet -mod=readonly ./...
           done
+      - name: Exercise the embedded frontend in Chrome
+        run: |
+          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          go -C server build -mod=readonly -o "$RUNNER_TEMP/scrcpygate" ./cmd/scrcpygate
+          python -m tools.smoke_go --binary "$RUNNER_TEMP/scrcpygate"
+          python -m tools.check_watch_lifecycle --binary "$RUNNER_TEMP/scrcpygate"
       - name: Audit runtime dependencies
         run: pip-audit -r requirements.txt --progress-spinner off
       - name: Install verified workflow and secret scanners
