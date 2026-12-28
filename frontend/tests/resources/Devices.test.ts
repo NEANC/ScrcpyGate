@@ -19,7 +19,7 @@ describe('Devices', () => {
     await wrapper.get('button[data-action="probe"]').trigger('click')
     await flushPromises()
     expect(request).toHaveBeenCalledWith('/api/admin/devices/phone-1/adb/test',expect.objectContaining({method:'POST'}))
-    expect(wrapper.text()).toContain('offline')
+    expect(wrapper.text()).toContain('离线')
   })
 
   it('creates a first device grant from the access dialog', async () => {

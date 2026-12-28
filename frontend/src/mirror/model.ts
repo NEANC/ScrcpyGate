@@ -34,7 +34,7 @@ export function normalizeDevice(value:Record<string,unknown>):MirrorDevice {
 }
 
 // Explain ADB authorization separately from a failed network connection.
-export function deviceStatus(device:MirrorDevice) {
+export function deviceStatus(device:Pick<MirrorDevice,'state'|'online'>) {
   if(device.online) return t('在线','Online')
   const labels:Record<string,string>={
     unauthorized:t('等待设备授权','Authorization required'),network_unreachable:t('网络不可达','Network unreachable'),
