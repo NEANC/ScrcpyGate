@@ -1,86 +1,159 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { AlertCircle, LogOut, MonitorX } from '@lucide/vue'
-import Dialog from './Dialog.vue'
-import { request } from '../api'
-import { dateTime, errorText, logout, session, t, toast } from '../app'
+import { ref } from 'vue';
+import { AlertCircle, LogOut, MonitorX } from '@lucide/vue';
+import Dialog from './Dialog.vue';
+import { request } from '../api';
+import { dateTime, errorText, logout, session, t, toast } from '../app';
 
-const emit = defineEmits<{close:[]}>()
-const current = ref(''), next = ref(''), confirm = ref('')
-const error = ref(''), busy = ref(false)
-const revoking = ref(false)
+const emit = defineEmits<{ close: [] }>();
+const current = ref(''),
+  next = ref(''),
+  confirm = ref('');
+const error = ref(''),
+  busy = ref(false);
+const revoking = ref(false);
 
 // A password rotation invalidates the old CSRF token and every open socket.
 async function submit() {
-  if (busy.value) return
-  error.value = ''
-  if (!current.value) { error.value = t('请填写当前密码','Enter your current password'); return }
-  if (!revoking.value && next.value !== confirm.value) {
-    error.value = t('两次输入的新密码不一致','Passwords do not match')
-    return
+  if (busy.value) return;
+  error.value = '';
+  if (!current.value) {
+    error.value = t('请填写当前密码', 'Enter your current password');
+    return;
   }
-  busy.value = true
+  if (!revoking.value && next.value !== confirm.value) {
+    error.value = t('两次输入的新密码不一致', 'Passwords do not match');
+    return;
+  }
+  busy.value = true;
   try {
     if (revoking.value) {
-      await request('/api/security/sessions/revoke-others',{method:'POST',body:{current_password:current.value}})
-      toast(t('已退出其他设备','Other devices signed out'),'success')
-      emit('close')
+      await request('/api/security/sessions/revoke-others', {
+        method: 'POST',
+        body: { current_password: current.value },
+      });
+      toast(t('已退出其他设备', 'Other devices signed out'), 'success');
+      emit('close');
     } else {
-      await request('/api/account/password',{method:'PUT',body:{
-        current_password:current.value, new_password:next.value, confirm_password:confirm.value
-      }})
-      location.replace(location.pathname)
+      await request('/api/account/password', {
+        method: 'PUT',
+        body: {
+          current_password: current.value,
+          new_password: next.value,
+          confirm_password: confirm.value,
+        },
+      });
+      location.replace(location.pathname);
     }
   } catch (e) {
-    error.value = errorText(e) === 'password change failed'
-      ? t('请核对当前密码和新密码要求','Check the current password and the new password requirements.') : errorText(e)
-  } finally { busy.value = false }
+    error.value =
+      errorText(e) === 'password change failed'
+        ? t('请核对当前密码和新密码要求', 'Check the current password and the new password requirements.')
+        : errorText(e);
+  } finally {
+    busy.value = false;
+  }
 }
 
 // Ignore reminders only after the user explicitly dismisses them.
 async function close() {
-  if (session.must_change_password || busy.value) return
+  if (session.must_change_password || busy.value) return;
   if (session.password_reminder_pending) {
     try {
-      await request('/api/account/password-reminder/dismiss',{method:'POST'})
-      session.password_reminder_pending = false
-    } catch (e) { toast(errorText(e),'error') }
+      await request('/api/account/password-reminder/dismiss', { method: 'POST' });
+      session.password_reminder_pending = false;
+    } catch (e) {
+      toast(errorText(e), 'error');
+    }
   }
-  emit('close')
+  emit('close');
 }
 </script>
 <template>
-  <Dialog :locked="session.must_change_password || busy" :title="t('账户设置','Account settings')" @close="close">
+  <Dialog :locked="session.must_change_password || busy" :title="t('账户设置', 'Account settings')" @close="close">
     <div class="stack">
-      <div class="identity"><strong>{{session.username}}</strong>
-        <span class="tag">{{session.is_admin ? t('管理员','Admin') : t('普通用户','User')}}</span>
-        <button class="btn" @click="logout"><LogOut/>{{t('退出登录','Sign out')}}</button></div>
-      <div class="muted">{{t('有效期','Access until')}} · {{session.expires_at?dateTime(session.expires_at):t('长期有效','No expiration')}}</div>
-      <div v-if="session.last_login_at" class="muted">{{t('上次登录','Last sign-in')}} · {{dateTime(session.last_login_at)}} {{ session.last_login_ip }}</div>
+      <div class="identity">
+        <strong>{{ session.username }}</strong>
+        <span class="tag">{{ session.is_admin ? t('管理员', 'Admin') : t('普通用户', 'User') }}</span>
+        <button class="btn" @click="logout">
+          <LogOut />
+          {{ t('退出登录', 'Sign out') }}
+        </button>
+      </div>
+      <div class="muted">
+        {{ t('有效期', 'Access until') }} ·
+        {{ session.expires_at ? dateTime(session.expires_at) : t('长期有效', 'No expiration') }}
+      </div>
+      <div v-if="session.last_login_at" class="muted">
+        {{ t('上次登录', 'Last sign-in') }} · {{ dateTime(session.last_login_at) }} {{ session.last_login_ip }}
+      </div>
       <p v-if="session.must_change_password || session.password_reminder_pending" class="hint">
-        <AlertCircle/>{{session.must_change_password ? t('继续前必须修改密码','Change your password before continuing') : t('管理员提醒你修改密码','An administrator requested a password change')}}
+        <AlertCircle />
+        {{
+          session.must_change_password
+            ? t('继续前必须修改密码', 'Change your password before continuing')
+            : t('管理员提醒你修改密码', 'An administrator requested a password change')
+        }}
       </p>
       <form class="stack" @submit.prevent="submit">
-        <label class="field">{{ t('当前密码','Current password') }}
-          <input required v-model="current" autocomplete="current-password" type="password" autofocus/>
+        <label class="field">
+          {{ t('当前密码', 'Current password') }}
+          <input required v-model="current" autocomplete="current-password" type="password" autofocus />
         </label>
         <template v-if="!revoking">
-          <label class="field">{{t('新密码','New password')}}<input required v-model="next" autocomplete="new-password" type="password"/></label>
-          <label class="field">{{t('确认新密码','Confirm new password')}}<input required v-model="confirm" autocomplete="new-password" type="password"/></label>
-          <p class="muted">{{t('保存后，其他设备将退出登录。','This will sign out other devices.')}}</p>
+          <label class="field">
+            {{ t('新密码', 'New password') }}
+            <input required v-model="next" autocomplete="new-password" type="password" />
+          </label>
+          <label class="field">
+            {{ t('确认新密码', 'Confirm new password') }}
+            <input required v-model="confirm" autocomplete="new-password" type="password" />
+          </label>
+          <p class="muted">{{ t('保存后，其他设备将退出登录。', 'This will sign out other devices.') }}</p>
         </template>
-        <p v-else>{{t('此账户在其他设备上的会话将立即结束。','All other sessions will end immediately.')}}</p>
+        <p v-else>
+          {{ t('此账户在其他设备上的会话将立即结束。', 'All other sessions will end immediately.') }}
+        </p>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <div class="actions">
-          <button type="button" v-if="!session.must_change_password" class="btn" :disabled="busy" @click="revoking=!revoking;error=''">
-            <MonitorX/>{{ revoking ? t('返回','Back') : t('退出其他设备','Sign out other devices') }}
+          <button
+            type="button"
+            v-if="!session.must_change_password"
+            class="btn"
+            :disabled="busy"
+            @click="
+              revoking = !revoking;
+              error = '';
+            "
+          >
+            <MonitorX />
+            {{ revoking ? t('返回', 'Back') : t('退出其他设备', 'Sign out other devices') }}
           </button>
-          <button class="btn primary" :disabled="busy">{{revoking?t('确认退出','Confirm sign out'):t('保存新密码','Update password')}}</button>
+          <button class="btn primary" :disabled="busy">
+            {{ revoking ? t('确认退出', 'Confirm sign out') : t('保存新密码', 'Update password') }}
+          </button>
         </div>
       </form>
     </div>
   </Dialog>
 </template>
 <style scoped>
-.identity,.hint{display:flex;align-items:center;gap:10px}.identity strong{overflow-wrap:anywhere}.identity button{margin-left:auto}.hint{color:var(--warning)}.actions{justify-content:flex-end}
+.identity,
+.hint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.identity strong {
+  overflow-wrap: anywhere;
+}
+.identity button {
+  margin-left: auto;
+}
+.hint {
+  color: var(--warning);
+}
+.actions {
+  justify-content: flex-end;
+}
 </style>

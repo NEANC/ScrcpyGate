@@ -1,136 +1,217 @@
-import { mount, flushPromises } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from '../../src/api'
-import Alas from '../../src/resources/Alas.vue'
-import AlasEditor from '../../src/resources/AlasEditor.vue'
+import { mount, flushPromises } from '@vue/test-utils';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../src/api';
+import Alas from '../../src/resources/Alas.vue';
+import AlasEditor from '../../src/resources/AlasEditor.vue';
 
-const { request } = vi.hoisted(() => ({ request: vi.fn() }))
-vi.mock('../../src/api', async importOriginal => ({ ...(await importOriginal<typeof import('../../src/api')>()), request }))
+const { request } = vi.hoisted(() => ({ request: vi.fn() }));
+vi.mock('../../src/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/api')>()),
+  request,
+}));
 
-const overview = {settings:{enabled:true,base_url:'http://alas:22267',workbench_alas_visible:true,password_set:true},status:{connection_state:'connected',config_statuses:[{config:'farm',status:'stopped',guard_enabled:false}]},users:[{username:'operator',role:'user',is_active:true}],devices:[{device_id:'phone',name:'Phone'}],assignments:[{username:'operator',config_name:'farm',device_id:'phone',can_run:true,can_edit:true,is_default:true}],bound_configs:['farm']}
+const overview = {
+  settings: { enabled: true, base_url: 'http://alas:22267', workbench_alas_visible: true, password_set: true },
+  status: {
+    connection_state: 'connected',
+    config_statuses: [{ config: 'farm', status: 'stopped', guard_enabled: false }],
+  },
+  users: [{ username: 'operator', role: 'user', is_active: true }],
+  devices: [{ device_id: 'phone', name: 'Phone' }],
+  assignments: [
+    {
+      username: 'operator',
+      config_name: 'farm',
+      device_id: 'phone',
+      can_run: true,
+      can_edit: true,
+      is_default: true,
+    },
+  ],
+  bound_configs: ['farm'],
+};
 
 describe('Alas', () => {
-  beforeEach(() => { request.mockReset() })
+  beforeEach(() => {
+    request.mockReset();
+  });
 
   it('keeps the full native WebUI proxy link and sends the selected config action', async () => {
-    request.mockImplementation((path:string,options?:{query?:Record<string,string>}) => path === '/api/admin/alas' && options?.query?.refresh === '1'
-      ? Promise.resolve(overview)
-      : Promise.resolve({status:{status:'stopped',guard_enabled:false}}))
-    const wrapper = mount(Alas)
-    await flushPromises()
-    expect(wrapper.get('a[href="/api/admin/alas/webui/"]').attributes('target')).toBe('_blank')
-    await wrapper.findAll('.tabs button')[1].trigger('click')
-    await flushPromises()
-    await wrapper.get('button[data-action="start"]').trigger('click')
-    await flushPromises()
-    expect(request).toHaveBeenCalledWith('/api/admin/alas/toggle',expect.objectContaining({method:'POST',body:expect.objectContaining({config_name:'farm',action:'start'})}))
-  })
+    request.mockImplementation((path: string, options?: { query?: Record<string, string> }) =>
+      path === '/api/admin/alas' && options?.query?.refresh === '1'
+        ? Promise.resolve(overview)
+        : Promise.resolve({ status: { status: 'stopped', guard_enabled: false } }),
+    );
+    const wrapper = mount(Alas);
+    await flushPromises();
+    expect(wrapper.get('a[href="/api/admin/alas/webui/"]').attributes('target')).toBe('_blank');
+    await wrapper.findAll('.tabs button')[1].trigger('click');
+    await flushPromises();
+    await wrapper.get('button[data-action="start"]').trigger('click');
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith(
+      '/api/admin/alas/toggle',
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.objectContaining({ config_name: 'farm', action: 'start' }),
+      }),
+    );
+  });
 
-  it('keeps existing hidden choices and never submits a failed menu lookup',async()=>{
-    request.mockImplementation((path:string)=>path.endsWith('/menu')?Promise.reject(new Error('offline')):overview)
-    const wrapper=mount(Alas)
-    await flushPromises()
-    await wrapper.findAll('button').find(b=>b.text().includes('隐藏菜单'))!.trigger('click')
-    await flushPromises()
-    const save=wrapper.get('dialog button.primary')
-    expect(save.attributes('disabled')).toBeDefined()
-    await save.trigger('click')
-    expect(request).not.toHaveBeenCalledWith('/api/admin/alas',expect.objectContaining({method:'PUT'}))
-    wrapper.unmount()
-  })
+  it('keeps existing hidden choices and never submits a failed menu lookup', async () => {
+    request.mockImplementation((path: string) =>
+      path.endsWith('/menu') ? Promise.reject(new Error('offline')) : overview,
+    );
+    const wrapper = mount(Alas);
+    await flushPromises();
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('隐藏菜单'))!
+      .trigger('click');
+    await flushPromises();
+    const save = wrapper.get('dialog button.primary');
+    expect(save.attributes('disabled')).toBeDefined();
+    await save.trigger('click');
+    expect(request).not.toHaveBeenCalledWith('/api/admin/alas', expect.objectContaining({ method: 'PUT' }));
+    wrapper.unmount();
+  });
 
-  it('preserves hidden entries absent from a particular configuration',async()=>{
-    const data={...overview,settings:{...overview.settings,hidden_tasks:['Other'],hidden_webui_menus:['Update']}}
-    request.mockImplementation((path:string)=>path.endsWith('/menu')?
-      {items:[{id:'Update',label:'Update'}],user_tasks:[{id:'Daily',label:'Daily'}]}:data)
-    const wrapper=mount(Alas)
-    await flushPromises()
-    await wrapper.findAll('button').find(b=>b.text().includes('隐藏菜单'))!.trigger('click')
-    await flushPromises()
-    const inputs=wrapper.findAll('dialog input[type=checkbox]')
-    await inputs[0].setValue(true)
-    await inputs[1].setValue(false)
-    await wrapper.get('dialog button.primary').trigger('click')
-    expect(request).toHaveBeenCalledWith('/api/admin/alas',{method:'PUT',body:{hidden_tasks:['Other','Daily'],hidden_webui_menus:[]}})
-    await flushPromises()
-    expect(request.mock.calls.filter(([path])=>path==='/api/admin/alas')).toHaveLength(2)
-    wrapper.unmount()
-  })
+  it('preserves hidden entries absent from a particular configuration', async () => {
+    const data = {
+      ...overview,
+      settings: { ...overview.settings, hidden_tasks: ['Other'], hidden_webui_menus: ['Update'] },
+    };
+    request.mockImplementation((path: string) =>
+      path.endsWith('/menu')
+        ? { items: [{ id: 'Update', label: 'Update' }], user_tasks: [{ id: 'Daily', label: 'Daily' }] }
+        : data,
+    );
+    const wrapper = mount(Alas);
+    await flushPromises();
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text().includes('隐藏菜单'))!
+      .trigger('click');
+    await flushPromises();
+    const inputs = wrapper.findAll('dialog input[type=checkbox]');
+    await inputs[0].setValue(true);
+    await inputs[1].setValue(false);
+    await wrapper.get('dialog button.primary').trigger('click');
+    expect(request).toHaveBeenCalledWith('/api/admin/alas', {
+      method: 'PUT',
+      body: { hidden_tasks: ['Other', 'Daily'], hidden_webui_menus: [] },
+    });
+    await flushPromises();
+    expect(request.mock.calls.filter(([path]) => path === '/api/admin/alas')).toHaveLength(2);
+    wrapper.unmount();
+  });
 
   it('refreshes an unknown status before starting and stops when it remains unavailable', async () => {
-    const fresh = {...overview,status:{...overview.status,config_statuses:[]}}
-    request.mockImplementation((path:string,options?:{query?:Record<string,string>}) => {
-      if (path === '/api/admin/alas' && !options?.query?.config) return Promise.resolve(fresh)
-      if (path === '/api/admin/alas' && options?.query?.config === 'farm') return Promise.resolve({status:{config:'farm',status:'unknown'}})
-      return Promise.resolve({})
-    })
-    const wrapper = mount(Alas)
-    await flushPromises()
-    await wrapper.findAll('.tabs button')[1].trigger('click')
-    await flushPromises()
-    await wrapper.get('button[data-action="start"]').trigger('click')
-    await flushPromises()
-    expect(request).toHaveBeenCalledWith('/api/admin/alas',expect.objectContaining({query:{config:'farm',refresh:'1'}}))
-    expect(request).not.toHaveBeenCalledWith('/api/admin/alas/toggle',expect.anything())
-  })
+    const fresh = { ...overview, status: { ...overview.status, config_statuses: [] } };
+    request.mockImplementation((path: string, options?: { query?: Record<string, string> }) => {
+      if (path === '/api/admin/alas' && !options?.query?.config) return Promise.resolve(fresh);
+      if (path === '/api/admin/alas' && options?.query?.config === 'farm')
+        return Promise.resolve({ status: { config: 'farm', status: 'unknown' } });
+      return Promise.resolve({});
+    });
+    const wrapper = mount(Alas);
+    await flushPromises();
+    await wrapper.findAll('.tabs button')[1].trigger('click');
+    await flushPromises();
+    await wrapper.get('button[data-action="start"]').trigger('click');
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith(
+      '/api/admin/alas',
+      expect.objectContaining({ query: { config: 'farm', refresh: '1' } }),
+    );
+    expect(request).not.toHaveBeenCalledWith('/api/admin/alas/toggle', expect.anything());
+  });
 
-  it('does not apply a delayed preflight or its action to the next config', async()=>{
-    const data={...overview,bound_configs:['farm','other'],status:{...overview.status,config_statuses:[
-      {config:'farm',status:'unknown'},{config:'other',status:'stopped',task:'other-task'}]}}
-    let finish!:(data:unknown)=>void
-    request.mockImplementation((path:string,options?:{query?:{config?:string}})=>{
-      if(options?.query?.config==='farm')return new Promise(resolve=>{finish=resolve})
-      if(options?.query?.config==='other')return {status:{config:'other',status:'stopped',task:'other-task'}}
-      if(path==='/api/admin/alas')return data
-      return {ok:true}
-    })
-    const wrapper=mount(Alas)
-    await flushPromises()
-    await wrapper.findAll('.tabs button')[1].trigger('click')
-    await wrapper.get('button[data-action=start]').trigger('click')
-    await wrapper.findAll('.list button').find(b=>b.text().includes('other'))!.trigger('click')
-    await flushPromises()
-    finish({status:{config:'farm',status:'stopped',task:'old-task'}})
-    await flushPromises()
-    expect(wrapper.text()).toContain('other-task')
-    expect(request).not.toHaveBeenCalledWith('/api/admin/alas/toggle',expect.anything())
-    wrapper.unmount()
-  })
+  it('does not apply a delayed preflight or its action to the next config', async () => {
+    const data = {
+      ...overview,
+      bound_configs: ['farm', 'other'],
+      status: {
+        ...overview.status,
+        config_statuses: [
+          { config: 'farm', status: 'unknown' },
+          { config: 'other', status: 'stopped', task: 'other-task' },
+        ],
+      },
+    };
+    let finish!: (data: unknown) => void;
+    request.mockImplementation((path: string, options?: { query?: { config?: string } }) => {
+      if (options?.query?.config === 'farm')
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      if (options?.query?.config === 'other')
+        return { status: { config: 'other', status: 'stopped', task: 'other-task' } };
+      if (path === '/api/admin/alas') return data;
+      return { ok: true };
+    });
+    const wrapper = mount(Alas);
+    await flushPromises();
+    await wrapper.findAll('.tabs button')[1].trigger('click');
+    await wrapper.get('button[data-action=start]').trigger('click');
+    await wrapper
+      .findAll('.list button')
+      .find((b) => b.text().includes('other'))!
+      .trigger('click');
+    await flushPromises();
+    finish({ status: { config: 'farm', status: 'stopped', task: 'old-task' } });
+    await flushPromises();
+    expect(wrapper.text()).toContain('other-task');
+    expect(request).not.toHaveBeenCalledWith('/api/admin/alas/toggle', expect.anything());
+    wrapper.unmount();
+  });
 
   it('retries a binding move only after the conflict dialog is confirmed', async () => {
-    const confirm = vi.spyOn(window,'confirm').mockReturnValue(true)
-    request.mockImplementation((path:string,options?:{method?:string}) => {
-      if (path === '/api/admin/alas' && !options?.method) return Promise.resolve(overview)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    request.mockImplementation((path: string, options?: { method?: string }) => {
+      if (path === '/api/admin/alas' && !options?.method) return Promise.resolve(overview);
       if (path === '/api/admin/alas/permissions') {
-        const body = (options as unknown as {body:Record<string,unknown>}).body
-        if (!body.confirm_move) throw new ApiError(409,'HTTP_ERROR',{detail:{code:'alas_binding_move_confirm'}})
+        const body = (options as unknown as { body: Record<string, unknown> }).body;
+        if (!body.confirm_move)
+          throw new ApiError(409, 'HTTP_ERROR', { detail: { code: 'alas_binding_move_confirm' } });
       }
-      return Promise.resolve({})
-    })
-    const wrapper = mount(Alas)
-    await flushPromises()
-    await wrapper.findAll('button').find(button => button.text().includes('新增关联'))!.trigger('click')
-    await flushPromises()
-    const bindingDialog = wrapper.findAll('dialog').find(dialog => dialog.text().includes('配置关联'))!
-    await bindingDialog.get('button.primary').trigger('click')
-    await flushPromises()
-    const writes = request.mock.calls.filter(([path]) => path === '/api/admin/alas/permissions')
-    expect(writes).toHaveLength(2)
-    expect(writes[0][1]).toEqual(expect.objectContaining({body:expect.objectContaining({confirm_move:false})}))
-    expect(writes[1][1]).toEqual(expect.objectContaining({body:expect.objectContaining({confirm_move:true})}))
-    expect(confirm).toHaveBeenCalledOnce()
-    confirm.mockRestore()
-  })
+      return Promise.resolve({});
+    });
+    const wrapper = mount(Alas);
+    await flushPromises();
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text().includes('新增关联'))!
+      .trigger('click');
+    await flushPromises();
+    const bindingDialog = wrapper.findAll('dialog').find((dialog) => dialog.text().includes('配置关联'))!;
+    await bindingDialog.get('button.primary').trigger('click');
+    await flushPromises();
+    const writes = request.mock.calls.filter(([path]) => path === '/api/admin/alas/permissions');
+    expect(writes).toHaveLength(2);
+    expect(writes[0][1]).toEqual(expect.objectContaining({ body: expect.objectContaining({ confirm_move: false }) }));
+    expect(writes[1][1]).toEqual(expect.objectContaining({ body: expect.objectContaining({ confirm_move: true }) }));
+    expect(confirm).toHaveBeenCalledOnce();
+    confirm.mockRestore();
+  });
 
   it('clears native fields when the selected instance loses authorization', async () => {
-    request.mockResolvedValueOnce({config:'farm',task:'General',tasks:[],fields:[{name:'name',title:'Name',type:'text',value:'secret'}],status:'stopped',revision:'rev',can_edit:true})
-    request.mockRejectedValueOnce(new ApiError(403,'HTTP_ERROR'))
-    const wrapper = mount(AlasEditor,{props:{config:'farm'}})
-    await flushPromises()
-    expect(wrapper.get('input').element).toBeTruthy()
-    await wrapper.get('button').trigger('click')
-    await flushPromises()
-    expect(wrapper.find('input').exists()).toBe(false)
-    expect(wrapper.get('[role="alert"]').text()).toContain('没有访问权限')
-  })
-})
+    request.mockResolvedValueOnce({
+      config: 'farm',
+      task: 'General',
+      tasks: [],
+      fields: [{ name: 'name', title: 'Name', type: 'text', value: 'secret' }],
+      status: 'stopped',
+      revision: 'rev',
+      can_edit: true,
+    });
+    request.mockRejectedValueOnce(new ApiError(403, 'HTTP_ERROR'));
+    const wrapper = mount(AlasEditor, { props: { config: 'farm' } });
+    await flushPromises();
+    expect(wrapper.get('input').element).toBeTruthy();
+    await wrapper.get('button').trigger('click');
+    await flushPromises();
+    expect(wrapper.find('input').exists()).toBe(false);
+    expect(wrapper.get('[role="alert"]').text()).toContain('没有访问权限');
+  });
+});

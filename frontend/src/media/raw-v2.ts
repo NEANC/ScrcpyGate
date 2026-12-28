@@ -14,7 +14,10 @@ const HEADER_LENGTH = 32;
 const MAX_PACKET_BYTES = 25_165_824;
 const ACCESS_UNIT_DELIMITER = Uint8Array.of(0, 0, 1, 9, 240);
 const startupTimers = new WeakMap<JMuxerPlayer, number>();
-const clocks = new WeakMap<JMuxerPlayer, { time: number; generation: number; sequence: number; carry: number; average?: number }>();
+const clocks = new WeakMap<
+  JMuxerPlayer,
+  { time: number; generation: number; sequence: number; carry: number; average?: number }
+>();
 const drains = new WeakMap<JMuxerPlayer, { buffer: SourceBuffer; listener: EventListener; source: MediaSource }>();
 
 /** 解析并验证服务端 Raw v2 完整访问单元。 */
@@ -63,9 +66,16 @@ export class RawStartupQueue {
       }
       const previous = this.frames.at(-1);
       this.bytes += packet.payload.byteLength;
-      if (this.bytes > 4_194_304 || this.frames.length >= 24 || performance.now() - this.startedAt > 350 ||
-          (!packet.keyframe && (!previous || packet.discontinuity || previous.configGeneration !== packet.configGeneration ||
-            ((previous.sequence + 1) >>> 0) !== packet.sequence))) {
+      if (
+        this.bytes > 4_194_304 ||
+        this.frames.length >= 24 ||
+        performance.now() - this.startedAt > 350 ||
+        (!packet.keyframe &&
+          (!previous ||
+            packet.discontinuity ||
+            previous.configGeneration !== packet.configGeneration ||
+            (previous.sequence + 1) >>> 0 !== packet.sequence))
+      ) {
         this.clear();
         return;
       }
@@ -128,10 +138,22 @@ function sampleDuration(player: JMuxerPlayer, packet: RawPacket): number {
   const fallback = player.frameDuration || 33;
   if (player.useServerCadence === false) return fallback;
   const previous = clocks.get(player);
-  const current = { time: packet.publishedMs, generation: packet.configGeneration, sequence: packet.sequence, carry: 0 };
+  const current = {
+    time: packet.publishedMs,
+    generation: packet.configGeneration,
+    sequence: packet.sequence,
+    carry: 0,
+  };
   clocks.set(player, current);
-  if (!previous || !previous.time || !current.time || packet.discontinuity || previous.generation !== current.generation ||
-      ((previous.sequence + 1) >>> 0) !== current.sequence) return fallback;
+  if (
+    !previous ||
+    !previous.time ||
+    !current.time ||
+    packet.discontinuity ||
+    previous.generation !== current.generation ||
+    (previous.sequence + 1) >>> 0 !== current.sequence
+  )
+    return fallback;
   const gap = current.time - previous.time;
   if (gap < 0 || gap > Math.max(150, fallback * 2)) return fallback;
   const target = gap + previous.carry;

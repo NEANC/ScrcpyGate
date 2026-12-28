@@ -3,13 +3,15 @@ import { createViewer, setTargets, type Viewer } from '../../src/media';
 import { isNewerSequence, parseRawPacket, RawStartupQueue, type JMuxerPlayer } from '../../src/media/raw-v2';
 
 const { muxerFeed } = vi.hoisted(() => ({ muxerFeed: vi.fn() }));
-vi.mock('jmuxer', () => ({ default: class {
-  mseReady = true;
-  frameDuration = 33;
-  feed = muxerFeed;
-  destroy = vi.fn();
-  constructor(_options: unknown) {}
-} }));
+vi.mock('jmuxer', () => ({
+  default: class {
+    mseReady = true;
+    frameDuration = 33;
+    feed = muxerFeed;
+    destroy = vi.fn();
+    constructor(_options: unknown) {}
+  },
+}));
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -20,10 +22,22 @@ class FakeSocket extends EventTarget {
   onclose: ((event: CloseEvent) => void) | null = null;
   onerror: ((event: Event) => void) | null = null;
   onmessage: ((event: MessageEvent) => void) | null = null;
-  constructor(readonly url: string) { super(); sockets.push(this); }
-  send(data: string | ArrayBuffer): void { this.sent.push(data); }
-  close(): void { this.readyState = 3; this.onclose?.(new CloseEvent('close')); }
-  open(): void { this.readyState = 1; this.onopen?.(new Event('open')); this.dispatchEvent(new Event('open')); }
+  constructor(readonly url: string) {
+    super();
+    sockets.push(this);
+  }
+  send(data: string | ArrayBuffer): void {
+    this.sent.push(data);
+  }
+  close(): void {
+    this.readyState = 3;
+    this.onclose?.(new CloseEvent('close'));
+  }
+  open(): void {
+    this.readyState = 1;
+    this.onopen?.(new Event('open'));
+    this.dispatchEvent(new Event('open'));
+  }
   message(data: string | ArrayBuffer): void {
     const event = new MessageEvent('message', { data });
     this.onmessage?.(event);
@@ -51,18 +65,42 @@ function packet(sequence: number, keyframe = true): ArrayBuffer {
   return bytes;
 }
 
-function setup(): { video: HTMLVideoElement; viewer: Viewer; state: ReturnType<typeof vi.fn>; control: ReturnType<typeof vi.fn>; frame: ReturnType<typeof vi.fn> } {
+function setup(): {
+  video: HTMLVideoElement;
+  viewer: Viewer;
+  state: ReturnType<typeof vi.fn>;
+  control: ReturnType<typeof vi.fn>;
+  frame: ReturnType<typeof vi.fn>;
+} {
   const video = document.createElement('video');
   Object.defineProperties(video, {
     videoWidth: { value: 720, configurable: true },
     videoHeight: { value: 1280, configurable: true },
     readyState: { value: 2, configurable: true },
   });
-  video.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 720, bottom: 1280, width: 720, height: 1280, toJSON() {} });
+  video.getBoundingClientRect = () => ({
+    x: 0,
+    y: 0,
+    left: 0,
+    top: 0,
+    right: 720,
+    bottom: 1280,
+    width: 720,
+    height: 1280,
+    toJSON() {},
+  });
   video.load = vi.fn();
   video.setPointerCapture = vi.fn();
-  const state = vi.fn(), control = vi.fn(), frame = vi.fn();
-  const viewer = createViewer(video, { deviceId: 'test-device', onState: state, onControl: control, onNotice: vi.fn(), onFrame: frame });
+  const state = vi.fn(),
+    control = vi.fn(),
+    frame = vi.fn();
+  const viewer = createViewer(video, {
+    deviceId: 'test-device',
+    onState: state,
+    onControl: control,
+    onNotice: vi.fn(),
+    onFrame: frame,
+  });
   return { video, viewer, state, control, frame };
 }
 
@@ -86,7 +124,7 @@ describe('Raw v2 video', () => {
   it('keeps a decodable keyframe chain and discards a sequence gap', () => {
     const queue = new RawStartupQueue();
     const frames: number[] = [];
-    const player: JMuxerPlayer = { mseReady: false, feed: input => frames.push(input.video[3]), destroy: vi.fn() };
+    const player: JMuxerPlayer = { mseReady: false, feed: (input) => frames.push(input.video[3]), destroy: vi.fn() };
     const video = document.createElement('video');
     queue.feed(player, video, parseRawPacket(packet(1)));
     queue.feed(player, video, parseRawPacket(packet(3, false)));
@@ -95,83 +133,105 @@ describe('Raw v2 video', () => {
     expect(frames).toEqual([]);
   });
 
-  it('keeps only the newest contiguous startup chain and restores source cadence',()=>{
-    const queue=new RawStartupQueue()
-    const frames:number[]=[]
-    const player:JMuxerPlayer={mseReady:false,feed:f=>frames.push(f.duration),destroy:vi.fn()}
-    const video=document.createElement('video')
-    queue.feed(player,video,parseRawPacket(packet(1)))
-    queue.feed(player,video,parseRawPacket(packet(2,false)))
-    queue.feed(player,video,parseRawPacket(packet(3)))
-    const next=parseRawPacket(packet(4,false))
-    queue.feed(player,video,{...next,publishedMs:next.publishedMs+12})
-    player.mseReady=true
-    expect(queue.flush(player,video)).toBe(true)
-    expect(frames).toEqual([33,45])
-    expect(queue.flush(player,video)).toBe(false)
-    queue.clear(player)
-  })
+  it('keeps only the newest contiguous startup chain and restores source cadence', () => {
+    const queue = new RawStartupQueue();
+    const frames: number[] = [];
+    const player: JMuxerPlayer = { mseReady: false, feed: (f) => frames.push(f.duration), destroy: vi.fn() };
+    const video = document.createElement('video');
+    queue.feed(player, video, parseRawPacket(packet(1)));
+    queue.feed(player, video, parseRawPacket(packet(2, false)));
+    queue.feed(player, video, parseRawPacket(packet(3)));
+    const next = parseRawPacket(packet(4, false));
+    queue.feed(player, video, { ...next, publishedMs: next.publishedMs + 12 });
+    player.mseReady = true;
+    expect(queue.flush(player, video)).toBe(true);
+    expect(frames).toEqual([33, 45]);
+    expect(queue.flush(player, video)).toBe(false);
+    queue.clear(player);
+  });
 
-  it('drops expired and oversized startup queues and cancels pending IDR retries on disposal',()=>{
-    vi.useFakeTimers()
+  it('drops expired and oversized startup queues and cancels pending IDR retries on disposal', () => {
+    vi.useFakeTimers();
     try {
-      const queue=new RawStartupQueue()
-      const player:JMuxerPlayer={mseReady:false,feed:vi.fn(),destroy:vi.fn()}
-      const video=document.createElement('video')
-      const frame=parseRawPacket(packet(1))
-      queue.feed(player,video,frame)
-      vi.advanceTimersByTime(351)
-      player.mseReady=true
-      expect(queue.flush(player,video)).toBe(false)
-      player.mseReady=false
-      queue.feed(player,video,{...frame,payload:new Uint8Array(4194305)})
-      player.mseReady=true
-      expect(queue.flush(player,video)).toBe(false)
-      queue.feed(player,video,frame)
-      queue.clear(player)
-      vi.advanceTimersByTime(500)
-      expect(player.feed).toHaveBeenCalledOnce()
-    }finally{vi.useRealTimers()}
-  })
+      const queue = new RawStartupQueue();
+      const player: JMuxerPlayer = { mseReady: false, feed: vi.fn(), destroy: vi.fn() };
+      const video = document.createElement('video');
+      const frame = parseRawPacket(packet(1));
+      queue.feed(player, video, frame);
+      vi.advanceTimersByTime(351);
+      player.mseReady = true;
+      expect(queue.flush(player, video)).toBe(false);
+      player.mseReady = false;
+      queue.feed(player, video, { ...frame, payload: new Uint8Array(4194305) });
+      player.mseReady = true;
+      expect(queue.flush(player, video)).toBe(false);
+      queue.feed(player, video, frame);
+      queue.clear(player);
+      vi.advanceTimersByTime(500);
+      expect(player.feed).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('Viewer lifecycle and input', () => {
-  it('makes a single reservation for a repeated grid start and reports measured video RTT',async()=>{
+  it('makes a single reservation for a repeated grid start and reports measured video RTT', async () => {
     vi.useFakeTimers();
-    vi.stubGlobal('WebSocket',FakeSocket);
-    const fetcher=vi.fn(async(_url:string,_params:RequestInit)=>Response.json({ok:true,viewer_token:'one'}));
-    vi.stubGlobal('fetch',fetcher);
-    const {video}=setup();
-    const stats=vi.fn();
-    const viewer=createViewer(video,{grid:true,fps:5,deviceId:'dev-1',onStats:stats,onState:vi.fn(),onControl:vi.fn(),onNotice:vi.fn()});
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const fetcher = vi.fn(async (_url: string, _params: RequestInit) =>
+      Response.json({ ok: true, viewer_token: 'one' }),
+    );
+    vi.stubGlobal('fetch', fetcher);
+    const { video } = setup();
+    const stats = vi.fn();
+    const viewer = createViewer(video, {
+      grid: true,
+      fps: 5,
+      deviceId: 'dev-1',
+      onStats: stats,
+      onState: vi.fn(),
+      onControl: vi.fn(),
+      onNotice: vi.fn(),
+    });
     try {
-      await Promise.all([viewer.start(),viewer.start()]);
+      await Promise.all([viewer.start(), viewer.start()]);
       await viewer.start();
       expect(fetcher).toHaveBeenCalledTimes(1);
-      expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toEqual({profile:'grid',max_fps:5});
-      const socket=sockets[0];
+      expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toEqual({ profile: 'grid', max_fps: 5 });
+      const socket = sockets[0];
       socket.open();
-      socket.message(JSON.stringify({type:'hello',client_id:'a',video_transport:'raw-v2',rtc:true}));
+      socket.message(JSON.stringify({ type: 'hello', client_id: 'a', video_transport: 'raw-v2', rtc: true }));
       socket.message(packet(1));
       expect(viewer.clientId).toBe('a');
       expect(socket.url).toContain('view=grid');
       await vi.advanceTimersByTimeAsync(1100);
-      const ping=socket.sent.map(x=>JSON.parse(String(x))).find(x=>x.type==='video_ping');
+      const ping = socket.sent.map((x) => JSON.parse(String(x))).find((x) => x.type === 'video_ping');
       expect(ping.token).toBeGreaterThan(0);
-      socket.message(JSON.stringify({type:'video_pong',token:ping.token}));
-      expect(stats).toHaveBeenCalledWith(expect.objectContaining({rttMs:expect.any(Number)}));
-    } finally {viewer.destroy();vi.useRealTimers()}
+      socket.message(JSON.stringify({ type: 'video_pong', token: ping.token }));
+      expect(stats).toHaveBeenCalledWith(expect.objectContaining({ rttMs: expect.any(Number) }));
+    } finally {
+      viewer.destroy();
+      vi.useRealTimers();
+    }
   });
 
-  it('stops a late reservation without reviving a stopped viewer',async()=>{
-    vi.stubGlobal('WebSocket',FakeSocket);
-    let ready!:(value:Response)=>void;
-    const fetcher=vi.fn().mockReturnValueOnce(new Promise<Response>(resolve=>{ready=resolve})).mockResolvedValueOnce(Response.json({ok:true}));
-    vi.stubGlobal('fetch',fetcher);
-    const {viewer,state}=setup();
-    const start=viewer.start();
+  it('stops a late reservation without reviving a stopped viewer', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    let ready!: (value: Response) => void;
+    const fetcher = vi
+      .fn()
+      .mockReturnValueOnce(
+        new Promise<Response>((resolve) => {
+          ready = resolve;
+        }),
+      )
+      .mockResolvedValueOnce(Response.json({ ok: true }));
+    vi.stubGlobal('fetch', fetcher);
+    const { viewer, state } = setup();
+    const start = viewer.start();
     await viewer.stop();
-    ready(Response.json({ok:true,viewer_token:'late'}));
+    ready(Response.json({ ok: true, viewer_token: 'late' }));
     await start;
     expect(sockets).toHaveLength(0);
     expect(state.mock.calls.at(-1)?.[0]).toBe('idle');
@@ -181,11 +241,12 @@ describe('Viewer lifecycle and input', () => {
 
   it('coalesces a pending acquire and releases it even before the socket has opened', async () => {
     vi.stubGlobal('WebSocket', FakeSocket);
-    const {viewer}=setup();
-    const a=viewer.acquire(), b=viewer.acquire();
+    const { viewer } = setup();
+    const a = viewer.acquire(),
+      b = viewer.acquire();
     expect(sockets).toHaveLength(1);
     viewer.destroy();
-    expect(await Promise.all([a,b])).toEqual([false,false]);
+    expect(await Promise.all([a, b])).toEqual([false, false]);
     expect(viewer.owned).toBe(false);
     expect(await viewer.acquire()).toBe(false);
   });
@@ -193,46 +254,49 @@ describe('Viewer lifecycle and input', () => {
   it('binds the viewer ID, acknowledges rate probes and never retries a server stop', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('WebSocket', FakeSocket);
-    const fetcher=vi.fn(async () => Response.json({ok:true, viewer_token:'temporary'}));
-    vi.stubGlobal('fetch',fetcher);
-    const {viewer,state}=setup();
+    const fetcher = vi.fn(async () => Response.json({ ok: true, viewer_token: 'temporary' }));
+    vi.stubGlobal('fetch', fetcher);
+    const { viewer, state } = setup();
     try {
       await viewer.start();
-      const stream=sockets[0];
+      const stream = sockets[0];
       stream.open();
-      stream.message(JSON.stringify({type:'hello',client_id:'v1',video_transport:'raw-v2'}));
-      stream.message(JSON.stringify({type:'rate_probe',token:'probe'}));
-      expect(stream.sent.some(x=>typeof x==='string'&&JSON.parse(x).type==='rate_ack')).toBe(true);
-      const acquiring=viewer.acquire();
-      const lease=sockets[1];
+      stream.message(JSON.stringify({ type: 'hello', client_id: 'v1', video_transport: 'raw-v2' }));
+      stream.message(JSON.stringify({ type: 'rate_probe', token: 'probe' }));
+      expect(stream.sent.some((x) => typeof x === 'string' && JSON.parse(x).type === 'rate_ack')).toBe(true);
+      const acquiring = viewer.acquire();
+      const lease = sockets[1];
       lease.open();
       await Promise.resolve();
-      expect(lease.sent).toContain(JSON.stringify({type:'bind_viewer',id:'v1'}));
-      lease.message(JSON.stringify({type:'control_lock',ok:true}));
+      expect(lease.sent).toContain(JSON.stringify({ type: 'bind_viewer', id: 'v1' }));
+      lease.message(JSON.stringify({ type: 'control_lock', ok: true }));
       expect(await acquiring).toBe(true);
-      stream.onclose!(new CloseEvent('close',{code:4412,reason:'viewer ended'}));
+      stream.onclose!(new CloseEvent('close', { code: 4412, reason: 'viewer ended' }));
       await vi.advanceTimersByTimeAsync(35000);
       expect(viewer.owned).toBe(false);
       expect(lease.readyState).toBe(3);
       expect(state.mock.calls.at(-1)?.[0]).toBe('idle');
       expect(fetcher).toHaveBeenCalledTimes(1);
-    } finally {viewer.destroy();vi.useRealTimers()}
+    } finally {
+      viewer.destroy();
+      vi.useRealTimers();
+    }
   });
 
-  it('drops the previous lease callback instead of overriding a new grant',async()=>{
+  it('drops the previous lease callback instead of overriding a new grant', async () => {
     vi.stubGlobal('WebSocket', FakeSocket);
-    const {viewer}=setup();
-    const first=viewer.acquire();
+    const { viewer } = setup();
+    const first = viewer.acquire();
     sockets[0].open();
     await Promise.resolve();
-    sockets[0].message(JSON.stringify({type:'control_lock',ok:true}));
+    sockets[0].message(JSON.stringify({ type: 'control_lock', ok: true }));
     await first;
-    const late=sockets[0].onclose;
+    const late = sockets[0].onclose;
     viewer.release();
-    const second=viewer.acquire();
+    const second = viewer.acquire();
     sockets[1].open();
     await Promise.resolve();
-    sockets[1].message(JSON.stringify({type:'control_lock',ok:true}));
+    sockets[1].message(JSON.stringify({ type: 'control_lock', ok: true }));
     expect(await second).toBe(true);
     late?.(new CloseEvent('close'));
     expect(viewer.owned).toBe(true);
@@ -242,7 +306,12 @@ describe('Viewer lifecycle and input', () => {
   it('starts playback, reports the first frame, and rejects stale frames', async () => {
     vi.stubGlobal('WebSocket', FakeSocket);
     muxerFeed.mockReset();
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ ok: true, viewer_token: 'one-use' }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ ok: true, viewer_token: 'one-use' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
     const { viewer, state, frame } = setup();
     await viewer.start();
     const videoSocket = sockets[0];
@@ -282,10 +351,10 @@ describe('Viewer lifecycle and input', () => {
     viewer.text('中文');
     const textPacket = socket.sent.filter((entry): entry is ArrayBuffer => entry instanceof ArrayBuffer).at(-1)!;
     expect(new DataView(textPacket).getUint8(0)).toBe(9);
-    viewer.text('a'.repeat(4095)+'中');
-    const chunks=socket.sent.filter((entry): entry is ArrayBuffer => entry instanceof ArrayBuffer).slice(-2);
-    expect(chunks.map(entry=>entry.byteLength)).toEqual([4109,17]);
-    expect(chunks.map(entry=>new DataView(entry).getUint8(0))).toEqual([9,9]);
+    viewer.text('a'.repeat(4095) + '中');
+    const chunks = socket.sent.filter((entry): entry is ArrayBuffer => entry instanceof ArrayBuffer).slice(-2);
+    expect(chunks.map((entry) => entry.byteLength)).toEqual([4109, 17]);
+    expect(chunks.map((entry) => new DataView(entry).getUint8(0))).toEqual([9, 9]);
     viewer.release();
     expect(document.querySelector('textarea')).toBeNull();
     expect(control).toHaveBeenLastCalledWith(false, undefined);
@@ -297,13 +366,14 @@ describe('Viewer lifecycle and input', () => {
     const { video, viewer, control } = setup();
     const pending = viewer.acquire(false, true);
     const socket = sockets[0];
-    socket.open(); await Promise.resolve();
+    socket.open();
+    await Promise.resolve();
     socket.message(JSON.stringify({ type: 'control_lock', ok: false, owner: 'operator' }));
     expect(await pending).toBe(false);
     const down = new Event('pointerdown', { cancelable: true });
     Object.assign(down, { pointerId: 4, clientX: 360, clientY: 640 });
     video.dispatchEvent(down);
-    expect(socket.sent.filter(value => value instanceof ArrayBuffer)).toHaveLength(0);
+    expect(socket.sent.filter((value) => value instanceof ArrayBuffer)).toHaveLength(0);
     expect(control).toHaveBeenCalledWith(false, 'operator');
     viewer.destroy();
   });
@@ -315,24 +385,33 @@ describe('Viewer lifecycle and input', () => {
     Object.defineProperty(target.video, 'videoWidth', { value: 360, configurable: true });
     Object.defineProperty(target.video, 'videoHeight', { value: 640, configurable: true });
     const targetAcquire = target.viewer.acquire();
-    sockets[0].open(); await Promise.resolve(); sockets[0].message(JSON.stringify({ type: 'control_lock', ok: true }));
+    sockets[0].open();
+    await Promise.resolve();
+    sockets[0].message(JSON.stringify({ type: 'control_lock', ok: true }));
     await targetAcquire;
     const sourceAcquire = source.viewer.acquire();
-    sockets[1].open(); await Promise.resolve(); sockets[1].message(JSON.stringify({ type: 'control_lock', ok: true }));
+    sockets[1].open();
+    await Promise.resolve();
+    sockets[1].message(JSON.stringify({ type: 'control_lock', ok: true }));
     await sourceAcquire;
     setTargets(() => [source.viewer, target.viewer]);
     const packet = new ArrayBuffer(32);
     const view = new DataView(packet);
-    view.setUint8(0, 2); view.setUint8(1, 0); view.setInt32(10, 719); view.setInt32(14, 1279);
-    view.setUint16(18, 720); view.setUint16(20, 1280);
+    view.setUint8(0, 2);
+    view.setUint8(1, 0);
+    view.setInt32(10, 719);
+    view.setInt32(14, 1279);
+    view.setUint16(18, 720);
+    view.setUint16(20, 1280);
     source.viewer.send(packet);
-    const targetData = sockets[0].sent.find(value => value instanceof ArrayBuffer) as ArrayBuffer;
+    const targetData = sockets[0].sent.find((value) => value instanceof ArrayBuffer) as ArrayBuffer;
     expect(new DataView(targetData).getInt32(10)).toBe(359);
     expect(new DataView(targetData).getInt32(14)).toBe(639);
-    const count=sockets[0].sent.length;
-    setTargets(()=>[target.viewer]);
+    const count = sockets[0].sent.length;
+    setTargets(() => [target.viewer]);
     source.viewer.key(3);
     expect(sockets[0].sent).toHaveLength(count);
-    source.viewer.destroy(); target.viewer.destroy();
+    source.viewer.destroy();
+    target.viewer.destroy();
   });
 });

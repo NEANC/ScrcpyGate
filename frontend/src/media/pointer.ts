@@ -5,8 +5,13 @@ const MOUSE_POINTER_ID = -2;
 const MAX_DIMENSION = 0xffff;
 const SCROLL_MODE_TTL = 1500;
 
-interface Point { x: number; y: number }
-interface PointerState extends Point { kind: 'touch' | 'left' }
+interface Point {
+  x: number;
+  y: number;
+}
+interface PointerState extends Point {
+  kind: 'touch' | 'left';
+}
 interface WheelDrag extends Point {
   axis: 'x' | 'y';
   direction: number;
@@ -39,20 +44,15 @@ export function remapInput(data: ArrayBuffer, target: HTMLVideoElement): ArrayBu
   const output = new DataView(copy);
   const x = Math.max(0, Math.min(sourceWidth - 1, view.getInt32(xOffset)));
   const y = Math.max(0, Math.min(sourceHeight - 1, view.getInt32(yOffset)));
-  output.setInt32(xOffset, Math.round(x * (width - 1) / Math.max(1, sourceWidth - 1)));
-  output.setInt32(yOffset, Math.round(y * (height - 1) / Math.max(1, sourceHeight - 1)));
+  output.setInt32(xOffset, Math.round((x * (width - 1)) / Math.max(1, sourceWidth - 1)));
+  output.setInt32(yOffset, Math.round((y * (height - 1)) / Math.max(1, sourceHeight - 1)));
   output.setUint16(widthOffset, width);
   output.setUint16(heightOffset, height);
   return copy;
 }
 
 /** 将当前授权 Viewer 的指针、鼠标和滚轮事件绑定到视频表面。 */
-export function attachPointer(
-  video: HTMLVideoElement,
-  viewer: Viewer,
-  deviceId: string,
-  rotation: () => number,
-) {
+export function attachPointer(video: HTMLVideoElement, viewer: Viewer, deviceId: string, rotation: () => number) {
   const pointers = new Map<number, PointerState>();
   let rightButton = false;
   let middleButton = false;
@@ -126,9 +126,16 @@ export function attachPointer(
     const screenY = clientY - rect.top;
     let elementX = screenX;
     let elementY = screenY;
-    if (angle === 90) { elementX = screenY; elementY = elementHeight - screenX; }
-    else if (angle === -90) { elementX = elementWidth - screenY; elementY = screenX; }
-    else if (angle === 180) { elementX = elementWidth - screenX; elementY = elementHeight - screenY; }
+    if (angle === 90) {
+      elementX = screenY;
+      elementY = elementHeight - screenX;
+    } else if (angle === -90) {
+      elementX = elementWidth - screenY;
+      elementY = screenX;
+    } else if (angle === 180) {
+      elementX = elementWidth - screenX;
+      elementY = elementHeight - screenY;
+    }
 
     let ratioX = (elementX - left) / renderedWidth;
     let ratioY = (elementY - top) / renderedHeight;
@@ -146,7 +153,7 @@ export function attachPointer(
   /** 释放全部触点、鼠标按钮和正在进行的滚轮拖动。 */
   function releaseAll(): void {
     endWheelDrag();
-    wheelPending=null;
+    wheelPending = null;
     for (const [id, point] of pointers) sendTouch(1, point, id);
     pointers.clear();
     if (rightButton) send(simplePacket(4, 1));
@@ -178,7 +185,9 @@ export function attachPointer(
   /** 将设备滚轮策略查询为触摸拖动、原生滚动或不可用。 */
   async function queryWheelMode(): Promise<boolean | null> {
     try {
-      const result = await request<{ touch?: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}/wheel-mode`, { timeout: 1200 });
+      const result = await request<{ touch?: boolean }>(`/api/devices/${encodeURIComponent(deviceId)}/wheel-mode`, {
+        timeout: 1200,
+      });
       return viewer.owned && result?.touch === true;
     } catch (error) {
       if (!viewer.owned) return null;
@@ -201,8 +210,8 @@ export function attachPointer(
       return;
     }
     endWheelDrag();
-    const pending = wheelPending = { dx, dy, point };
-    void queryWheelMode().then(touch => {
+    const pending = (wheelPending = { dx, dy, point });
+    void queryWheelMode().then((touch) => {
       if (wheelPending !== pending || disposed || !viewer.owned) return;
       wheelPending = null;
       if (document.hidden || touch === null) return;
@@ -232,7 +241,10 @@ export function attachPointer(
     if (!Number.isFinite(delta) || extent < 16) return;
     const distance = Math.min(0.38, Math.abs(delta) * 0.065) * extent;
     let drag = wheelDrag;
-    if (drag && drag.direction !== direction) { endWheelDrag(); drag = null; }
+    if (drag && drag.direction !== direction) {
+      endWheelDrag();
+      drag = null;
+    }
     if (drag) {
       drag.remaining = Math.min(extent * 0.48, drag.remaining + distance);
       return;
@@ -242,24 +254,38 @@ export function attachPointer(
     const limit = extent - 1 - pad;
     const room = Math.round(Math.max(0.12 * extent, distance));
     const origin = { ...point };
-    origin[axis] = direction < 0 ? Math.max(pad + room, Math.min(limit, point[axis]))
-      : Math.min(limit - room, Math.max(pad, point[axis]));
+    origin[axis] =
+      direction < 0
+        ? Math.max(pad + room, Math.min(limit, point[axis]))
+        : Math.min(limit - room, Math.max(pad, point[axis]));
     drag = wheelDrag = { ...origin, axis, direction, remaining: distance, pressed: false, timer: 0 };
 
     const tick = (): void => {
       if (wheelDrag !== drag || disposed || !viewer.owned) return;
-      if (document.hidden || drag.remaining < 0.5) { endWheelDrag(); return; }
+      if (document.hidden || drag.remaining < 0.5) {
+        endWheelDrag();
+        return;
+      }
       if (!drag.pressed) {
-        if (drag.remaining < 0.012 * extent) { endWheelDrag(); return; }
+        if (drag.remaining < 0.012 * extent) {
+          endWheelDrag();
+          return;
+        }
         drag[axis] = origin[axis];
-        if (!sendTouch(0, drag, MOUSE_POINTER_ID) || wheelDrag !== drag) { endWheelDrag(); return; }
+        if (!sendTouch(0, drag, MOUSE_POINTER_ID) || wheelDrag !== drag) {
+          endWheelDrag();
+          return;
+        }
         drag.pressed = true;
       }
       const boundaryRoom = direction < 0 ? drag[axis] - pad : limit - drag[axis];
       const step = Math.min(Math.round(drag.remaining), Math.ceil(extent * 0.034), boundaryRoom);
       drag[axis] += direction * step;
       drag.remaining -= step;
-      if (step && !sendTouch(2, drag, MOUSE_POINTER_ID)) { endWheelDrag(); return; }
+      if (step && !sendTouch(2, drag, MOUSE_POINTER_ID)) {
+        endWheelDrag();
+        return;
+      }
       if (!step || drag[axis] === pad || drag[axis] === limit) {
         drag.pressed = false;
         sendTouch(1, drag, MOUSE_POINTER_ID);
@@ -273,9 +299,9 @@ export function attachPointer(
     if (!viewer.owned || !video.contains(event.target as Node)) return;
     const point = mapPoint(event.clientX, event.clientY, false);
     if (!point) return;
-    if(event.isTrusted) video.setPointerCapture(event.pointerId);
+    if (event.isTrusted) video.setPointerCapture(event.pointerId);
     if (event.pointerType === 'mouse') {
-      video.focus({preventScroll:true});
+      video.focus({ preventScroll: true });
       endWheelDrag();
       if (event.button === 0 && !pointers.has(MOUSE_POINTER_ID)) {
         pointers.set(MOUSE_POINTER_ID, { ...point, kind: 'left' });
@@ -351,27 +377,41 @@ export function attachPointer(
     if (!viewer.owned || event.ctrlKey || event.metaKey || document.hidden) return;
     if (pointers.size || rightButton || middleButton || event.buttons) return;
     const target = event.target;
-    if (target instanceof Element && target !== video && target.closest('button,a,input,select,textarea,[contenteditable="true"]')) return;
+    if (
+      target instanceof Element &&
+      target !== video &&
+      target.closest('button,a,input,select,textarea,[contenteditable="true"]')
+    )
+      return;
     event.preventDefault();
     const point = mapPoint(event.clientX, event.clientY, true);
     if (!point) return;
-    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 1
-      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? 16 : 1 / 40;
+    const unit =
+      event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 1 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? 16 : 1 / 40;
     const dx = (Number(event.deltaX) || 0) * unit;
     const dy = (Number(event.deltaY) || 0) * unit;
     if (!event.altKey && dy && Math.abs(dy) >= Math.abs(dx)) routeVerticalWheel(point, dx, dy);
-    else { endWheelDrag(); sendNativeWheel(point, dx, dy); }
+    else {
+      endWheelDrag();
+      sendNativeWheel(point, dx, dy);
+    }
   };
 
-  const onContextMenu = (event: Event): void => { event.preventDefault(); };
-  const onFocusLoss = (): void => { releaseAll(); };
-  const onVisibilityChange = (): void => { if (document.hidden) releaseAll(); };
+  const onContextMenu = (event: Event): void => {
+    event.preventDefault();
+  };
+  const onFocusLoss = (): void => {
+    releaseAll();
+  };
+  const onVisibilityChange = (): void => {
+    if (document.hidden) releaseAll();
+  };
 
   const wheelSurface = video;
-  video.style.touchAction='none';
-  const observer=window.ResizeObserver?new ResizeObserver(releaseAll):undefined;
+  video.style.touchAction = 'none';
+  const observer = window.ResizeObserver ? new ResizeObserver(releaseAll) : undefined;
   observer?.observe(video);
-  video.addEventListener('lostpointercapture',onPointerCancel);
+  video.addEventListener('lostpointercapture', onPointerCancel);
   video.addEventListener('pointerdown', onPointerDown);
   video.addEventListener('pointermove', onPointerMove);
   video.addEventListener('pointerup', onPointerUp);
@@ -385,8 +425,8 @@ export function attachPointer(
   function dispose() {
     if (disposed) return;
     observer?.disconnect();
-    video.style.touchAction='';
-    video.removeEventListener('lostpointercapture',onPointerCancel);
+    video.style.touchAction = '';
+    video.removeEventListener('lostpointercapture', onPointerCancel);
     releaseAll();
     disposed = true;
     video.removeEventListener('pointerdown', onPointerDown);
@@ -398,7 +438,7 @@ export function attachPointer(
     wheelSurface.removeEventListener('wheel', onWheel as EventListener, true);
     video.removeEventListener('contextmenu', onContextMenu);
   }
-  return Object.assign(dispose,{cancel:releaseAll});
+  return Object.assign(dispose, { cancel: releaseAll });
 }
 
 /** 归一化支持的四种设备画面旋转角度。 */
@@ -411,5 +451,5 @@ function normalizeRotation(value: number): 0 | 90 | -90 | 180 {
 
 /** 将 scrcpy 滚轮数值转换为大端有符号 16 位定点值。 */
 function fixedScroll(value: number): number {
-  return Math.max(-32768, Math.min(32767, Math.trunc(value / 16 * 32768)));
+  return Math.max(-32768, Math.min(32767, Math.trunc((value / 16) * 32768)));
 }

@@ -1,153 +1,208 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
-import { session } from '../../src/app'
-import type {Viewer,ViewerOptions} from '../../src/media'
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import { session } from '../../src/app';
+import type { Viewer, ViewerOptions } from '../../src/media';
 
-const state=vi.hoisted(()=>({
-  rows:[] as Record<string,unknown>[], enabled:true, toggles:{} as Record<string,boolean>,
-  controls:()=>[] as Viewer[], viewers:new Map<string,Viewer>(), opts:new Map<string,ViewerOptions>(),
-  bindings:[{config_name:'Demo',device_id:'a',can_run:true,can_edit:true,is_default:true}],
-}))
-vi.mock('../../src/api',()=>({
-  ApiError:class extends Error{},
-  request:vi.fn(async(path:string)=>path==='/api/workbench/snapshot'?
-    {devices:state.rows,workbench_alas_visible:state.enabled,alas_enabled:state.enabled,workbench_features:state.toggles}:
-    path==='/api/admin/overview/alas'?
-      {enabled:true,config_statuses:[{config:'Demo',device_id:'a',status:'running',checked_at:Date.now()/1000,task:'Daily'},
-        {config:'Unbound',device_id:'',status:'stopped',checked_at:Date.now()/1000}]}:
-      {configs:state.bindings}),
-}))
-vi.mock('../../src/media',()=>({
-  setTargets:vi.fn((targets:()=>Viewer[])=>{state.controls=targets}),
-  createViewer:vi.fn((_video:HTMLVideoElement,o:ViewerOptions)=>{
-    state.opts.set(o.deviceId,o)
-    const viewer={owned:false,destroy:vi.fn(),release:vi.fn(()=>{viewer.owned=false;o.onControl(false)}),
-      start:vi.fn(async()=>o.onState('playing')),stop:vi.fn(async()=>o.onState('idle')),
-      acquire:vi.fn(async()=>{viewer.owned=true;o.onControl(true);return true}),
-      setRotation:vi.fn(),key:vi.fn(),text:vi.fn(),send:vi.fn(()=>true),protocol:'ws'}
-    state.viewers.set(o.deviceId,viewer)
-    return viewer
+const state = vi.hoisted(() => ({
+  rows: [] as Record<string, unknown>[],
+  enabled: true,
+  toggles: {} as Record<string, boolean>,
+  controls: () => [] as Viewer[],
+  viewers: new Map<string, Viewer>(),
+  opts: new Map<string, ViewerOptions>(),
+  bindings: [{ config_name: 'Demo', device_id: 'a', can_run: true, can_edit: true, is_default: true }],
+}));
+vi.mock('../../src/api', () => ({
+  ApiError: class extends Error {},
+  request: vi.fn(async (path: string) =>
+    path === '/api/workbench/snapshot'
+      ? {
+          devices: state.rows,
+          workbench_alas_visible: state.enabled,
+          alas_enabled: state.enabled,
+          workbench_features: state.toggles,
+        }
+      : path === '/api/admin/overview/alas'
+        ? {
+            enabled: true,
+            config_statuses: [
+              {
+                config: 'Demo',
+                device_id: 'a',
+                status: 'running',
+                checked_at: Date.now() / 1000,
+                task: 'Daily',
+              },
+              { config: 'Unbound', device_id: '', status: 'stopped', checked_at: Date.now() / 1000 },
+            ],
+          }
+        : { configs: state.bindings },
+  ),
+}));
+vi.mock('../../src/media', () => ({
+  setTargets: vi.fn((targets: () => Viewer[]) => {
+    state.controls = targets;
   }),
-}))
-import Mirror from '../../src/mirror/Mirror.vue'
+  createViewer: vi.fn((_video: HTMLVideoElement, o: ViewerOptions) => {
+    state.opts.set(o.deviceId, o);
+    const viewer = {
+      owned: false,
+      destroy: vi.fn(),
+      release: vi.fn(() => {
+        viewer.owned = false;
+        o.onControl(false);
+      }),
+      start: vi.fn(async () => o.onState('playing')),
+      stop: vi.fn(async () => o.onState('idle')),
+      acquire: vi.fn(async () => {
+        viewer.owned = true;
+        o.onControl(true);
+        return true;
+      }),
+      setRotation: vi.fn(),
+      key: vi.fn(),
+      text: vi.fn(),
+      send: vi.fn(() => true),
+      protocol: 'ws',
+    };
+    state.viewers.set(o.deviceId, viewer);
+    return viewer;
+  }),
+}));
+import Mirror from '../../src/mirror/Mirror.vue';
 
 // Use real Go fields. A denied device is present in a stale browser snapshot in some tests.
-function mountWorkbench(){
-  return mount(Mirror,{global:{stubs:{AlasPanel:{props:['config'],template:'<div class="editor">{{config}}</div>'},Notifications:true}}})
+function mountWorkbench() {
+  return mount(Mirror, {
+    global: {
+      stubs: {
+        AlasPanel: { props: ['config'], template: '<div class="editor">{{config}}</div>' },
+        Notifications: true,
+      },
+    },
+  });
 }
 
-describe('mirror workbench',()=>{
-  beforeEach(()=>{
-    session.username='operator'
-    session.alas_visible=session.is_admin=true
-    state.enabled=true
-    state.toggles={}
-    state.rows=['a','b','c'].map(id=>({id,name:'Android '+id,adb_ok:true,state:'device',can_view:true,can_control:id!=='c'}))
-    state.opts.clear()
-    state.viewers.clear()
-    localStorage.clear()
-    history.replaceState(null,'','/mirror')
-  })
+describe('mirror workbench', () => {
+  beforeEach(() => {
+    session.username = 'operator';
+    session.alas_visible = session.is_admin = true;
+    state.enabled = true;
+    state.toggles = {};
+    state.rows = ['a', 'b', 'c'].map((id) => ({
+      id,
+      name: 'Android ' + id,
+      adb_ok: true,
+      state: 'device',
+      can_view: true,
+      can_control: id !== 'c',
+    }));
+    state.opts.clear();
+    state.viewers.clear();
+    localStorage.clear();
+    history.replaceState(null, '', '/mirror');
+  });
 
-  it('shows active transport measurements, deep links and visibility choices',async()=>{
-    state.toggles={keyboard:false}
-    history.replaceState(null,'','/mirror?device=b')
-    const page=mountWorkbench()
-    await flushPromises()
-    expect(state.viewers.has('b')).toBe(true)
-    expect(page.find('[data-action="keyboard"]').exists()).toBe(false)
-    state.opts.get('b')!.onStats?.({protocol:'webrtc',width:800,height:600,kbps:1200,fps:18,rttMs:24})
-    await flushPromises()
-    expect(page.text()).toContain('webrtc')
-    expect(page.text()).toContain('1200 kbps')
-    expect(page.text()).toContain('RTT 24 ms')
-    page.unmount()
-  })
+  it('shows active transport measurements, deep links and visibility choices', async () => {
+    state.toggles = { keyboard: false };
+    history.replaceState(null, '', '/mirror?device=b');
+    const page = mountWorkbench();
+    await flushPromises();
+    expect(state.viewers.has('b')).toBe(true);
+    expect(page.find('[data-action="keyboard"]').exists()).toBe(false);
+    state.opts.get('b')!.onStats?.({ protocol: 'webrtc', width: 800, height: 600, kbps: 1200, fps: 18, rttMs: 24 });
+    await flushPromises();
+    expect(page.text()).toContain('webrtc');
+    expect(page.text()).toContain('1200 kbps');
+    expect(page.text()).toContain('RTT 24 ms');
+    page.unmount();
+  });
 
-  it('keeps the active video in the split view, and appends a second device as previews',async()=>{
-    const page=mountWorkbench()
-    await flushPromises()
-    const a=state.viewers.get('a')!
-    await a.start()
-    await page.get('[data-layout="split"]').trigger('click')
-    await flushPromises()
-    expect(page.findAll('video')).toHaveLength(1)
-    expect(a.destroy).not.toHaveBeenCalled()
-    await page.get('[data-config="Demo"]').trigger('click')
-    await flushPromises()
-    expect(page.get('.editor').text()).toBe('Demo')
-    expect(a.destroy).not.toHaveBeenCalled()
-    await page.get('[data-device="b"]').trigger('click')
-    await flushPromises()
-    expect(page.findAll('video')).toHaveLength(2)
-    expect(a.destroy).toHaveBeenCalledOnce()
-    expect(state.opts.get('b')!.grid).toBe(true)
-    expect(state.viewers.get('b')!.start).toHaveBeenCalledOnce()
-    page.unmount()
-  })
+  it('keeps the active video in the split view, and appends a second device as previews', async () => {
+    const page = mountWorkbench();
+    await flushPromises();
+    const a = state.viewers.get('a')!;
+    await a.start();
+    await page.get('[data-layout="split"]').trigger('click');
+    await flushPromises();
+    expect(page.findAll('video')).toHaveLength(1);
+    expect(a.destroy).not.toHaveBeenCalled();
+    await page.get('[data-config="Demo"]').trigger('click');
+    await flushPromises();
+    expect(page.get('.editor').text()).toBe('Demo');
+    expect(a.destroy).not.toHaveBeenCalled();
+    await page.get('[data-device="b"]').trigger('click');
+    await flushPromises();
+    expect(page.findAll('video')).toHaveLength(2);
+    expect(a.destroy).toHaveBeenCalledOnce();
+    expect(state.opts.get('b')!.grid).toBe(true);
+    expect(state.viewers.get('b')!.start).toHaveBeenCalledOnce();
+    page.unmount();
+  });
 
-  it('lists unbound instances from one admin overview and limits ordinary users to their assignments',async()=>{
-    const admin=mountWorkbench()
-    await flushPromises()
-    expect(admin.get('[data-config="Demo"]').text()).toContain('Daily')
-    expect(admin.find('[data-config="Unbound"]').exists()).toBe(true)
-    admin.unmount()
-    session.is_admin=false
-    const user=mountWorkbench()
-    await flushPromises()
-    expect(user.find('[data-config="Unbound"]').exists()).toBe(false)
-    expect(user.find('[data-config="Demo"]').exists()).toBe(true)
-    user.unmount()
-  })
+  it('lists unbound instances from one admin overview and limits ordinary users to their assignments', async () => {
+    const admin = mountWorkbench();
+    await flushPromises();
+    expect(admin.get('[data-config="Demo"]').text()).toContain('Daily');
+    expect(admin.find('[data-config="Unbound"]').exists()).toBe(true);
+    admin.unmount();
+    session.is_admin = false;
+    const user = mountWorkbench();
+    await flushPromises();
+    expect(user.find('[data-config="Unbound"]').exists()).toBe(false);
+    expect(user.find('[data-config="Demo"]').exists()).toBe(true);
+    user.unmount();
+  });
 
-  it('opens an instance directly and keeps its editor mounted when switching to split',async()=>{
-    const page=mountWorkbench()
-    await flushPromises()
-    await page.get('[data-config="Demo"]').trigger('click')
-    const editor=page.get('.edit-area .editor').element
-    expect(page.get<HTMLElement>('.workspace').element.style.display).toBe('none')
-    await page.get('[data-layout="split"]').trigger('click')
-    expect(page.get('.edit-area .editor').element).toBe(editor)
-    expect(page.get<HTMLElement>('.workspace').element.style.display).not.toBe('none')
-    page.unmount()
-  })
+  it('opens an instance directly and keeps its editor mounted when switching to split', async () => {
+    const page = mountWorkbench();
+    await flushPromises();
+    await page.get('[data-config="Demo"]').trigger('click');
+    const editor = page.get('.edit-area .editor').element;
+    expect(page.get<HTMLElement>('.workspace').element.style.display).toBe('none');
+    await page.get('[data-layout="split"]').trigger('click');
+    expect(page.get('.edit-area .editor').element).toBe(editor);
+    expect(page.get<HTMLElement>('.workspace').element.style.display).not.toBe('none');
+    page.unmount();
+  });
 
-  it('uses per-tile grants, turns off sync after losing a grant and removes revoked streams',async()=>{
-    const page=mountWorkbench()
-    await flushPromises()
-    await page.get('[data-layout="grid"]').trigger('click')
-    await page.get('[data-grid="start"]').trigger('click')
-    await flushPromises()
-    expect(page.findAll('video')).toHaveLength(3)
-    await page.get('[data-grid="control"]').trigger('click')
-    for(const button of page.findAll('[data-action="acquire"]')) await button.trigger('click')
-    await flushPromises()
-    const a=state.viewers.get('a')!,b=state.viewers.get('b')!
-    expect(state.viewers.get('c')!.acquire).not.toHaveBeenCalled()
-    await page.get('[data-grid="sync"]').trigger('click')
-    expect(state.controls()).toHaveLength(2)
-    expect(state.controls()).toContain(a)
-    expect(state.controls()).toContain(b)
-    state.rows=state.rows.slice(1)
-    await page.get('button[aria-label="刷新设备"]').trigger('click')
-    await flushPromises()
-    expect(a.destroy).toHaveBeenCalledOnce()
-    expect(b.destroy).not.toHaveBeenCalled()
-    expect(state.controls()).toEqual([])
-    page.unmount()
-  })
+  it('uses per-tile grants, turns off sync after losing a grant and removes revoked streams', async () => {
+    const page = mountWorkbench();
+    await flushPromises();
+    await page.get('[data-layout="grid"]').trigger('click');
+    await page.get('[data-grid="start"]').trigger('click');
+    await flushPromises();
+    expect(page.findAll('video')).toHaveLength(3);
+    await page.get('[data-grid="control"]').trigger('click');
+    for (const button of page.findAll('[data-action="acquire"]')) await button.trigger('click');
+    await flushPromises();
+    const a = state.viewers.get('a')!,
+      b = state.viewers.get('b')!;
+    expect(state.viewers.get('c')!.acquire).not.toHaveBeenCalled();
+    await page.get('[data-grid="sync"]').trigger('click');
+    expect(state.controls()).toHaveLength(2);
+    expect(state.controls()).toContain(a);
+    expect(state.controls()).toContain(b);
+    state.rows = state.rows.slice(1);
+    await page.get('button[aria-label="刷新设备"]').trigger('click');
+    await flushPromises();
+    expect(a.destroy).toHaveBeenCalledOnce();
+    expect(b.destroy).not.toHaveBeenCalled();
+    expect(state.controls()).toEqual([]);
+    page.unmount();
+  });
 
-  it('restricts ordinary accounts to one device and respects disabled ALAS',async()=>{
-    session.is_admin=false
-    state.enabled=false
-    const page=mountWorkbench()
-    await flushPromises()
-    expect(page.find('[data-layout="grid"]').exists()).toBe(false)
-    expect(page.find('[data-layout="split"]').exists()).toBe(false)
-    expect(page.find('[data-config]').exists()).toBe(false)
-    await page.get('[data-device="b"]').trigger('click')
-    await flushPromises()
-    expect(page.findAll('video')).toHaveLength(1)
-    page.unmount()
-  })
-})
+  it('restricts ordinary accounts to one device and respects disabled ALAS', async () => {
+    session.is_admin = false;
+    state.enabled = false;
+    const page = mountWorkbench();
+    await flushPromises();
+    expect(page.find('[data-layout="grid"]').exists()).toBe(false);
+    expect(page.find('[data-layout="split"]').exists()).toBe(false);
+    expect(page.find('[data-config]').exists()).toBe(false);
+    await page.get('[data-device="b"]').trigger('click');
+    await flushPromises();
+    expect(page.findAll('video')).toHaveLength(1);
+    page.unmount();
+  });
+});
