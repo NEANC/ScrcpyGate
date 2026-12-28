@@ -83,6 +83,18 @@ describe('mirror workbench',()=>{
     page.unmount()
   })
 
+  it('opens an instance directly and keeps its editor mounted when switching to split',async()=>{
+    const page=mountWorkbench()
+    await flushPromises()
+    await page.get('[data-config="Demo"]').trigger('click')
+    const editor=page.get('.edit-area .editor').element
+    expect(page.get<HTMLElement>('.workspace').element.style.display).toBe('none')
+    await page.get('[data-layout="split"]').trigger('click')
+    expect(page.get('.edit-area .editor').element).toBe(editor)
+    expect(page.get<HTMLElement>('.workspace').element.style.display).not.toBe('none')
+    page.unmount()
+  })
+
   it('uses per-tile grants, turns off sync after losing a grant and removes revoked streams',async()=>{
     const page=mountWorkbench()
     await flushPromises()

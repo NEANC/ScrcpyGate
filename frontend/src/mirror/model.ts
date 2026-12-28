@@ -18,7 +18,7 @@ export interface Instance {
   is_default?:boolean
 }
 
-export type Layout='single'|'grid'|'split'
+export type Layout='single'|'grid'|'split'|'alas'
 
 // Read only public device IDs, including on administrator accounts.
 export function normalizeDevice(value:Record<string,unknown>):MirrorDevice {

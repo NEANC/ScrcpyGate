@@ -29,9 +29,11 @@ const mode=ref<Layout>(!initialDevice&&session.is_admin&&preference('scrcpygate-
 const devices=ref<MirrorDevice[]>([]),selected=ref(initialDevice||''),linked=ref<string[]>([])
 const loading=ref(false),failure=ref(''),snapshot=ref<Snapshot>()
 const sidebarOpen=ref(false),accountOpen=ref(false),qualityOpen=ref(false),preferencesOpen=ref(false)
-const configs=ref<Instance[]>([]),current=ref(''),editor=ref(false),configError=ref('')
+const configs=ref<Instance[]>([]),current=ref(''),runtimeDevice=ref(''),configError=ref('')
 const sideKey='scrcpygate-sidebar-width:'+session.username
-const side=ref(Math.min(440,Math.max(205,Number(preference(sideKey))||260))),split=ref(55)
+const side=ref(Math.min(440,Math.max(205,Number(preference(sideKey))||260))),split=ref({width:55,height:50})
+const stacked=ref(false),panes=ref<HTMLElement>()
+const axis=computed(()=>stacked.value?'height':'width')
 const zoom=ref(Number(preference('scrcpygate-grid-zoom'))||0)
 const fps=ref(Number(preference('scrcpygate-grid-fps'))||1)
 const orientation=ref(preference('scrcpygate-grid-orientation')||'device')
@@ -58,7 +60,8 @@ const visibleTiles=computed(()=>{
 })
 const columns=computed(()=>!previews.value?1:gridColumns(bounds.value.width,bounds.value.height,
   visibleTiles.value.map(d=>ratios.value.get(d.id)||(orientation.value==='portrait'?9/16:16/9)),zoom.value))
-const rows=computed(()=>Math.ceil(visibleTiles.value.length/columns.value))
+const showEditor=computed(()=>visibleAlas.value&&(isSplit.value||mode.value==='alas'))
+const liveIds=computed(()=>[...states.value].filter(([,s])=>['starting','playing','retrying'].includes(s)).map(([id])=>id))
 const primary=computed(()=>filter(snapshot.value?.workbench_layout?.level1??['watch','acquire','@alas','nav','keyboard','fullscreen','rotate','more']))
 const secondary=computed(()=>filter(snapshot.value?.workbench_layout?.level2??['shot','text_input','reset_view']))
 let timer=0,revision=0,catalogGeneration=0
@@ -105,7 +108,7 @@ async function instances(reset=false) {
   if(reset) {
     configs.value=[]
     current.value=''
-    editor.value=false
+    runtimeDevice.value=''
     configError.value=''
   }
   if(!visibleAlas.value||!session.is_admin&&!scope.value)return
@@ -113,8 +116,8 @@ async function instances(reset=false) {
     const data=await request<{configs:Instance[];default_config:string}>('/api/alas/configs',
       {query:scope.value?{device_id:scope.value}:{}})
     if(stamp!==catalogGeneration)return
-    configs.value=data.configs
-    if(!selectedConfig.value)current.value=data.default_config||configs.value[0]?.config_name||''
+    configs.value=data.configs??[]
+    if(!selectedConfig.value)current.value=configs.value.find(item=>item.config_name===data.default_config)?.config_name||configs.value[0]?.config_name||''
     configError.value=''
   } catch(e) {
     if(stamp!==catalogGeneration)return
@@ -122,7 +125,7 @@ async function instances(reset=false) {
     if(e instanceof ApiError&&[401,403].includes(e.status)){
       configs.value=[]
       current.value=''
-      editor.value=false
+      runtimeDevice.value=''
     }
   }
 }
@@ -163,23 +166,22 @@ function layout(next:Layout) {
   if(next==='grid'&&!session.is_admin||next==='split'&&!visibleAlas.value)return
   if(previews.value&&mode.value!==next)exitControl()
   if(next==='split'&&!isSplit.value) {
-    const active=[...states.value].filter(([,s])=>['starting','playing','retrying'].includes(s)).map(([id])=>id)
-    keepLive.value=!isGrid.value&&active.includes(selected.value)
-    linked.value=active
+    keepLive.value=!isGrid.value&&liveIds.value.includes(selected.value)
+    linked.value=[...liveIds.value]
   }
   if(next==='single'&&isSplit.value&&linked.value.length)selected.value=linked.value[0]
   mode.value=next
-  if(next!=='split')preference('scrcpygate-view-mode',next)
-  editor.value=false
+  if(next==='grid'||next==='single')preference('scrcpygate-view-mode',next)
+  runtimeDevice.value=''
   sidebarOpen.value=false
 }
 
 // Opening an instance must not switch or restart the watched device.
-function openConfig(item?:Instance) {
+function openConfig(item:Instance) {
   if(!visibleAlas.value)return
-  if(item)current.value=item.config_name
+  current.value=item.config_name
   sidebarOpen.value=false
-  if(!isSplit.value)editor.value=true
+  if(!showEditor.value)layout(liveIds.value.length?'split':'alas')
 }
 
 // Start only requested and authorized tiles. The gateway caps concurrent previews.
@@ -208,7 +210,7 @@ async function choose(id:string,open=false) {
     await start(restart?linked.value:[id])
     return
   }
-  if(open||isGrid.value)layout('single')
+  if(open||isGrid.value||mode.value==='alas')layout('single')
   selected.value=id
   const url=new URL(location.href)
   url.searchParams.set('device',id)
@@ -238,7 +240,7 @@ function event({detail}:CustomEvent) {
 }
 
 watch([visibleAlas,scope],()=>{
-  if(!visibleAlas.value&&isSplit.value)layout('single')
+  if(!visibleAlas.value&&(isSplit.value||mode.value==='alas'))layout('single')
   void instances(true)
 })
 watch(side,v=>preference(sideKey,String(v)))
@@ -261,8 +263,14 @@ onMounted(()=>{
   setTargets(()=>syncing.value?[...viewers.values()].filter(v=>v.owned):[])
   document.addEventListener('scrcpygate:event',event as EventListener)
   if(window.ResizeObserver){
-    observe=new ResizeObserver(([{contentRect}])=>{bounds.value={width:contentRect.width,height:contentRect.height}})
+    observe=new ResizeObserver(entries=>{
+      for(const {target,contentRect} of entries) {
+        if(target===panes.value)stacked.value=contentRect.width<720
+        else bounds.value={width:contentRect.width,height:contentRect.height}
+      }
+    })
     observe.observe(workspace.value!)
+    observe.observe(panes.value!)
   }
 })
 onBeforeUnmount(()=>{
@@ -276,20 +284,20 @@ onBeforeUnmount(()=>{
 })
 </script>
 <template>
-  <main class="workbench flex h-dvh overflow-hidden bg-surface" :style="{'--side':side+'px','--split':split+'%'}" @keydown.esc="sidebarOpen=false">
+  <main class="workbench flex h-dvh overflow-hidden bg-surface" :style="{'--side':side+'px','--split':split[axis]+'%'}" @keydown.esc="sidebarOpen=false">
     <button v-if="sidebarOpen" class="shade" :aria-label="t('关闭侧栏','Close sidebar')" @click="sidebarOpen=false"/>
     <DeviceSidebar class="sidebar" :class="{opened:sidebarOpen}" :devices="devices" :selected="selected" :linked="linked"
-      :instances="configs" :current="isSplit||editor?current:''" :mode="mode" :alas="visibleAlas" :loading="loading"
+      :instances="configs" :current="showEditor?current:''" :mode="mode" :alas="visibleAlas" :loading="loading"
       @select="choose" @instance="openConfig" @split="layout(isSplit?'single':'split')" @close="sidebarOpen=false"/>
     <Divider v-model="side" :label="t('调整侧栏宽度','Resize sidebar')" :min="205" :max="440" :initial="260"/>
     <section class="flex min-w-0 grow flex-col">
       <header class="bar">
         <button class="btn icon mobile" :aria-label="t('展开设备列表','Open devices')" @click="sidebarOpen=true"><Menu/></button>
         <div class="min-w-0 grow">
-          <h1 class="truncate">{{isGrid?t('总控台','Console'):isSplit?t('联动模式','Linked view'):sessionDevice?.name||t('投屏工作台','Mirror workbench')}}</h1>
+          <h1 class="truncate">{{mode==='alas'?current||'ALAS':isGrid?t('总控台','Console'):isSplit?t('联动模式','Linked view'):sessionDevice?.name||t('投屏工作台','Mirror workbench')}}</h1>
           <div v-if="features.status!==false" class="status">
             <span v-if="previews">{{visibleTiles.length}} {{t('台设备','devices')}}</span>
-            <template v-else-if="sessionDevice">
+            <template v-else-if="sessionDevice&&mode!=='alas'">
               <span v-if="features.status_device!==false">{{deviceStatus(sessionDevice)}}</span>
               <span v-if="features.status_viewers!==false">{{sessionDevice.viewers}} {{t('人观看','watching')}}</span>
               <span v-if="features.status_quality!==false">{{t(snapshot?.quality?.selected_preset_name||'')}}</span>
@@ -320,8 +328,8 @@ onBeforeUnmount(()=>{
         <input class="zoom" type="range" min="170" max="680" step="10" :value="zoom||bounds.width/columns" :aria-label="t('预览宽度','Preview width')" @input="zoom=Number(($event.target as HTMLInputElement).value)">
       </div>
       <div v-if="failure||configError" class="error m-3" role="alert">{{failure||configError}}</div>
-      <div class="panes">
-        <section ref="workspace" class="workspace" :class="{split:isSplit}">
+      <div ref="panes" class="panes" :class="{stacked}">
+        <section v-show="mode!=='alas'" ref="workspace" class="workspace" :class="{split:isSplit}">
           <div v-if="visibleTiles.length" class="tiles" :style="{gridTemplateColumns:'repeat('+columns+',minmax(0,1fr))',gridAutoRows:previews?(zoom?'auto':'minmax(232px,1fr)'):'minmax(230px,1fr)'}">
             <ViewerTile v-for="device in visibleTiles" :key="device.id+':'+(previews?fps:0)"
               :device="device" :grid="previews" :fps="fps" :portrait="previews&&orientation==='portrait'"
@@ -329,7 +337,7 @@ onBeforeUnmount(()=>{
               :watch-auto="watchAuto&&features.auto_control!==false" :fullscreen-auto="fullscreenAuto&&features.auto_control!==false"
               :actions="primary" :more-actions="secondary" :features="features" :control-mode="controlMode"
               @toggle-auto="fullscreenAuto=!fullscreenAuto" @open="choose(device.id,true)"
-              @alas="openConfig(configs.find(c=>c.device_id===device.id))" @ready="viewers.set(device.id,$event)"
+              @alas="runtimeDevice=device.id" @ready="viewers.set(device.id,$event)"
               @control="control(device.id,$event)" @state="states.set(device.id,$event)" @ratio="ratios.set(device.id,$event)" @disposed="dispose(device.id)"/>
           </div>
           <div v-else-if="!loading" class="empty-state">
@@ -339,8 +347,8 @@ onBeforeUnmount(()=>{
             <a v-else-if="session.is_admin" class="btn primary" href="/devices">{{t('添加设备','Add device')}}</a>
           </div>
         </section>
-        <template v-if="isSplit&&visibleAlas">
-          <Divider v-model="split" :label="t('调整联动分区','Resize panes')" :min="28" :max="75" :initial="55" percent/>
+        <template v-if="showEditor">
+          <Divider v-if="isSplit" v-model="split[axis]" :stacked="stacked" :label="t('调整联动分区','Resize panes')" :min="28" :max="75" :initial="stacked?50:55" percent/>
           <section class="edit-area">
             <h2 class="mb-3 truncate">{{current||t('选择 ALAS 实例','Select an ALAS instance')}}</h2>
             <AlasPanel v-if="current" :enabled="visibleAlas" :device-id="activeId" :config="current" inline/>
@@ -348,8 +356,8 @@ onBeforeUnmount(()=>{
         </template>
       </div>
     </section>
-    <Dialog v-if="editor&&visibleAlas" :title="current||'ALAS'" wide @close="editor=false">
-      <AlasPanel :enabled="visibleAlas" :device-id="activeId" :config="current"/>
+    <Dialog v-if="runtimeDevice&&visibleAlas" title="ALAS" wide @close="runtimeDevice=''">
+      <AlasPanel :enabled="visibleAlas" :device-id="runtimeDevice"/>
     </Dialog>
     <Account v-if="accountOpen" @close="accountOpen=false"/>
     <Dialog v-if="preferencesOpen" :title="t('显示设置','Display settings')" @close="preferencesOpen=false">
@@ -386,6 +394,8 @@ onBeforeUnmount(()=>{
 .panes{display:flex;flex:1;min-height:0;overflow:hidden}
 .workspace,.edit-area{flex:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding:16px}
 .workspace.split{flex:0 0 var(--split)}
+.panes.stacked{flex-direction:column;overflow:auto}
+.stacked .workspace.split,.stacked .edit-area{min-height:200px}
 .tiles{display:grid;gap:12px;height:100%}
 .empty-state{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center}
 .empty-state svg.lucide{width:46px;height:46px;color:var(--primary);stroke-width:1.3}
@@ -396,7 +406,6 @@ onBeforeUnmount(()=>{
   .sidebar.opened{display:flex}.shade{display:block;position:fixed;inset:0;background:#07163070;z-index:20}
   .bar{padding:7px 9px;gap:3px}.bar h1{font-size:15px}
   .workspace,.edit-area{padding:8px}.tiles{gap:8px}
-  .panes{flex-direction:column}.workspace.split{flex:0 0 48%}
   .views button,.grid-tools button{height:44px;justify-content:center;min-width:44px}
   .views button span,.grid-tools button span,.zoom{display:none}
   .grid-tools{padding:2px 8px}
@@ -404,9 +413,6 @@ onBeforeUnmount(()=>{
 @media(max-width:540px){
   .views{margin:0;gap:0;padding:0;background:none}
   .bar .btn.icon,.views button{border:0;width:34px;min-width:34px;padding:0}
-  .views [data-layout=single]{display:none}
-  .workspace.split{min-height:190px}
-  .panes:has(.split){overflow:auto}
-  .edit-area{min-height:225px}
+  .views [data-layout=single]:has(+[aria-pressed=true]){display:none}
 }
 </style>

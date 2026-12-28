@@ -280,13 +280,51 @@ def check_mirror(page, url):
     video[0].send(packet(frame, 1))
     wait_frame(page, 320)
     webrtc(page, video, messages, frame)
-    with page.expect_response("**/api/alas/config-fields*"):
+    # Use the real touch path on list grips and pane separators.
+    cdp = page.context.new_cdp_session(page)
+
+    def drag(handle, dx=0, dy=0):
+        """Keep the gesture alive past the edge of its handle."""
+        handle.tap(trial=True)
+        rect = handle.bounding_box()
+        x, y = rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
+        for event, points in [
+            ("touchStart", [{"x": x, "y": y}]),
+            ("touchMove", [{"x": x + dx, "y": y + dy}]),
+            ("touchEnd", []),
+        ]:
+            cdp.send("Input.dispatchTouchEvent", {"type": event, "touchPoints": points})
+
+    grips = page.locator("li:has([data-config]) .handle")
+    expect(grips).to_have_count(2)
+    drag(grips.first, dy=grips.last.bounding_box()["y"] - grips.first.bounding_box()["y"])
+    expect(page.locator("[data-config] strong")).to_have_text(["Second", "Demo"])
+    page.locator('[data-config="Demo"]').click()
+    field = page.locator(".edit-area input")
+    field.fill("draft")
+    expect(field).to_have_value("draft")
+    if page.locator('[data-layout="split"]').get_attribute("aria-pressed") == "false":
         page.locator('[data-layout="split"]').click()
+    expect(field).to_have_value("draft")
     expect(page.locator(".edit-area h2")).to_have_text("Demo")
     divider = page.get_by_role("separator").last
     before = divider.get_attribute("aria-valuenow")
     divider.press("ArrowRight")
     expect(divider).not_to_have_attribute("aria-valuenow", before)
+    divider.dblclick()
+    expect(divider).to_have_attribute("aria-valuenow", before)
+    pane = page.locator(".workspace")
+    width = pane.bounding_box()["width"]
+    drag(divider, dx=72)
+    assert pane.bounding_box()["width"] > width
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(divider).to_have_attribute("aria-orientation", "horizontal")
+    height = pane.bounding_box()["height"]
+    drag(divider, dy=52)
+    assert pane.bounding_box()["height"] > height
+    expect(field).to_have_value("draft")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    expect(divider).to_have_attribute("aria-orientation", "vertical")
     with page.expect_response("**/api/alas/config-fields*"):
         page.locator('[data-config="Second"]').click()
     expect(page.locator(".edit-area h2")).to_have_text("Second")
@@ -346,7 +384,7 @@ def main():
             ],
         )
         try:
-            page = browser.new_page(locale="zh-CN")
+            page = browser.new_page(locale="zh-CN", has_touch=True)
             page.set_default_timeout(10000)
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))
