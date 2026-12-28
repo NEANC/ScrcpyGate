@@ -23,6 +23,7 @@ const selectedConfig = ref('')
 const connectionOpen = ref(false)
 const bindingOpen = ref(false)
 const menuOpen = ref(false)
+const menuReady = ref(false)
 const editorOpen = ref(false)
 const busy = ref(false)
 const connection = ref({enabled:false,workbench_alas_visible:true,base_url:'',password:'',clear_password:false})
@@ -155,7 +156,7 @@ function openConnection() {
 async function checkConnection() {
   busy.value = true
   try {
-    const result = await request<{state:string;ok:boolean}>('/api/admin/alas/check',{method:'POST',body:{base_url:connection.value.base_url,password:connection.value.password || undefined}})
+    const result = await request<{state:string;ok:boolean}>('/api/admin/alas/check',{method:'POST',body:{base_url:connection.value.base_url,password:connection.value.clear_password?'':connection.value.password || undefined}})
     toast(result.ok ? t('ALAS 连接正常','ALAS connection is ready') : result.state,'info')
   } catch (reason) { error.value = errorText(reason) }
   finally { busy.value = false }
@@ -165,8 +166,8 @@ async function checkConnection() {
 async function saveConnection() {
   busy.value = true
   const body:Record<string,unknown> = {enabled:connection.value.enabled,workbench_alas_visible:connection.value.workbench_alas_visible,base_url:connection.value.base_url}
-  if (connection.value.password) body.password = connection.value.password
   if (connection.value.clear_password) body.clear_password = true
+  else if (connection.value.password) body.password = connection.value.password
   try {
     await request('/api/admin/alas',{method:'PUT',body,timeout:22000})
     connectionOpen.value = false
@@ -180,14 +181,18 @@ async function saveConnection() {
 async function openMenu() {
   if (!configNames.value.length) return
   menuConfig.value = selectedConfig.value || configNames.value[0]
-  await loadMenu()
+  hideTasks.value = [...(overview.value?.settings.hidden_tasks ?? [])]
+  hideWebUI.value = [...(overview.value?.settings.hidden_webui_menus ?? [])]
   menuOpen.value = true
+  await loadMenu()
 }
 
 // Read menu IDs from the selected native instance for the two hide lists.
 async function loadMenu() {
   if (!menuConfig.value) return
   const stamp=++menuRead
+  menuReady.value=false
+  error.value=''
   menuItems.value=[]
   userTasks.value=[]
   try {
@@ -195,18 +200,20 @@ async function loadMenu() {
     if(stamp!==menuRead)return
     menuItems.value = data.items ?? []
     userTasks.value = data.user_tasks ?? []
-    hideTasks.value = [...(overview.value?.settings.hidden_tasks ?? [])]
-    hideWebUI.value = [...(overview.value?.settings.hidden_webui_menus ?? [])]
-  } catch (reason) { error.value = errorText(reason) }
+    menuReady.value=true
+  } catch (reason) { if(stamp===menuRead)error.value = errorText(reason) }
 }
 
 // Save both native menu visibility lists in one settings update.
 async function saveMenu() {
+  if(!menuReady.value||busy.value)return
+  busy.value=true
   try {
     await request('/api/admin/alas',{method:'PUT',body:{hidden_tasks:hideTasks.value,hidden_webui_menus:hideWebUI.value}})
     menuOpen.value = false
     await load()
   } catch (reason) { error.value = errorText(reason) }
+  finally {busy.value=false}
 }
 
 // Apply the server's explicit ADB-address matching rule to missing admin bindings.
@@ -232,7 +239,7 @@ onBeforeUnmount(() => { ++statusRead; ++menuRead; overview.value = undefined })
       <div class="actions">
         <button class="btn" type="button" :disabled="loading" @click="load"><RefreshCw/>{{ t('刷新','Refresh') }}</button>
         <a class="btn" href="/api/admin/alas/webui/" target="_blank" rel="noopener noreferrer"><ExternalLink/>{{ t('原生 WebUI','Native WebUI') }}</a>
-        <button class="btn" type="button" :disabled="!overview?.settings.enabled" @click="openMenu"><EyeOff/>{{ t('隐藏菜单','Hidden menus') }}</button>
+        <button class="btn" type="button" :disabled="!overview?.settings.enabled||!configNames.length" @click="openMenu"><EyeOff/>{{ t('隐藏菜单','Hidden menus') }}</button>
         <button class="btn" type="button" @click="openConnection"><Settings/>{{ t('连接设置','Connection') }}</button>
       </div>
     </header>
@@ -263,9 +270,9 @@ onBeforeUnmount(() => { ++statusRead; ++menuRead; overview.value = undefined })
       </section>
     </section>
     <Dialog v-if="editorOpen" :title="t('ALAS 原生配置字段','Native ALAS fields')" wide @close="editorOpen=false"><p v-if="error" role="alert" class="error mb-2">{{error}}</p><AlasEditor v-if="selectedConfig" :config="selectedConfig" :device-id="currentBinding?.device_id || undefined"/><template #footer><button class="btn" @click="editorOpen=false">{{ t('关闭','Close') }}</button></template></Dialog>
-    <Dialog v-if="connectionOpen" :title="t('ALAS 连接设置','ALAS connection settings')" @close="connectionOpen=false"><p v-if="error" role="alert" class="error mb-2">{{error}}</p><div class="stack resource-fields"><label class="check"><input v-model="connection.enabled" type="checkbox">{{ t('启用 ALAS 服务','Enable ALAS service') }}</label><label class="check"><input v-model="connection.workbench_alas_visible" type="checkbox">{{ t('在工作台显示 ALAS','Show ALAS in workbench') }}</label><label>{{ t('WebUI 地址','WebUI address') }}<input v-model="connection.base_url" type="url" placeholder="http://alas:22267"></label><label>{{ t('WebUI 密码（留空保留）','WebUI password (blank keeps saved password)') }}<input v-model="connection.password" type="password" autocomplete="new-password"></label><label v-if="overview?.settings.password_set" class="check"><input v-model="connection.clear_password" type="checkbox">{{ t('清除已保存的密码','Clear saved password') }}</label><p v-if="overview?.settings.password_key?.valid === false" class="error">{{ t('无法使用加密密钥，请检查数据卷或密钥配置。','Encryption key is unavailable.') }}</p></div><template #footer><button class="btn" :disabled="busy" @click="checkConnection">{{ t('检查连接','Check connection') }}</button><button class="btn" @click="connectionOpen=false">{{ t('取消','Cancel') }}</button><button class="btn primary" :disabled="busy" @click="saveConnection">{{ t('保存','Save') }}</button></template></Dialog>
+    <Dialog v-if="connectionOpen" :title="t('ALAS 连接设置','ALAS connection settings')" @close="connectionOpen=false"><p v-if="error" role="alert" class="error mb-2">{{error}}</p><div class="stack resource-fields"><label class="check"><input v-model="connection.enabled" type="checkbox">{{ t('启用 ALAS 服务','Enable ALAS service') }}</label><label class="check"><input v-model="connection.workbench_alas_visible" type="checkbox">{{ t('在工作台显示 ALAS','Show ALAS in workbench') }}</label><label>{{ t('WebUI 地址','WebUI address') }}<input v-model="connection.base_url" type="url" placeholder="http://alas:22267"></label><label>{{ t('WebUI 密码（留空保留）','WebUI password (blank keeps saved password)') }}<input v-model="connection.password" :disabled="connection.clear_password" type="password" autocomplete="new-password"></label><label v-if="overview?.settings.password_set" class="check"><input v-model="connection.clear_password" type="checkbox">{{ t('清除已保存的密码','Clear saved password') }}</label><p v-if="overview?.settings.password_key?.valid === false" class="error">{{ t('无法使用加密密钥，请检查数据卷或密钥配置。','Encryption key is unavailable.') }}</p></div><template #footer><button class="btn" :disabled="busy" @click="checkConnection">{{ t('检查连接','Check connection') }}</button><button class="btn" @click="connectionOpen=false">{{ t('取消','Cancel') }}</button><button class="btn primary" :disabled="busy" @click="saveConnection">{{ t('保存','Save') }}</button></template></Dialog>
     <Dialog v-if="bindingOpen" :title="t('配置关联','Config binding')" @close="bindingOpen=false"><p v-if="error" role="alert" class="error mb-2">{{error}}</p><div class="stack resource-fields"><label>{{ t('用户','User') }}<select v-model="binding.username"><option v-for="user in overview?.users.filter(item => item.role !== 'admin') ?? []" :key="user.username" :value="user.username">{{ user.username }}</option></select></label><label>{{ t('设备','Device') }}<select v-model="binding.device_id"><option value="">{{ t('不绑定设备','No device') }}</option><option v-for="device in overview?.devices ?? []" :key="device.device_id" :value="device.device_id">{{ device.name }}</option></select></label><label>{{ t('ALAS 配置','ALAS config') }}<select v-model="binding.config_name"><option v-for="name in configNames" :key="name" :value="name">{{ name }}</option></select></label><label class="check"><input v-model="binding.can_run" type="checkbox">{{ t('允许运行','Allow run') }}</label><label class="check"><input v-model="binding.can_edit" type="checkbox" >{{ t('允许编辑','Allow edit') }}</label><label class="check"><input v-model="binding.is_default" type="checkbox">{{ t('设为默认配置','Set as default') }}</label><label class="check"><input v-model="binding.grant_view" type="checkbox">{{ t('同时授予设备观看权限','Also grant device view access') }}</label></div><template #footer><button class="btn" @click="bindingOpen=false">{{ t('取消','Cancel') }}</button><button class="btn primary" :disabled="busy || !binding.username || !binding.config_name" @click="saveBinding()">{{ t('保存关联','Save binding') }}</button></template></Dialog>
-    <Dialog v-if="menuOpen" :title="t('隐藏 ALAS 菜单','Hide ALAS menus')" wide @close="menuOpen=false"><p v-if="error" role="alert" class="error mb-2">{{error}}</p><label>{{ t('读取菜单的配置','Read menu from config') }}<select v-model="menuConfig" @change="loadMenu"><option v-for="name in configNames" :key="name" :value="name">{{ name }}</option></select></label><p class="muted">{{ t('隐藏任务会限制普通用户的查看和编辑。原生 WebUI 菜单在刷新后隐藏。','Hidden tasks restrict user access. Native WebUI menu changes apply after refresh.') }}</p><div class="menu-columns"><section><h3>{{ t('普通用户任务','User tasks') }}</h3><label v-for="item in userTasks" :key="item.id" class="check"><input v-model="hideTasks" type="checkbox" :value="item.id">{{ item.label }}</label></section><section><h3>{{ t('原生 WebUI 菜单','Native WebUI menus') }}</h3><label v-for="item in menuItems" :key="item.id" class="check"><input v-model="hideWebUI" type="checkbox" :value="item.id">{{ item.label }}</label></section></div><template #footer><button class="btn" @click="menuOpen=false">{{ t('取消','Cancel') }}</button><button class="btn primary" @click="saveMenu">{{ t('保存','Save') }}</button></template></Dialog>
+    <Dialog v-if="menuOpen" :title="t('隐藏 ALAS 菜单','Hide ALAS menus')" wide @close="menuOpen=false"><p v-if="error" role="alert" class="error mb-2">{{error}}</p><label>{{ t('读取菜单的配置','Read menu from config') }}<select v-model="menuConfig" :disabled="busy" @change="loadMenu"><option v-for="name in configNames" :key="name" :value="name">{{ name }}</option></select></label><p class="muted">{{ t('隐藏任务会限制普通用户的查看和编辑。原生 WebUI 菜单在刷新后隐藏。','Hidden tasks restrict user access. Native WebUI menu changes apply after refresh.') }}</p><div class="menu-columns"><section><h3>{{ t('普通用户任务','User tasks') }}</h3><label v-for="item in userTasks" :key="item.id" class="check"><input v-model="hideTasks" type="checkbox" :value="item.id">{{ item.label }}</label></section><section><h3>{{ t('原生 WebUI 菜单','Native WebUI menus') }}</h3><label v-for="item in menuItems" :key="item.id" class="check"><input v-model="hideWebUI" type="checkbox" :value="item.id">{{ item.label }}</label></section></div><template #footer><button class="btn" @click="menuOpen=false">{{ t('取消','Cancel') }}</button><button class="btn primary" :disabled="!menuReady||busy" @click="saveMenu">{{ t('保存','Save') }}</button></template></Dialog>
   </section>
 </template>
 

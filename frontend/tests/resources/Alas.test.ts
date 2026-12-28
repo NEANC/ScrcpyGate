@@ -10,7 +10,7 @@ vi.mock('../../src/api', async importOriginal => ({ ...(await importOriginal<typ
 const overview = {settings:{enabled:true,base_url:'http://alas:22267',workbench_alas_visible:true,password_set:true},status:{connection_state:'connected',config_statuses:[{config:'farm',status:'stopped',guard_enabled:false}]},users:[{username:'operator',role:'user',is_active:true}],devices:[{device_id:'phone',name:'Phone'}],assignments:[{username:'operator',config_name:'farm',device_id:'phone',can_run:true,can_edit:true,is_default:true}],bound_configs:['farm']}
 
 describe('Alas', () => {
-  beforeEach(() => request.mockReset())
+  beforeEach(() => { request.mockReset() })
 
   it('keeps the full native WebUI proxy link and sends the selected config action', async () => {
     request.mockImplementation((path:string,options?:{query?:Record<string,string>}) => path === '/api/admin/alas' && options?.query?.refresh === '1'
@@ -24,6 +24,35 @@ describe('Alas', () => {
     await wrapper.get('button[data-action="start"]').trigger('click')
     await flushPromises()
     expect(request).toHaveBeenCalledWith('/api/admin/alas/toggle',expect.objectContaining({method:'POST',body:expect.objectContaining({config_name:'farm',action:'start'})}))
+  })
+
+  it('keeps existing hidden choices and never submits a failed menu lookup',async()=>{
+    request.mockImplementation((path:string)=>path.endsWith('/menu')?Promise.reject(new Error('offline')):overview)
+    const wrapper=mount(Alas)
+    await flushPromises()
+    await wrapper.findAll('button').find(b=>b.text().includes('隐藏菜单'))!.trigger('click')
+    await flushPromises()
+    const save=wrapper.get('dialog button.primary')
+    expect(save.attributes('disabled')).toBeDefined()
+    await save.trigger('click')
+    expect(request).not.toHaveBeenCalledWith('/api/admin/alas',expect.objectContaining({method:'PUT'}))
+    wrapper.unmount()
+  })
+
+  it('preserves hidden entries absent from a particular configuration',async()=>{
+    const data={...overview,settings:{...overview.settings,hidden_tasks:['Other'],hidden_webui_menus:['Update']}}
+    request.mockImplementation((path:string)=>path.endsWith('/menu')?
+      {items:[{id:'Update',label:'Update'}],user_tasks:[{id:'Daily',label:'Daily'}]}:data)
+    const wrapper=mount(Alas)
+    await flushPromises()
+    await wrapper.findAll('button').find(b=>b.text().includes('隐藏菜单'))!.trigger('click')
+    await flushPromises()
+    const inputs=wrapper.findAll('dialog input[type=checkbox]')
+    await inputs[0].setValue(true)
+    await inputs[1].setValue(false)
+    await wrapper.get('dialog button.primary').trigger('click')
+    expect(request).toHaveBeenCalledWith('/api/admin/alas',{method:'PUT',body:{hidden_tasks:['Other','Daily'],hidden_webui_menus:[]}})
+    wrapper.unmount()
   })
 
   it('refreshes an unknown status before starting and stops when it remains unavailable', async () => {
