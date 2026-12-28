@@ -223,6 +223,7 @@
       "<script src=\"/static/shared/mirror-grid.js\"></script>",
       "<link rel=\"stylesheet\" href=\"/static/css/alas-native.css\">",
       "<script defer src=\"/static/shared/alas-native.js\"></script>",
+      "<script defer src=\"/static/shared/mirror-panels.js\"></script>",
       "<script defer src=\"/static/shared/mirror-page.js\"></script>",
       "<link rel=\"stylesheet\" href=\"/static/css/interface-controls.css\">",
       "<script defer src=\"/static/shared/ui-hints.js\"></script>"

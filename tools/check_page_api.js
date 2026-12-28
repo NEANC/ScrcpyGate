@@ -129,6 +129,52 @@ test('every workbench drawer retains its own event backdrop', () => {
   }
 });
 
+// No admin subscription survives a close, and a mandatory password change owns focus.
+test('workbench panels open once and release the timeline listener on every exit', () => {
+  const assets = scripts['mirror.html'].join(' ');
+  assert.match(assets,/page-runtime\.js.*mirror-panels\.js.*mirror-page\.js/);
+  const nodes = new Map();
+  function getElementById(id) {
+    if (!nodes.has(id)) nodes.set(id, {
+      id, classList:{add(){}, remove(){}, contains:()=>false},style:{},
+      addEventListener(type,fn){this[type]=fn;},setAttribute(){},replaceChildren(){},appendChild(){},reset(){}
+    });
+    return nodes.get(id);
+  }
+  const document = {getElementById,createElement:()=>({}),body:getElementById('body')};
+  let admin = false, subscriptions = 0, active, escape;
+  const modal = {
+    open(id,opts){ active=id; escape=opts.onEscape; return true; },
+    close(){ active=null; }
+  };
+  const videoRecord = {
+    entries:()=>[],stats:()=>({total:0,error:0}),
+    subscribe(){ subscriptions++; return () => subscriptions--; }
+  };
+  const window = {ScrcpyGateUi:{modal},ScrcpyGateV2:{videoRecord}, matchMedia:()=>({addEventListener(){}})};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/mirror-panels.js'),'utf8'),{window,document});
+  const options = {tr:v=>v,isAdmin:()=>admin,onAlasClose(){}};
+  const panels = window.ScrcpyGateMirrorPanels(options);
+  assert.equal(window.ScrcpyGateMirrorPanels(options),panels);
+  const show = () => getElementById('record-item').click({preventDefault(){}});
+  show();
+  assert.equal(subscriptions,0);
+  admin=true;
+  show(); show();
+  assert.equal(subscriptions,1);
+  escape();
+  assert.equal(subscriptions,0);
+  show();
+  getElementById('tl-backdrop').click();
+  assert.equal(subscriptions,0);
+  show();
+  panels.open('up');
+  getElementById('up-panel').classList.contains = key => key==='password-required';
+  escape(); show();
+  assert.equal(active,'up-panel');
+  assert.equal(subscriptions,0);
+});
+
 // Repeated device reads must not force live ALAS discovery or reset the grid timer.
 test('ALAS availability is announced initially and only when it changes', async () => {
   const events = [];

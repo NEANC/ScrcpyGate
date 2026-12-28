@@ -323,13 +323,7 @@ document.addEventListener('DOMContentLoaded',function(){
       document.addEventListener('keydown',function(e){
         if(e.isComposing||e.keyCode===229||textSendComposing) return;
         if(e.key==='Escape'){
-          if(gridSettingsDialog&&gridSettingsDialog.classList.contains('open')) return;
-          if(tlPanel&&tlPanel.classList.contains('open')) return;
-          if((vpPanel&&vpPanel.classList.contains('open'))||(apPanel&&apPanel.classList.contains('open'))||(upPanel&&upPanel.classList.contains('open'))){
-            vpClose(); apClose(); upClose();
-            return;
-          }
-          closeFixedPops(); vpClose(); apClose(); upClose(); takeoverClose(); alasFloatClose(); textSendClose();
+          closeFixedPops(); takeoverClose(); alasFloatClose(); textSendClose();
           if(fullscreenActive){
             e.preventDefault();
             exitFullscreen();
@@ -521,6 +515,7 @@ document.addEventListener('DOMContentLoaded',function(){
       }
 
       /* ---------- 宫格视图（管理员：一次显示全部设备） ---------- */
+      const panels = window.ScrcpyGateMirrorPanels({tr, isAdmin:mirrorIsAdmin, onAlasClose:apRefreshStatus});
       function mirrorIsAdmin(){
         var u=(window.ScrcpyGateSession&&window.ScrcpyGateSession.current&&window.ScrcpyGateSession.current())||null;
         return !!u&&(u.roleKey==='admin'||u.role==='管理员'||u.isAdmin===true);
@@ -1130,14 +1125,12 @@ document.addEventListener('DOMContentLoaded',function(){
       var gridSettingsTrigger=document.getElementById('mg-settings');
       var gridControls=document.getElementById('mg-controls');
       var gridCompactQuery=window.matchMedia('(max-width:767px), (pointer:coarse) and (max-height:500px)');
+      // The first Escape closes the nested grid menu, the second closes the drawer.
       function closeGridSettings(){
-        if(!gridSettingsDialog) return;
         if(openGridMenu) openGridMenu.close();
-        gridSettingsDialog.classList.remove('open');
+        if(!gridSettingsDialog.classList.contains('open')) return;
+        window.ScrcpyGateUi.modal.close(gridSettingsDialog.id);
         gridSettingsBackdrop.classList.remove('open');
-        releasePanelFocus(gridSettingsDialog);
-        gridSettingsDialog.setAttribute('aria-hidden','true');
-        gridSettingsDialog.inert=true;
         gridSettingsBackdrop.setAttribute('aria-hidden','true');
       }
       function syncGridSettings(){
@@ -1150,19 +1143,15 @@ document.addEventListener('DOMContentLoaded',function(){
         if(wasOpen&&!compact) gridControls.querySelector('input').focus({preventScroll:true});
       }
       gridSettingsTrigger.addEventListener('click',function(){
-        rememberPanelOpener(gridSettingsDialog);
-        gridSettingsDialog.classList.add('open');
+        window.ScrcpyGateUi.modal.open(gridSettingsDialog.id, {
+          initialFocus:'#mg-settings-close', companions:[gridSettingsBackdrop.id],
+          onEscape:() => openGridMenu ? openGridMenu.close() : closeGridSettings()
+        });
         gridSettingsBackdrop.classList.add('open');
-        gridSettingsDialog.setAttribute('aria-hidden','false');
-        gridSettingsDialog.inert=false;
         gridSettingsBackdrop.setAttribute('aria-hidden','false');
-        document.getElementById('mg-settings-close').focus();
       });
       document.getElementById('mg-settings-close').addEventListener('click',closeGridSettings);
       gridSettingsBackdrop.addEventListener('click',closeGridSettings);
-      gridSettingsDialog.addEventListener('keydown',function(event){
-        if(event.key==='Escape'&&!event.defaultPrevented&&!openGridMenu){ event.preventDefault(); closeGridSettings(); }
-      });
       gridCompactQuery.addEventListener('change',syncGridSettings);
       syncGridSettings();
       if(window.ScrcpyGateI18n&&typeof window.ScrcpyGateI18n.on==='function'){
@@ -1539,9 +1528,7 @@ document.addEventListener('DOMContentLoaded',function(){
         if(!takeoverLayer||!takeoverDialog||takeoverBusy) return;
         takeoverReturnFocus=document.activeElement;
         closeFixedPops();
-        vpClose();
-        apClose();
-        upClose();
+        panels.close();
         takeoverSetStatus('',false);
         if(takeoverConfirmBtn){ takeoverConfirmBtn.disabled=false; takeoverConfirmBtn.removeAttribute('aria-busy'); }
         takeoverLayer.classList.add('open');
@@ -1618,9 +1605,7 @@ document.addEventListener('DOMContentLoaded',function(){
         if(textSendDialog.classList.contains('open')) return;
         textSendReturnFocus=document.activeElement;
         closeFixedPops();
-        vpClose();
-        apClose();
-        upClose();
+        panels.close();
         textSendSetStatus('',false);
         syncKeyboardInputMode();
         textSendLayer.classList.add('open');
@@ -3193,7 +3178,6 @@ document.addEventListener('DOMContentLoaded',function(){
 
       /* ---------- 画面菜单（显示与画质 · Apple 风格,与后台"画质与传输"对齐） ---------- */
       var vpPanel=document.getElementById('vp-panel');
-      var vpBackdrop=document.getElementById('vp-backdrop');
       var vpPresetsBox=document.getElementById('vp-presets');
       var vpFitSeg=document.getElementById('vp-fit');
       var vpModeSeg=document.getElementById('vp-mode');
@@ -3395,70 +3379,19 @@ document.addEventListener('DOMContentLoaded',function(){
           vpSetStatus('画质数据不可用,当前为内置默认值','error');
         });
       }
-      var panelOpeners=new WeakMap();
-      function rememberPanelOpener(panel){
-        if(panel&&!panel.classList.contains('open')) panelOpeners.set(panel,document.activeElement);
-      }
-      function releasePanelFocus(panel){
-        if(!panel||!panel.contains) return;
-        var active=document.activeElement;
-        if(active&&active!==document.body&&panel.contains(active)){
-          var opener=panelOpeners.get(panel);
-          if(opener&&opener.isConnected&&!opener.closest('[inert]')&&!opener.disabled) opener.focus({preventScroll:true});
-          else if(typeof active.blur==='function') active.blur();
-        }
-      }
-      document.addEventListener('keydown',function(event){
-        if(event.key!=='Tab') return;
-        var panel=[gridSettingsDialog,upPanel,tlPanel,apPanel,vpPanel].find(function(item){
-          return item&&item.classList.contains('open');
-        });
-        if(!panel) return;
-        var nodes=Array.prototype.filter.call(panel.querySelectorAll('button, [href], input, select, textarea, [tabindex]'),function(node){
-          return !node.disabled&&!node.closest('[hidden], [inert]')&&node.tabIndex>=0&&node.getClientRects().length&&getComputedStyle(node).visibility==='visible';
-        });
-        if(!nodes.length) return;
-        var first=nodes[0],last=nodes[nodes.length-1],active=document.activeElement;
-        if(!panel.contains(active)||(event.shiftKey?active===first:active===last)){
-          event.preventDefault();
-          (event.shiftKey?last:first).focus();
-        }
-      },true);
+      // Synchronize segment positions only after the picture controls are visible.
       function vpOpen(){
-        rememberPanelOpener(vpPanel);
+        if(!panels.open('vp')) return;
         if(!vpLoaded) vpLoad();
-        apClose();
-        upClose();
-        tlClose();
-        vpPanel.classList.add('open');
-        vpBackdrop.classList.add('open');
-        vpPanel.setAttribute('aria-hidden','false');
-        vpPanel.removeAttribute('inert');
-        vpBackdrop.setAttribute('aria-hidden','false');
-        document.body.classList.remove('sg-mobile-nav');
-        var scrim=document.getElementById('mobile-scrim');
-        if(scrim){ scrim.classList.remove('open'); scrim.setAttribute('aria-hidden','true'); }
         vpPanel.classList.add('segment-initializing');
         vpSyncSegs();
         void vpPanel.offsetWidth;
         vpPanel.classList.remove('segment-initializing');
-        var closeBtn=document.getElementById('vp-close');
-        if(closeBtn) closeBtn.focus();
-      }
-      function vpClose(){
-        vpPanel.classList.remove('open');
-        vpBackdrop.classList.remove('open');
-        releasePanelFocus(vpPanel);
-        vpPanel.setAttribute('aria-hidden','true');
-        vpPanel.setAttribute('inert','');
-        vpBackdrop.setAttribute('aria-hidden','true');
       }
       document.getElementById('visual-item').addEventListener('click',function(e){
         e.preventDefault();
         vpOpen();
       });
-      document.getElementById('vp-close').addEventListener('click',vpClose);
-      vpBackdrop.addEventListener('click',vpClose);
       vpFitSeg.querySelectorAll('button').forEach(function(btn){
         btn.addEventListener('click',function(){
           vpFit=btn.getAttribute('data-fit');
@@ -3484,8 +3417,6 @@ document.addEventListener('DOMContentLoaded',function(){
       window.addEventListener('resize',function(){ if(vpPanel.classList.contains('open')) vpSyncSegs(); });
 
       /* ---------- ALAS 菜单（与后台"ALAS 管理"对齐 · Apple 风格） ---------- */
-      var apPanel=document.getElementById('ap-panel');
-      var apBackdrop=document.getElementById('ap-backdrop');
       var apDeviceName=document.getElementById('ap-device-name');
       var apDeviceMeta=document.getElementById('ap-device-meta');
       var apConfigSingle=document.getElementById('ap-config-single');
@@ -3554,7 +3485,7 @@ document.addEventListener('DOMContentLoaded',function(){
           else el.setAttribute('inert','');
         });
         if(!showAlas){
-          apClose();
+          panels.close('ap');
           alasFloatClose();
         }
         normalizeDockSeparators();
@@ -3673,86 +3604,6 @@ document.addEventListener('DOMContentLoaded',function(){
         });
       }
 
-      /* ---------- 本机投屏诊断时间线 ---------- */
-      var tlPanel=document.getElementById('tl-panel');
-      var tlBackdrop=document.getElementById('tl-backdrop');
-      var tlList=document.getElementById('tl-list');
-      var tlStats=document.getElementById('tl-stats');
-      var tlUnsubscribe=null;
-      // timelineApi returns the browser-local timeline exposed by the transport.
-      function timelineApi(){ return window.ScrcpyGateV2&&window.ScrcpyGateV2.videoRecord; }
-      // renderRecordTimeline refreshes the bounded event list and summary counts.
-      function renderRecordTimeline(){
-        var api=timelineApi();
-        var entries=api?api.entries():[];
-        if(tlStats){ var stats=api?api.stats():{}; tlStats.textContent=tr('事件')+' '+Number(stats.total||0)+' · '+tr('错误')+' '+Number(stats.error||0); }
-        if(!tlList) return;
-        tlList.replaceChildren();
-        if(!entries.length){
-          var empty=document.createElement('li');
-          empty.className='tl-empty';
-          empty.textContent=tr('暂无连接或播放事件');
-          tlList.appendChild(empty);
-        }
-        entries.forEach(function(entry){
-          var row=document.createElement('li');
-          var time=document.createElement('time');
-          time.dateTime=new Date(entry.t).toISOString();
-          time.textContent=new Date(entry.t).toLocaleTimeString();
-          var text=document.createElement('span');
-          text.textContent='['+entry.kind+'] '+entry.text;
-          row.className='tl-row'+(entry.level==='error'?' error':entry.level==='warn'?' warn':'');
-          row.append(time,text);
-          tlList.appendChild(row);
-        });
-      }
-      // tlOpen opens the admin panel and subscribes only while it is visible.
-      function tlOpen(){
-        if(!mirrorIsAdmin()||!tlPanel) return;
-        rememberPanelOpener(tlPanel); vpClose(); apClose(); upClose();
-        renderRecordTimeline();
-        tlPanel.classList.add('open'); tlBackdrop.classList.add('open');
-        tlPanel.setAttribute('aria-hidden','false'); tlPanel.removeAttribute('inert');
-        tlBackdrop.setAttribute('aria-hidden','false');
-        var api=timelineApi();
-        if(api&&!tlUnsubscribe) tlUnsubscribe=api.subscribe(renderRecordTimeline);
-        var closeBtn=document.getElementById('tl-close'); if(closeBtn) closeBtn.focus();
-      }
-      // tlClose removes the temporary event subscription and restores focus.
-      function tlClose(){
-        if(typeof tlUnsubscribe==='function'){ tlUnsubscribe(); tlUnsubscribe=null; }
-        if(!tlPanel) return;
-        tlPanel.classList.remove('open'); tlBackdrop.classList.remove('open');
-        releasePanelFocus(tlPanel); tlPanel.setAttribute('aria-hidden','true');
-        tlPanel.setAttribute('inert',''); tlBackdrop.setAttribute('aria-hidden','true');
-      }
-      // tlExport downloads the current compact timeline as JSON.
-      function tlExport(){
-        var api=timelineApi(); if(!api) return;
-        var url=URL.createObjectURL(new Blob([JSON.stringify(api.json())],{type:'application/json'}));
-        var link=document.createElement('a');
-        link.href=url; link.download='scrcpygate-mirror-record.json';
-        document.body.appendChild(link); link.click(); document.body.removeChild(link);
-        window.setTimeout(function(){ URL.revokeObjectURL(url); },4000);
-      }
-      (function initTimelinePanel(){
-        var trigger=document.getElementById('record-item');
-        if(trigger) trigger.addEventListener('click',function(event){
-          event.preventDefault(); if(!mirrorIsAdmin()) return;
-          tlOpen();
-        });
-        var closeBtn=document.getElementById('tl-close'); if(closeBtn) closeBtn.addEventListener('click',tlClose);
-        if(tlBackdrop) tlBackdrop.addEventListener('click',tlClose);
-        var exportBtn=document.getElementById('tl-export'); if(exportBtn) exportBtn.addEventListener('click',tlExport);
-        var clearBtn=document.getElementById('tl-clear');
-        if(clearBtn) clearBtn.addEventListener('click',function(){ var api=timelineApi(); if(api){api.clear();renderRecordTimeline();} });
-        var stopBtn=document.getElementById('tl-stop');
-        if(stopBtn) stopBtn.addEventListener('click',function(){
-          var paused=stopBtn.getAttribute('aria-pressed')!=='true';
-          if(timelineApi().setPaused(paused)) stopBtn.setAttribute('aria-pressed',String(paused));
-        });
-        document.addEventListener('keydown',function(event){ if(event.key==='Escape'&&tlPanel&&tlPanel.classList.contains('open')) tlClose(); });
-      })();
       /* ---------- 底部菜单编排（一级 / 二级 + 顺序） ----------
          一级 = 画面下方控制栏，二级 = 「更多」弹出菜单。拖到哪一级就渲染到哪一级：
          元素本身不动代码、只在两个容器之间搬移，外观由所在容器决定（见 mirror-page.css
@@ -4275,35 +4126,6 @@ document.addEventListener('DOMContentLoaded',function(){
         apRenderState();
         apLoadConfigs(false);
       }
-      function apOpen(){
-        if(!workbenchAlasVisible||!workbenchAlasEnabled) return;
-        rememberPanelOpener(apPanel);
-        apRefreshStatus();
-        vpClose();
-        upClose();
-        tlClose();
-        apPanel.classList.add('open');
-        apBackdrop.classList.add('open');
-        apPanel.setAttribute('aria-hidden','false');
-        apPanel.removeAttribute('inert');
-        apBackdrop.setAttribute('aria-hidden','false');
-        document.body.classList.remove('sg-mobile-nav');
-        var scrim=document.getElementById('mobile-scrim');
-        if(scrim){ scrim.classList.remove('open'); scrim.setAttribute('aria-hidden','true'); }
-        apRenderDevice();
-        var closeBtn=document.getElementById('ap-close');
-        if(closeBtn) closeBtn.focus();
-      }
-      function apClose(){
-        var wasOpen=apPanel.classList.contains('open');
-        apPanel.classList.remove('open');
-        apBackdrop.classList.remove('open');
-        releasePanelFocus(apPanel);
-        apPanel.setAttribute('aria-hidden','true');
-        apPanel.setAttribute('inert','');
-        apBackdrop.setAttribute('aria-hidden','true');
-        if(wasOpen) apRefreshStatus();
-      }
       function alasIsMobileViewport(){
         if(!window.matchMedia) return window.innerWidth<=640;
         return window.matchMedia('(max-width: 640px)').matches || window.matchMedia('(pointer: coarse)').matches;
@@ -4403,9 +4225,7 @@ document.addEventListener('DOMContentLoaded',function(){
         if(!workbenchAlasVisible||!workbenchAlasEnabled) return false;
         if(!apConfig || !apDevice()) return false;
         alasFloatReturnFocus=document.getElementById('alas-item')||trigger||null;
-        vpClose();
-        apClose();
-        upClose();
+        panels.close();
         var subtitle=document.getElementById('alas-float-subtitle');
         subtitle.textContent=[selectedDevice?.name,apConfig?.name].filter(Boolean).join(' · ');
         subtitle.title=subtitle.textContent;
@@ -4470,18 +4290,16 @@ document.addEventListener('DOMContentLoaded',function(){
       });
       document.getElementById('alas-item').addEventListener('click',function(e){
         e.preventDefault();
-        if(!workbenchAlasVisible||!workbenchAlasEnabled) return;
-        apOpen();
+        if(!workbenchAlasVisible||!workbenchAlasEnabled||!panels.open('ap')) return;
+        apRefreshStatus();
+        apRenderDevice();
       });
-      document.getElementById('ap-close').addEventListener('click',apClose);
-      apBackdrop.addEventListener('click',apClose);
       apToggle.addEventListener('click',apToggleRun);
       if(apBottomToggle) apBottomToggle.addEventListener('click',function(){ apToggleRun(); });
       apRefresh.addEventListener('click',function(){ if(!apBusy) apLoadConfigs(true); });
 
       /* ---------- 账户菜单（资料、偏好与安全 · Apple 风格） ---------- */
       var upPanel=document.getElementById('up-panel');
-      var upBackdrop=document.getElementById('up-backdrop');
       var upAvatar=document.getElementById('up-avatar');
       var upName=document.getElementById('up-name');
       var upUsername=document.getElementById('up-username');
@@ -4589,34 +4407,12 @@ document.addEventListener('DOMContentLoaded',function(){
           showToast('退出服务不可用，请重试');
         }
       }
+      // Forced changes start in the current-password field and keep the drawer open.
       function upOpen(){
-        rememberPanelOpener(upPanel);
-        vpClose();
-        apClose();
-        tlClose();
-        upPanel.classList.add('open');
-        upBackdrop.classList.add('open');
-        upPanel.setAttribute('aria-hidden','false');
-        upPanel.removeAttribute('inert');
-        upBackdrop.setAttribute('aria-hidden','false');
-        document.body.classList.remove('sg-mobile-nav');
-        var scrim=document.getElementById('mobile-scrim');
-        if(scrim){ scrim.classList.remove('open'); scrim.setAttribute('aria-hidden','true'); }
+        panels.open('up', forcedPasswordChange ? '#up-cur' : '#up-close');
         upRenderIdentity();
         upRenderExpiry();
-        var closeBtn=document.getElementById('up-close');
         if(forcedPasswordChange) upCur.focus();
-        else if(closeBtn) closeBtn.focus();
-      }
-      function upClose(){
-        if(forcedPasswordChange) return;
-        if(upPasswordForm) upPasswordForm.reset();
-        upPanel.classList.remove('open');
-        upBackdrop.classList.remove('open');
-        releasePanelFocus(upPanel);
-        upPanel.setAttribute('aria-hidden','true');
-        upPanel.setAttribute('inert','');
-        upBackdrop.setAttribute('aria-hidden','true');
       }
       function showForcedPasswordChange(){
         forcedPasswordChange=true;
@@ -4628,16 +4424,6 @@ document.addEventListener('DOMContentLoaded',function(){
         upReminder.hidden=true;
         upOpen();
       }
-      upPanel.addEventListener('keydown',function(e){
-        if(!forcedPasswordChange||e.key!=='Tab') return;
-        var controls=Array.prototype.filter.call(upPanel.querySelectorAll('input,button'),function(el){
-          return !el.disabled && !el.hidden && el.getClientRects().length>0;
-        });
-        if(!controls.length) return;
-        var first=controls[0],last=controls[controls.length-1];
-        if(e.shiftKey && document.activeElement===first){ e.preventDefault(); last.focus(); }
-        else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); }
-      });
       document.getElementById('up-reminder-change').addEventListener('click',function(){
         upReminder.hidden=true;
         upCur.focus();
@@ -4663,8 +4449,6 @@ document.addEventListener('DOMContentLoaded',function(){
         }).catch(function(){});
       }
       document.getElementById('topnav-account').addEventListener('click',upOpen);
-      document.getElementById('up-close').addEventListener('click',upClose);
-      upBackdrop.addEventListener('click',upClose);
       var upPasswordForm=document.getElementById('up-password-form');
       if(upPasswordForm){
         upPasswordForm.addEventListener('submit',function(e){ e.preventDefault(); upChangePassword(); });
@@ -4685,32 +4469,6 @@ document.addEventListener('DOMContentLoaded',function(){
           .finally(function(){upBusy=false;button.disabled=false;upCur.value='';});
       });
       document.getElementById('up-logout').addEventListener('click',upLogout);
-
-      /* 断点切换会同时改变面板的停靠方向与隐藏方向（>640px 为右侧抽屉、关闭时
-         停在 translateX(105%)；≤640px 为底部抽屉、关闭时停在 translateY(105%)）。
-         若保留 transform 过渡，关闭状态的面板会在矩阵插值下沿对角线扫过整个
-         画面（实测 x=1220→0、y=0→937，约 300ms），因此切换瞬间临时禁用过渡。 */
-      var panelLayoutQuery=window.matchMedia?window.matchMedia('(max-width:640px)'):null;
-      function closePanelsOnLayoutChange(){
-        var panels=[vpPanel,apPanel,upPanel,tlPanel];
-        panels.forEach(function(panel){ if(panel&&panel.style) panel.style.transition='none'; });
-        vpClose();
-        apClose();
-        upClose();
-        tlClose();
-        var restore=function(){
-          panels.forEach(function(panel){ if(panel&&panel.style) panel.style.transition=''; });
-        };
-        if(window.requestAnimationFrame){
-          window.requestAnimationFrame(function(){ window.requestAnimationFrame(restore); });
-        }else{
-          window.setTimeout(restore,32);
-        }
-      }
-      if(panelLayoutQuery){
-        if(typeof panelLayoutQuery.addEventListener==='function') panelLayoutQuery.addEventListener('change',closePanelsOnLayoutChange);
-        else if(typeof panelLayoutQuery.addListener==='function') panelLayoutQuery.addListener(closePanelsOnLayoutChange);
-      }
 
       /* ---------- 初始渲染 ---------- */
       setWatchState('idle');
