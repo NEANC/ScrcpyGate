@@ -4,7 +4,7 @@ import labels from './labels.json'
 export interface Audit {
   event_id:string; ts:number; username:string; action:string; outcome:string; severity:string
   device_name?:string; target_type?:string; target_id?:string; detail:string; reason:string
-  source_ip:string; request_id:string; metadata?:Record<string,unknown>
+  source_ip:string; request_id:string; user_agent?:string; schema_version?:number; actor_role?:string; event_hash?:string; prev_hash?:string; metadata?:Record<string,unknown>
 }
 
 // Unknown machine codes stay searchable when the server adds new events.

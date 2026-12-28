@@ -4,6 +4,7 @@ import { Download, RefreshCw } from '@lucide/vue'
 import { request, saveFile } from '../api'
 import { dateTime, errorText, t, toast } from '../app'
 import Retention from './Retention.vue'
+import { fileText } from './logfiles'
 
 interface Row {
   id:number; ts:number; source_ip:string; method:string; route_template:string; path_sample:string
@@ -66,12 +67,6 @@ async function save() {
   } finally { busy.value=false }
 }
 
-// Quote all cells and prevent imported request data from being evaluated as a formula.
-function cell(input:unknown) {
-  const value=String(input??'')
-  return '"'+(/^\s*[=+@-]/.test(value)?"'":'')+value.replaceAll('"','""')+'"'
-}
-
 // Access exports are JSON envelopes even when the user chooses a CSV file.
 async function exportRecords(format:'csv'|'json') {
   if (busy.value) return
@@ -80,7 +75,7 @@ async function exportRecords(format:'csv'|'json') {
     const result=await request<{records:Row[];truncated:boolean}>('/api/admin/access/export',{method:'POST',body:filters(),timeout:45000})
     const keys=['ts','source_ip','ip_version','identity','account','method','kind','route_template','path_sample','status','duration_ms','decision','request_id','user_agent']
     const csv=format==='csv'
-    const content=csv?'\uFEFF'+[keys.join(','),...result.records.map(row=>keys.map(k=>cell(row[k])).join(','))].join('\r\n'):JSON.stringify(result,null,2)
+    const content=csv?fileText(result.records,'csv',keys):JSON.stringify(result,null,2)
     saveFile(new Blob([content],{type:csv?'text/csv;charset=utf-8':'application/json'}),'scrcpygate-access.'+format)
     if (result.truncated) toast(t('仅导出了最新记录，请缩小筛选范围。','Export limited to latest records. Narrow the range.'))
   } catch(e) { toast(errorText(e),'error') }
