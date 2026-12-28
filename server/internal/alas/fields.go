@@ -95,6 +95,10 @@ func (s *session) field(w widget, task string) *Field {
 		}
 		switch f.Type {
 		case "text", "textarea":
+			// PyWebIO reads a cleared text widget back as null. Missing pins must remain absent.
+			if f.Value == nil {
+				f.Value = ""
+			}
 			f.Options = nil
 		case "select", "checkbox":
 			if f.Type == "checkbox" {
@@ -260,7 +264,7 @@ func (c Client) Edit(ctx context.Context, name, task string, access TaskAccess, 
 	if e != nil {
 		return Page{}, e
 	}
-	if fmt.Sprint(p.Value(key)) != fmt.Sprint(value) {
+	if got := p.Value(key); got == nil || fmt.Sprint(got) != fmt.Sprint(value) {
 		return Page{}, ErrConflict
 	}
 	return p, nil

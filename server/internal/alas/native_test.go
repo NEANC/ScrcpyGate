@@ -122,6 +122,22 @@ func TestPrivateFields(t *testing.T) {
 	}
 }
 
+// TestClearedText verifies that PyWebIO's null readback matches a cleared input, never a missing pin.
+func TestClearedText(t *testing.T) {
+	s := session{pins: map[string]string{"Alas_name": "callback"}}
+	for _, kind := range []string{"text", "textarea"} {
+		w := widget{Scope: "#pywebio-scope-group_Emulator", Contents: []widget{{Type: "pin", Input: &Field{Name: "Alas_name", Type: kind}}}}
+		f := s.field(w, "Alas")
+		if f == nil || f.Value != "" {
+			t.Fatalf("cleared %s: %#v", kind, f)
+		}
+		p := Page{Fields: []Field{*f}}
+		if p.Value("missing") != nil {
+			t.Fatal("absent fields must remain distinct")
+		}
+	}
+}
+
 // TestScopeSwitch rejects a navigation event for a different instance and ignores unrelated buttons.
 func TestScopeSwitch(t *testing.T) {
 	s := session{selected: true, name: "alpha"}
