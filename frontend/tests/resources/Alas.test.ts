@@ -52,6 +52,8 @@ describe('Alas', () => {
     await inputs[1].setValue(false)
     await wrapper.get('dialog button.primary').trigger('click')
     expect(request).toHaveBeenCalledWith('/api/admin/alas',{method:'PUT',body:{hidden_tasks:['Other','Daily'],hidden_webui_menus:[]}})
+    await flushPromises()
+    expect(request.mock.calls.filter(([path])=>path==='/api/admin/alas')).toHaveLength(2)
     wrapper.unmount()
   })
 

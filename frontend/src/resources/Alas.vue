@@ -209,9 +209,9 @@ async function saveMenu() {
   if(!menuReady.value||busy.value)return
   busy.value=true
   try {
-    await request('/api/admin/alas',{method:'PUT',body:{hidden_tasks:hideTasks.value,hidden_webui_menus:hideWebUI.value}})
+    const {settings}=await request<{settings:Settings}>('/api/admin/alas',{method:'PUT',body:{hidden_tasks:hideTasks.value,hidden_webui_menus:hideWebUI.value}})
+    if(overview.value)Object.assign(overview.value.settings,settings)
     menuOpen.value = false
-    await load()
   } catch (reason) { error.value = errorText(reason) }
   finally {busy.value=false}
 }
