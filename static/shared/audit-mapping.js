@@ -690,9 +690,5 @@
 
   var owner = Object.freeze(mapping);
   global.ScrcpyGateAuditMapping = owner;
-  // Pages that still include the legacy dashboard asset get the same object;
-  // the compatibility proxy is deliberately not replaced.
-  if (!global.ScrcpyGateDashboard || global.ScrcpyGateDashboard.__auditCompatibilityProxy === true) {
-    global.ScrcpyGateDashboard = owner;
-  }
+  global.ScrcpyGateDashboard = owner;
 })(window);

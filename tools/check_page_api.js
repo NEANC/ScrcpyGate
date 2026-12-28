@@ -48,7 +48,7 @@ function workbenchClient(notify = () => {}) {
   const ctx = {window, document, CustomEvent:class {
     constructor(type, options) { this.type = type; this.detail = options.detail; }
   }};
-  for (const name of ['api','session','users-api','v2-adapter']) {
+  for (const name of ['api','session','audit-mapping','dashboard-state','users-api','v2-adapter']) {
     vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/'+name+'.js'),'utf8'),ctx);
   }
   window.ScrcpyGateSession.current = () => ({roleKey:'admin'});
@@ -276,4 +276,27 @@ test('user pairing waits for a selection and respects later manual edits', async
   finish();
   await next;
   assert.equal(device.value,'auto');
+});
+
+// The adapter and its page scripts must share the same status and audit vocabulary.
+test('dashboard pages use only the shared labels and state model', async () => {
+  for (const [page,assets] of Object.entries(scripts)) {
+    const adapter = assets.findIndex(s => s.includes('v2-adapter.js'));
+    if (adapter < 0) continue;
+    assert.ok(!assets.some(s=>s.includes('admin-dashboard.js')),page);
+    for (const name of ['audit-mapping.js','dashboard-state.js']) {
+      const index = assets.findIndex(s => s.includes(name));
+      assert.ok(index >= 0 && index < adapter && !assets[index].includes('defer'),page);
+    }
+  }
+  const api = workbenchClient();
+  api.request = async () => ({
+    users:[{username:'a',enabled:false}],
+    devices:[{id:'one',public_id:'dev_1'},{id:'two',public_id:'dev_2'}],
+    alas:{configs:['Demo','Other'],bindings:[{config_name:'Demo',device_id:'dev_1',username:'a'},
+      {config_name:'Other',device_id:'dev_2'}],
+      config_statuses:[{config:'Demo',status:'running'},{config:'Other',status:'disconnected'}]}
+  });
+  const dashboard = await api.configured('dashboard.overview');
+  assert.deepEqual(Array.from(dashboard.items,d=>d.alasStatusCode),['disabled','unreachable']);
 });

@@ -246,14 +246,7 @@
       keepalive: options.keepalive === true,
       signal: signal
     };
-    // 页面可以在 <head> 里预取读模型（static/shared/read-prefetch.js）：同 URL 的 GET
-    // 直接复用它已经拿到的 Response，省掉一个 JS 加载周期。预取失败返回 null，此处重发。
-    var prefetch = method === 'GET' && window.ScrcpyGatePrefetch;
-    var warmResponse = prefetch ? prefetch.take(url) : null;
-    var responsePromise = warmResponse
-      ? warmResponse.then(function (response) { return response || window.fetch(url, fetchOptions); })
-      : window.fetch(url, fetchOptions);
-    var promise = responsePromise.then(function (response) {
+    var promise = window.fetch(url, fetchOptions).then(function (response) {
       return parseBody(response).then(function (payload) {
         var retryMs = retryAfterMs(response);
         if (payload && payload.__invalidJson) {

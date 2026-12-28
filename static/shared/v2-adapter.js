@@ -1117,102 +1117,9 @@
     });
   }
 
-  function dashboardAlasRefs(item) {
-    if (window.ScrcpyGateDashboardState && typeof window.ScrcpyGateDashboardState.refs === 'function') {
-      return window.ScrcpyGateDashboardState.refs(item);
-    }
-    var values = item ? [
-      item.public_id, item.publicId, item.public_device_id, item.publicDeviceId,
-      item.device_id, item.deviceId, item.id, item.internal_id, item.internalId
-    ] : [];
-    var refs = [];
-    values.forEach(function (value) {
-      var ref = String(value || '').trim();
-      if (ref && refs.indexOf(ref) < 0) refs.push(ref);
-    });
-    return refs;
-  }
+  const dashboardState = window.ScrcpyGateDashboardState;
 
-  function dashboardAlasFalse(value) {
-    if (window.ScrcpyGateDashboardState && typeof window.ScrcpyGateDashboardState.falseValue === 'function') {
-      return window.ScrcpyGateDashboardState.falseValue(value);
-    }
-    return value === false || value === 0 || value === '0' || String(value || '').toLowerCase() === 'false';
-  }
-
-  function dashboardAlasEntry(item, binding, user) {
-    if (window.ScrcpyGateDashboardState && typeof window.ScrcpyGateDashboardState.entry === 'function') {
-      return window.ScrcpyGateDashboardState.entry(item, binding, user);
-    }
-    var userState = String(user && (user.expiration_state || user.status || '') || '').toLowerCase();
-    var userInactive = !!user && (
-      dashboardAlasFalse(user.enabled) || dashboardAlasFalse(user.is_active) || dashboardAlasFalse(user.isActive) ||
-      userState === 'disabled' || userState === 'expired' || userState === 'inactive'
-    );
-    if (userInactive) {
-      var inactiveCode = userState === 'expired' ? 'expired' : 'disabled';
-      return { code: inactiveCode, label: inactiveCode === 'expired' ? '已到期' : '已停用', tone: 'none', error: false };
-    }
-    var raw = String(item && (item.status || item.state || item.status_label || item.statusLabel) || 'unknown').trim().toLowerCase();
-    var aliases = {
-      '运行中': 'running', '在线': 'connected', '已连接': 'connected',
-      '已停止': 'stopped', '已停用': 'disabled', '已到期': 'expired',
-      '未配置': 'unconfigured', '未检查': 'unknown', '异常': 'error',
-      '不可达': 'unreachable', 'healthy': 'running', 'ok': 'running',
-      'failed': 'error', 'failure': 'error'
-    };
-    raw = aliases[raw] || raw;
-    if (raw === 'idle') raw = 'stopped';
-    if (raw === 'online') raw = 'connected';
-    var errorStates = ['error', 'partial_error', 'partial', 'disconnected', 'unreachable', 'timeout', 'token_missing', 'token_invalid', 'http_error', 'invalid_config'];
-    var neutralStates = ['stopped', 'disabled', 'unconfigured', 'unknown', 'expired'];
-    if (errorStates.indexOf(raw) >= 0 || (item && item.ok === false && neutralStates.indexOf(raw) < 0)) {
-      var errorCode = raw === 'disconnected' || raw === 'unreachable' || raw === 'timeout' ? 'unreachable' : 'error';
-      return { code: errorCode, label: errorCode === 'unreachable' ? '不可达' : '异常', tone: 'error', error: true };
-    }
-    if (raw === 'running') return { code: 'running', label: '运行中', tone: 'ok', error: false };
-    if (raw === 'connected') return { code: 'connected', label: '已连接', tone: 'ok', error: false };
-    if (raw === 'stopped') return { code: 'stopped', label: '已停止', tone: 'none', error: false };
-    if (raw === 'disabled') return { code: 'disabled', label: '已停用', tone: 'none', error: false };
-    if (raw === 'expired') return { code: 'expired', label: '已到期', tone: 'none', error: false };
-    if (raw === 'unconfigured') return { code: 'unconfigured', label: '未配置', tone: 'none', error: false };
-    return { code: 'unknown', label: '未检查', tone: 'none', error: false };
-  }
-
-  function dashboardAlasAggregate(entries, fallback) {
-    if (window.ScrcpyGateDashboardState && typeof window.ScrcpyGateDashboardState.aggregate === 'function') {
-      return window.ScrcpyGateDashboardState.aggregate(entries, fallback);
-    }
-    var list = (entries || []).filter(function (entry) { return !!entry; });
-    if (!list.length) {
-      var fallbackCode = String(fallback || 'unknown').toLowerCase();
-      if (fallbackCode === 'unbound') return { code: 'unbound', label: '未关联', tone: 'none', error: false };
-      return dashboardAlasEntry({ status: fallbackCode }, null, null);
-    }
-    var errors = list.filter(function (entry) { return entry.error === true || entry.tone === 'error'; });
-    if (errors.length === list.length) {
-      var allUnreachable = errors.every(function (entry) { return entry.code === 'unreachable'; });
-      return { code: allUnreachable ? 'unreachable' : 'error', label: allUnreachable ? '不可达' : '异常', tone: 'error', error: true };
-    }
-    if (errors.length) return { code: 'partial_error', label: '部分异常', tone: 'error', error: true };
-    if (list.some(function (entry) { return entry.tone === 'ok'; })) {
-      return { code: 'running', label: '运行中', tone: 'ok', error: false };
-    }
-    if (list.every(function (entry) { return entry.code === 'expired'; })) {
-      return { code: 'expired', label: '已到期', tone: 'none', error: false };
-    }
-    if (list.every(function (entry) { return entry.code === 'disabled'; })) {
-      return { code: 'disabled', label: '已停用', tone: 'none', error: false };
-    }
-    if (list.every(function (entry) { return entry.code === 'unconfigured'; })) {
-      return { code: 'unconfigured', label: '未配置', tone: 'none', error: false };
-    }
-    if (list.some(function (entry) { return entry.code === 'unknown'; })) {
-      return { code: 'unknown', label: '未检查', tone: 'none', error: false };
-    }
-    return { code: 'stopped', label: '已停止', tone: 'none', error: false };
-  }
-
+  // Apply the same instance and account rules to the summary and per-device rows.
   function handlerDashboardOverview(opts) {
     opts = opts || {};
     var query = opts.query || { runtime: '1' };
@@ -1251,7 +1158,7 @@
       bindings.forEach(function (binding) {
         var config = String(binding.config_name || binding.configName || '').trim();
         if (config && !bindingByConfig[config]) bindingByConfig[config] = binding;
-        dashboardAlasRefs(binding).forEach(function (deviceId) {
+        dashboardState.refs(binding).forEach(function (deviceId) {
           if (!bindingByDevice[deviceId]) bindingByDevice[deviceId] = [];
           if (bindingByDevice[deviceId].indexOf(binding) < 0) bindingByDevice[deviceId].push(binding);
         });
@@ -1269,20 +1176,20 @@
         var binding = bindingByConfig[config];
         var item = statusByConfig[config];
         var owner = binding && binding.username || item && item.username;
-        return dashboardAlasEntry(item, binding, usersByName[String(owner || '').trim()]);
+        return dashboardState.entry(item, binding, usersByName[String(owner || '').trim()]);
       });
       var summaryFallback = configNames.length ? null : (alas.status || (alas.configured ? 'unknown' : 'disabled'));
-      var summaryState = dashboardAlasAggregate(summaryEntries, summaryFallback);
+      var summaryState = dashboardState.aggregate(summaryEntries, summaryFallback);
       // A catalog-level failure is an independent service problem. Keep it in
       // the card summary without applying it to unrelated device rows.
       if (alas.catalog_error && summaryState.tone !== 'error') {
         summaryState = summaryEntries.length
           ? { code: 'partial_error', label: '部分异常', tone: 'error', error: true }
-          : dashboardAlasAggregate([], 'error');
+          : dashboardState.aggregate([], 'error');
       }
       devices = devices.map(function (device) {
         var deviceBindings = [];
-        dashboardAlasRefs(device).forEach(function (deviceId) {
+        dashboardState.refs(device).forEach(function (deviceId) {
           (bindingByDevice[deviceId] || []).forEach(function (binding) {
             if (deviceBindings.indexOf(binding) < 0) deviceBindings.push(binding);
           });
@@ -1291,9 +1198,9 @@
           var config = String(binding.config_name || binding.configName || '').trim();
           var item = statusByConfig[config];
           var owner = binding.username || item && item.username;
-          return dashboardAlasEntry(item, binding, usersByName[String(owner || '').trim()]);
+          return dashboardState.entry(item, binding, usersByName[String(owner || '').trim()]);
         });
-        var deviceState = dashboardAlasAggregate(deviceEntries, deviceBindings.length ? null : 'unbound');
+        var deviceState = dashboardState.aggregate(deviceEntries, deviceBindings.length ? null : 'unbound');
         var next = Object.assign({}, device);
         next.alasStatus = deviceState.label;
         next.alasStatusCode = deviceState.code;
@@ -2007,7 +1914,7 @@
   Api.register({
     ...media?.handlers,
     ...window.ScrcpyGateUsersApi?.({ ...shared, calendarDaysUntil, expiryEpoch }),
-    ...window.ScrcpyGateAlasApi?.({ ...shared, dashboardAlasEntry, fmtTs, unsupportedError }),
+    ...window.ScrcpyGateAlasApi?.({ ...shared, dashboardAlasEntry:dashboardState.entry, fmtTs, unsupportedError }),
     'account.password': handlerAccountPassword,
     'account.policy': handlerAccountPolicy,
     'account.policy.update': handlerAccountPolicyUpdate,
