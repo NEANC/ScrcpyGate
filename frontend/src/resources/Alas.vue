@@ -1,20 +1,19 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   Activity,
   Bot,
+  CircleCheck,
   EyeOff,
   ExternalLink,
   Link2,
-  Play,
   RefreshCw,
+  Search,
   Settings,
   ShieldCheck,
-  Square,
-  UserRound,
 } from '@lucide/vue';
 import { ApiError, request } from '../api';
-import { errorText, t, toast } from '../app';
+import { dateTime, errorText, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
 import AlasEditor from './AlasEditor.vue';
 
@@ -73,6 +72,7 @@ const loading = ref(false);
 const error = ref('');
 const tab = ref<'users' | 'configs'>('users');
 const userSearch = ref('');
+const userFilter = ref('all');
 const configSearch = ref('');
 const selectedUser = ref('');
 const selectedConfig = ref('');
@@ -106,38 +106,83 @@ const menuConfig = ref('');
 const configNames = computed(() => [
   ...new Set([...(overview.value?.status.remote_configs ?? []), ...(overview.value?.bound_configs ?? [])]),
 ]);
-const users = computed(() =>
-  (overview.value?.users ?? []).filter((user) =>
-    user.username.toLocaleLowerCase().includes(userSearch.value.toLocaleLowerCase()),
-  ),
-);
+const ownership = computed(() => {
+  const byUser = new Map<string, Binding[]>();
+  const devices = new Map<string, string>();
+  const conflicts = new Set<string>();
+  for (const row of overview.value?.assignments ?? []) {
+    const rows = byUser.get(row.username) ?? [];
+    rows.push(row);
+    byUser.set(row.username, rows);
+    if (!row.device_id) continue;
+    const previous = devices.get(row.config_name);
+    if (previous && previous !== row.device_id) conflicts.add(row.config_name);
+    devices.set(row.config_name, row.device_id);
+  }
+  return { byUser, conflicts };
+});
+const users = computed(() => {
+  const query = userSearch.value.trim().toLocaleLowerCase();
+  return (overview.value?.users ?? []).filter(({ username }) => {
+    if (!username.toLocaleLowerCase().includes(query)) return false;
+    const rows = ownership.value.byUser.get(username) ?? [];
+    if (userFilter.value === 'conflict') return rows.some((row) => ownership.value.conflicts.has(row.config_name));
+    if (userFilter.value === 'linked') return rows.length > 0;
+    if (userFilter.value === 'unlinked') return !rows.length;
+    return true;
+  });
+});
 const configs = computed(() =>
   configNames.value.filter((name) => name.toLocaleLowerCase().includes(configSearch.value.toLocaleLowerCase())),
 );
-const selected = computed(() => overview.value?.users.find((user) => user.username === selectedUser.value));
-const selectedBindings = computed(() =>
-  (overview.value?.assignments ?? []).filter((row) => row.username === selectedUser.value),
-);
+watch(users, (visible) => {
+  if (!visible.some((user) => user.username === selectedUser.value)) selectedUser.value = visible[0]?.username ?? '';
+});
+const selected = computed(() => users.value.find((user) => user.username === selectedUser.value));
+const selectedBindings = computed(() => ownership.value.byUser.get(selectedUser.value) ?? []);
+const automaticConfigs = computed(() => {
+  if (selected.value?.role !== 'admin') return [];
+  const bound = new Set(selectedBindings.value.map((row) => row.config_name));
+  return configNames.value.filter((name) => !bound.has(name));
+});
 const currentBinding = computed(() =>
   overview.value?.assignments.find((row) => row.config_name === selectedConfig.value),
 );
-const configState = computed(() =>
-  overview.value?.status.config_statuses?.find((item) => item.config === selectedConfig.value),
-);
+const states = computed(() => new Map(overview.value?.status.config_statuses?.map((state) => [state.config, state])));
+const configState = computed(() => states.value.get(selectedConfig.value));
+
+function userMeta(user: User) {
+  const role = user.role === 'admin' ? t('管理员', 'Administrator') : t('普通用户', 'User');
+  if (user.is_active === false) return `${role} · ${t('已停用', 'Disabled')}`;
+  const expiry = user.expires_at ? new Date(user.expires_at * 1000).toLocaleDateString() : '';
+  return `${role} · ${expiry ? t(`到期 ${expiry}`, `Expires ${expiry}`) : t('长期有效', 'No expiry')}`;
+}
+
+const stateLabels = computed<Record<string, string>>(() => ({
+  connected: t('已连接', 'Connected'),
+  password_required: t('需要密码', 'Requires a password'),
+  password_invalid: t('密码错误', 'Invalid password'),
+  protocol_error: t('协议错误', 'Protocol error'),
+  unreachable: t('无法连接', 'Unreachable'),
+  stopped: t('已停止', 'Stopped'),
+  idle: t('空闲', 'Idle'),
+  running: t('运行中', 'Running'),
+  unknown: t('未知', 'Unknown'),
+}));
+
+function stateLabel(state?: string) {
+  return state ? (stateLabels.value[state] ?? state) : stateLabels.value.unknown;
+}
 
 // Fetch one authoritative ALAS snapshot and preserve a still-valid selection.
 async function load() {
-  const oldUser = selectedUser.value;
   const oldConfig = selectedConfig.value;
   loading.value = true;
   error.value = '';
   try {
     const data = await request<Overview>('/api/admin/alas', { query: { refresh: '1' }, timeout: 22000 });
     overview.value = data;
-    selectedUser.value = data.users.some((user) => user.username === oldUser)
-      ? oldUser
-      : (data.users[0]?.username ?? '');
-    const available = [...new Set([...(data.status.remote_configs ?? []), ...(data.bound_configs ?? [])])];
+    const available = configNames.value;
     selectedConfig.value = available.includes(oldConfig) ? oldConfig : (available[0] ?? '');
   } catch (reason) {
     error.value = errorText(reason);
@@ -325,7 +370,7 @@ async function checkConnection() {
         password: connection.value.clear_password ? '' : connection.value.password || undefined,
       },
     });
-    toast(result.ok ? t('ALAS 连接正常', 'ALAS connection is ready') : result.state, 'info');
+    toast(result.ok ? t('ALAS 连接正常', 'ALAS connection is ready') : stateLabel(result.state), 'info');
   } catch (reason) {
     error.value = errorText(reason);
   } finally {
@@ -481,27 +526,35 @@ onBeforeUnmount(() => {
     </header>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <section v-if="overview" class="status-strip" aria-label="ALAS 状态摘要">
-      <div>
-        <span>{{ t('WebUI', 'WebUI') }}</span>
-        <strong>{{ overview.status.connection_state || t('未检查', 'Unchecked') }}</strong>
+      <div class="connection" :data-state="overview.status.connection_state">
+        <span>WebUI</span>
+        <strong>
+          {{ overview.status.connection_state ? stateLabel(overview.status.connection_state) : t('未检查', 'Unchecked') }}
+        </strong>
       </div>
       <div>
-        <span>{{ t('服务', 'Service') }}</span>
+        <span>{{ t('服务状态', 'Service') }}</span>
         <strong>{{ overview.settings.enabled ? t('已启用', 'Enabled') : t('已停用', 'Disabled') }}</strong>
       </div>
       <div>
-        <span>{{ t('配置', 'Configs') }}</span>
-        <strong>{{ configNames.length }}</strong>
+        <span>{{ t('配置目录', 'Catalog') }}</span>
+        <strong>{{ t(`${configNames.length} 个配置`, `${configNames.length} configs`) }}</strong>
       </div>
+      <button
+        type="button"
+        :disabled="!ownership.conflicts.size"
+        @click="
+          tab = 'users';
+          userSearch = '';
+          userFilter = 'conflict';
+        "
+      >
+        <span>{{ t('需要处理', 'Needs attention') }}</span>
+        <strong>{{ t(`${ownership.conflicts.size} 个归属冲突`, `${ownership.conflicts.size} conflicts`) }}</strong>
+      </button>
       <div>
-        <span>{{ t('关联', 'Bindings') }}</span>
-        <strong>{{ overview.assignments.length }}</strong>
-      </div>
-      <div>
-        <span>{{ t('最近检查', 'Last check') }}</span>
-        <strong>
-          {{ overview.status.checked_at ? new Date(overview.status.checked_at * 1000).toLocaleString() : '—' }}
-        </strong>
+        <span>{{ t('最近同步', 'Last sync') }}</span>
+        <strong>{{ dateTime(overview.status.checked_at) }}</strong>
       </div>
     </section>
     <nav class="tabs" aria-label="ALAS 管理视图">
@@ -517,13 +570,24 @@ onBeforeUnmount(() => {
     <section v-if="tab === 'users'" class="workspace">
       <aside class="master">
         <header>
-          <h2>{{ t('用户', 'Users') }}</h2>
-          <span>{{ users.length }}</span>
+          <div>
+            <h2>{{ t('用户', 'Users') }}</h2>
+            <p>
+              {{ users.length }} {{ t('个账户', 'accounts') }} ·
+              {{ overview?.assignments.length ?? 0 }} {{ t('个关联', 'bindings') }}
+            </p>
+          </div>
         </header>
         <label class="search">
-          <UserRound />
+          <Search />
           <input v-model="userSearch" type="search" :placeholder="t('搜索用户名', 'Search users')" />
         </label>
+        <select v-model="userFilter" :aria-label="t('关联状态', 'Binding status')">
+          <option value="all">{{ t('全部用户', 'All users') }}</option>
+          <option value="linked">{{ t('已关联', 'Linked') }}</option>
+          <option value="unlinked">{{ t('未关联', 'Unlinked') }}</option>
+          <option value="conflict">{{ t('归属冲突', 'Conflicts') }}</option>
+        </select>
         <div class="list">
           <button
             v-for="user in users"
@@ -532,37 +596,30 @@ onBeforeUnmount(() => {
             :aria-pressed="selectedUser === user.username"
             @click="selectedUser = user.username"
           >
-            <UserRound />
+            <span class="avatar" aria-hidden="true">{{ user.username.charAt(0).toUpperCase() }}</span>
             <span>
               <strong>{{ user.username }}</strong>
-              <small>
-                {{ user.role === 'admin' ? t('管理员', 'Administrator') : t('普通用户', 'User') }}
-              </small>
+              <small>{{ userMeta(user) }}</small>
             </span>
-            <small>
-              {{ overview?.assignments.filter((row) => row.username === user.username).length ?? 0 }}
+            <small v-if="ownership.byUser.has(user.username)">
+              {{ ownership.byUser.get(user.username)?.length }} {{ t('个配置', 'configs') }}
             </small>
+            <small v-else>{{ t('未关联', 'Unlinked') }}</small>
           </button>
           <p v-if="!users.length" class="empty">{{ t('没有匹配用户', 'No matching users') }}</p>
         </div>
       </aside>
       <section class="detail">
         <header class="detail-head">
-          <div class="avatar"><UserRound /></div>
+          <div class="avatar" aria-hidden="true">{{ selectedUser.charAt(0).toUpperCase() }}</div>
           <div>
             <h2>{{ selectedUser || t('请选择用户', 'Select a user') }}</h2>
-            <p>
-              {{
-                selected?.role === 'admin'
-                  ? t('管理员自动拥有全部 ALAS 权限', 'Administrators have access to all ALAS configs')
-                  : t('配置绑定与运行权限', 'Config bindings and runtime access')
-              }}
-            </p>
+            <p v-if="selected">{{ userMeta(selected) }} · {{ selectedBindings.length }} {{ t('个配置', 'configs') }}</p>
           </div>
           <button
+            v-if="selected && selected.role !== 'admin'"
             class="btn primary"
             type="button"
-            :disabled="!selected || selected?.role === 'admin'"
             @click="openBinding()"
           >
             <Link2 />
@@ -570,29 +627,50 @@ onBeforeUnmount(() => {
           </button>
         </header>
         <div v-if="selected?.role === 'admin'" class="note">
-          {{ t('管理员无需单独建立 ALAS 配置关联。', 'Administrators do not need individual ALAS bindings.') }}
+          <CircleCheck />
+          {{
+            t(
+              '管理员自动获得全部 ALAS 配置权限，无需单独建立配置关联',
+              'Administrators have access to all ALAS configs without individual bindings.',
+            )
+          }}
         </div>
-        <div v-else class="binding-list">
+        <div v-if="selected" class="binding-list">
+          <header>
+            <h3>{{ t('配置关联', 'Config bindings') }}</h3>
+            <span>
+              {{ selectedBindings.length }} {{ t('个已绑定', 'bound') }}
+              <template v-if="selected.role === 'admin'">
+                · {{ automaticConfigs.length }} {{ t('个自动授权', 'automatic') }}
+              </template>
+            </span>
+          </header>
           <article v-for="item in selectedBindings" :key="item.config_name" class="binding-card">
-            <div class="binding-main">
-              <Bot />
-              <div>
-                <strong>{{ item.config_name }}</strong>
-                <small>
-                  {{
-                    item.device_name ||
-                    overview?.devices.find((device) => device.device_id === item.device_id)?.name ||
-                    t('设备未绑定', 'No device bound')
-                  }}
-                </small>
-              </div>
-              <span class="badge">{{ item.is_default ? t('默认', 'Default') : '' }}</span>
+            <div>
+              <strong>{{ item.config_name }}</strong>
+              <small>
+                {{
+                  item.device_name ||
+                  overview?.devices.find((device) => device.device_id === item.device_id)?.name ||
+                  t('设备未绑定', 'No device bound')
+                }}
+              </small>
+            </div>
+            <div>
+              <strong>{{ stateLabel(states.get(item.config_name)?.status) }}</strong>
+              <small>{{ t('运行状态', 'Runtime state') }}</small>
             </div>
             <div class="permission-chips">
-              <span>{{ item.can_run ? t('可运行', 'Can run') : t('只读', 'Read only') }}</span>
-              <span v-if="item.can_edit">{{ t('可编辑', 'Can edit') }}</span>
+              <span v-if="ownership.conflicts.has(item.config_name)" class="error">{{ t('归属冲突', 'Conflict') }}</span>
+              <span v-if="item.is_default">{{ t('默认', 'Default') }}</span>
+              <span v-if="selected.role === 'admin'">{{ t('管理员权限', 'Administrator') }}</span>
+              <template v-else>
+                <span v-if="item.can_run">{{ t('可运行', 'Can run') }}</span>
+                <span v-if="item.can_edit">{{ t('可编辑', 'Can edit') }}</span>
+                <span v-if="!item.can_run && !item.can_edit">{{ t('只读', 'Read only') }}</span>
+              </template>
             </div>
-            <footer>
+            <footer v-if="selected.role !== 'admin'">
               <button class="btn" type="button" @click="openBinding(item)">
                 {{ t('编辑关联', 'Edit binding') }}
               </button>
@@ -601,7 +679,18 @@ onBeforeUnmount(() => {
               </button>
             </footer>
           </article>
-          <p v-if="!selectedBindings.length" class="empty">
+          <article v-for="name in automaticConfigs" :key="name" class="binding-card">
+            <div>
+              <strong>{{ name }}</strong>
+              <small>{{ t('自动授权 · 无需关联', 'Automatic · No binding needed') }}</small>
+            </div>
+            <div>
+              <strong>{{ stateLabel(states.get(name)?.status) }}</strong>
+              <small>{{ t('运行状态', 'Runtime state') }}</small>
+            </div>
+            <div class="permission-chips"><span>{{ t('管理员权限', 'Administrator') }}</span></div>
+          </article>
+          <p v-if="!selectedBindings.length && !automaticConfigs.length" class="empty">
             {{ t('该用户暂无 ALAS 配置关联', 'This user has no ALAS bindings') }}
           </p>
         </div>
@@ -610,19 +699,23 @@ onBeforeUnmount(() => {
     <section v-else class="workspace">
       <aside class="master">
         <header>
-          <h2>{{ t('配置目录', 'Config catalog') }}</h2>
+          <div>
+            <h2>{{ t('配置目录', 'Config catalog') }}</h2>
+            <p>{{ t('ALAS 配置与归属记录', 'ALAS configs and bindings') }}</p>
+          </div>
           <button
-            class="icon-btn"
+            class="btn icon"
             type="button"
             :disabled="busy"
             :aria-label="t('按 ADB 地址自动匹配', 'Match by ADB address')"
+            :title="t('按 ADB 地址自动匹配', 'Match by ADB address')"
             @click="autoBind"
           >
             <Activity />
           </button>
         </header>
         <label class="search">
-          <Bot />
+          <Search />
           <input v-model="configSearch" type="search" :placeholder="t('搜索配置名称', 'Search configs')" />
         </label>
         <div class="list">
@@ -636,7 +729,7 @@ onBeforeUnmount(() => {
               refreshConfig();
             "
           >
-            <Bot />
+            <span class="avatar"><Bot /></span>
             <span>
               <strong>{{ name }}</strong>
               <small>
@@ -680,17 +773,25 @@ onBeforeUnmount(() => {
         <div class="config-facts">
           <div>
             <span>{{ t('运行状态', 'Runtime state') }}</span>
-            <strong>{{ configState?.status || t('未知', 'Unknown') }}</strong>
+            <strong>{{ stateLabel(configState?.status) }}</strong>
           </div>
           <div>
-            <span>{{ t('当前任务', 'Current task') }}</span>
-            <strong>{{ configState?.task || '—' }}</strong>
+            <span>{{ t('默认配置', 'Default config') }}</span>
+            <strong>{{ currentBinding?.is_default ? t('是', 'Yes') : t('否', 'No') }}</strong>
+          </div>
+          <div>
+            <span>{{ t('编辑权限', 'Edit access') }}</span>
+            <strong>{{ currentBinding?.can_edit ? t('已授权', 'Granted') : t('未授权', 'Not granted') }}</strong>
           </div>
           <div>
             <span>{{ t('运行权限', 'Run access') }}</span>
             <strong>
               {{ currentBinding?.can_run ? t('已授权', 'Granted') : t('未授权', 'Not granted') }}
             </strong>
+          </div>
+          <div>
+            <span>{{ t('当前任务', 'Current task') }}</span>
+            <strong>{{ configState?.task || '—' }}</strong>
           </div>
           <div>
             <span>{{ t('最近错误', 'Last error') }}</span>
@@ -889,353 +990,294 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.page-head,
-.actions,
-.detail-head,
-.detail-head > div,
-.detail-head > div + div,
-.master header,
-.master header h2,
-.search,
-.list button,
-.binding-main,
-.binding-main > div,
-.binding-card footer,
-.config-actions,
-.config-facts,
-.config-facts > div,
-.status-strip,
-.tabs {
-  display: flex;
-  align-items: center;
-}
-.page-head,
-.detail-head,
-.master header {
-  justify-content: space-between;
-  gap: 12px;
-}
-.page-head h1 {
-  margin: 0;
-  font-size: 22px;
-}
-.page-head p {
-  margin: 5px 0 0;
-  color: var(--muted);
-}
-.actions {
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-height: 38px;
-  padding: 7px 11px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--panel);
-  color: var(--text);
-  font: inherit;
-  text-decoration: none;
-  cursor: pointer;
-}
-.icon-btn svg {
-  width: 16px;
-  height: 16px;
-}
 .status-strip {
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 13px;
-  background: var(--panel);
-}
-.status-strip > div {
   display: grid;
-  gap: 4px;
-  flex: 1 1 110px;
-  padding: 4px 8px;
+  grid-template-columns: 1.35fr 1fr 1fr 1fr 1.3fr;
+  gap: 8px;
+}
+.status-strip > * {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 64px;
+  padding: 10px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.status-strip button:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.status-strip button:enabled strong {
+  color: var(--danger);
 }
 .status-strip span,
-.status-strip strong {
-  font-size: 12px;
-}
-.status-strip span {
-  color: var(--muted);
-}
-.tabs {
-  gap: 6px;
-  border-bottom: 1px solid var(--border);
-}
-.tabs button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 42px;
-  padding: 0 12px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  cursor: pointer;
-}
-.tabs button[aria-pressed='true'] {
-  border-bottom-color: var(--primary);
-  color: var(--primary);
-}
-.tabs b {
-  display: grid;
-  place-items: center;
-  min-width: 20px;
-  padding: 2px 5px;
-  border-radius: 99px;
-  background: var(--hover);
-  font-size: 10px;
-}
-.workspace {
-  display: grid;
-  grid-template-columns: minmax(240px, 0.8fr) minmax(0, 1.7fr);
-  gap: 13px;
-  min-height: 420px;
-}
-.master,
-.detail {
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--panel);
-}
-.master {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.master header {
-  padding: 14px 15px;
-}
-.master header h2 {
-  margin: 0;
-  font-size: 15px;
-}
-.master header > span {
-  color: var(--muted);
-  font-size: 12px;
-}
-.search {
-  gap: 8px;
-  margin: 0 12px 10px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  color: var(--muted);
-}
-.search svg {
-  width: 15px;
-  height: 15px;
-  flex: none;
-}
-.search input {
-  width: 100%;
-  min-width: 0;
-  height: 36px;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-}
-.list {
-  display: grid;
-  align-content: start;
-  gap: 3px;
-  padding: 0 8px 10px;
-  overflow: auto;
-}
-.list button {
-  width: 100%;
-  gap: 9px;
-  padding: 10px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-.list button[aria-pressed='true'] {
-  background: var(--soft, var(--hover));
-  color: var(--primary);
-}
-.list button > svg {
-  width: 17px;
-  height: 17px;
-  flex: none;
-}
-.list button > span {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-  flex: 1;
-}
-.list button strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-}
-.list button small {
-  color: var(--muted);
-  font-size: 11px;
-}
-.detail {
-  display: grid;
-  align-content: start;
-  gap: 18px;
-  padding: 18px;
-}
-.detail-head > div {
-  gap: 10px;
-  min-width: 0;
-}
-.detail-head > div + div {
-  display: grid;
-  gap: 3px;
-  flex: 1;
-}
-.detail-head h2 {
-  margin: 0;
-  overflow-wrap: anywhere;
-  font-size: 18px;
-}
-.detail-head p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-.avatar {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  flex: none;
-  border-radius: 12px;
-  background: var(--soft, var(--hover));
-  color: var(--primary);
-}
-.avatar svg {
-  width: 19px;
-}
-.avatar.bot {
-  color: #7455c4;
-}
-.binding-list {
-  display: grid;
-  gap: 9px;
-}
-.binding-card {
-  display: grid;
-  gap: 10px;
-  padding: 13px;
-  border: 1px solid var(--border);
-  border-radius: 11px;
-}
-.binding-main {
-  gap: 10px;
-  min-width: 0;
-}
-.binding-main > svg {
-  width: 18px;
-  height: 18px;
-  color: var(--primary);
-}
-.binding-main > div {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-  flex: 1;
-}
-.binding-main strong {
-  overflow-wrap: anywhere;
-}
-.binding-main small {
-  color: var(--muted);
-  font-size: 11px;
-}
-.badge {
-  color: var(--primary);
-  font-size: 11px;
-}
-.permission-chips {
-  display: flex;
-  gap: 6px;
-}
-.permission-chips span {
-  padding: 4px 7px;
-  border-radius: 99px;
-  background: var(--hover);
-  color: var(--muted);
-  font-size: 10px;
-}
-.binding-card footer {
-  gap: 7px;
-  flex-wrap: wrap;
-}
-.note,
-.muted {
-  padding: 12px;
-  border-radius: 9px;
-  background: var(--hover);
-  color: var(--muted);
-  font-size: 12px;
-}
-.config-facts {
-  align-items: stretch;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.config-facts > div {
-  display: grid;
-  align-content: start;
-  gap: 6px;
-  flex: 1 1 130px;
-  min-width: 0;
-  padding: 12px;
-  border-radius: 10px;
-  background: var(--hover);
-}
+.master p,
+.detail-head p,
+.binding-list header span,
+.binding-card small,
 .config-facts span {
   color: var(--muted);
-  font-size: 11px;
-}
-.config-facts strong {
-  overflow-wrap: anywhere;
-  font-size: 13px;
-}
-.config-actions {
-  gap: 8px;
-  flex-wrap: wrap;
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-.empty {
-  margin: 0;
-  padding: 24px 10px;
-  text-align: center;
-  color: var(--muted);
   font-size: 12px;
 }
-.error {
-  color: var(--danger, #bd3333);
+.status-strip strong,
+.binding-card strong,
+.config-facts strong {
+  font-size: 14px;
+  font-weight: 650;
 }
+.connection {
+  position: relative;
+  padding-left: 33px;
+}
+.connection::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  top: calc(50% - 4px);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  color: var(--muted);
+  background: currentColor;
+  box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 10%, transparent);
+}
+.connection[data-state]::before {
+  color: var(--danger);
+}
+.connection[data-state='connected']::before {
+  color: var(--success, #13804a);
+}
+.tabs button,
+.master header,
+.detail-head,
+.binding-list header,
+.binding-card footer,
+.permission-chips,
+.config-actions,
+.note,
 .check {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.tabs b,
+.permission-chips span {
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: var(--hover);
+  font-size: 11px;
+  font-weight: 650;
+}
+.tabs button[aria-pressed='true'] b,
+.permission-chips span:not(.error),
+.avatar.bot {
+  background: var(--soft);
+  color: var(--primary);
+}
+.workspace {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  min-height: 430px;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+}
+.master {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: color-mix(in srgb, var(--text) 3%, var(--panel));
+  border-right: 1px solid var(--border);
+}
+.master header,
+.binding-list header {
+  justify-content: space-between;
+}
+.master header {
+  padding: 13px 16px;
+  min-height: 68px;
+}
+.master h2 {
+  font-size: 16px;
+}
+.master p,
+.detail-head p,
+.binding-card small {
+  display: block;
+  margin-top: 3px;
+}
+.search {
+  position: relative;
+  margin: 10px 12px 12px;
+}
+.search svg {
+  position: absolute;
+  left: 13px;
+  top: calc(50% - 7.5px);
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.search input[type='search'] {
+  padding-left: 37px;
+  min-height: 38px;
+  background: var(--hover);
+}
+.master select {
+  align-self: flex-start;
+  width: auto;
+  min-height: 44px;
+  background-color: var(--hover);
+  margin: 0 12px 12px;
+}
+.list {
+  padding: 0 8px 12px;
+  max-height: 60vh;
+  overflow: auto;
+}
+.list button {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  min-height: 60px;
+  gap: 10px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  text-align: left;
+}
+.list button:hover {
+  background: var(--hover);
+}
+.list button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+}
+.list strong,
+.list small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.list small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--muted);
+  font-weight: 700;
+}
+.list button[aria-pressed='true'] .avatar {
+  background: var(--solid);
+  color: white;
+}
+.avatar svg {
+  width: 18px;
+}
+.detail {
+  min-width: 0;
+  padding: 0 24px 24px;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+.detail-head {
+  min-height: 80px;
+  gap: 12px;
+  padding: 12px 0;
+  flex-wrap: wrap;
+}
+.detail-head .avatar {
+  width: 42px;
+  height: 42px;
+  font-size: 16px;
+}
+.detail-head > div + div {
+  flex: 1 1 120px;
+}
+.detail-head h2 {
+  font-size: 18px;
+}
+.note {
+  margin-top: 14px;
+  padding: 14px 16px;
+  gap: 12px;
+  border-radius: 14px;
+  color: var(--success, #13804a);
+  background: color-mix(in srgb, #34c759 11%, var(--panel));
+  font-size: 13px;
+}
+.note svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.binding-list header {
+  margin: 20px 0 10px;
+  flex-wrap: wrap;
+}
+.binding-list h3 {
+  font-size: 13px;
+}
+.binding-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr) minmax(0, .9fr) minmax(0, 1.3fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 68px;
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+}
+.permission-chips,
+.binding-card footer,
+.config-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.binding-card footer,
+.config-actions {
+  justify-content: flex-end;
+}
+.binding-card .btn {
+  font-size: 12px;
+  padding: 5px 8px;
+  min-height: 32px;
+}
+.config-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--border);
+  overflow: hidden;
+  margin: 16px 0;
+}
+.config-facts > div {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  min-height: 78px;
+  padding: 14px;
+  background: var(--panel);
+}
+@container (max-width: 640px) {
+  .binding-card,
+  .config-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .menu-columns {
   display: grid;
@@ -1256,56 +1298,39 @@ onBeforeUnmount(() => {
   margin: 0 0 4px;
   font-size: 13px;
 }
-.icon-btn {
-  width: 36px;
-  min-height: 36px;
-  padding: 8px;
-}
-.icon-btn:disabled {
-  opacity: 0.5;
-}
-.muted {
-  margin: 0;
-}
-.muted svg {
-  width: 14px;
-  vertical-align: middle;
-}
-@media (max-width: 740px) {
-  .page-head {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .actions {
-    width: 100%;
-  }
-  .workspace {
-    grid-template-columns: 1fr;
-  }
-  .master {
-    max-height: 360px;
-  }
-  .detail-head {
-    align-items: flex-start;
-    flex-wrap: wrap;
-  }
-  .detail-head .btn {
-    margin-left: auto;
-  }
-  .menu-columns {
-    grid-template-columns: 1fr;
-  }
-  .menu-columns section {
-    max-height: 32vh;
-  }
-}
 .resource-fields label:not(.check) {
   display: grid;
   gap: 6px;
 }
-.check {
-  display: flex;
-  align-items: center;
-  gap: 7px;
+@media (max-width: 980px) {
+  .status-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .status-strip > :last-child {
+    grid-column: span 2;
+  }
+  .workspace {
+    grid-template-columns: 260px minmax(0, 1fr);
+  }
+}
+@media (max-width: 740px) {
+  .status-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .workspace,
+  .menu-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .master {
+    max-height: 380px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .detail {
+    padding: 0 14px 16px;
+  }
+  .menu-columns section {
+    max-height: 32vh;
+  }
 }
 </style>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { KeyRound, Pencil, Plus, RefreshCw, Search, Shield, Trash2, UserRound, UsersRound } from '@lucide/vue';
+import { KeyRound, Pencil, Plus, RefreshCw, Search, Shield, Trash2, Smartphone, Bot, UsersRound } from '@lucide/vue';
 import { request } from '../api';
 import { dateTime, errorText, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
@@ -15,6 +15,7 @@ interface User {
   password_reminder_pending: boolean | number;
   qq?: string;
   is_active?: boolean;
+  expiration_state?: string;
   last_login_at?: number;
   last_login_ip?: string;
 }
@@ -65,9 +66,45 @@ const form = ref({
   alas_visible: true,
   expires_at: '',
 });
-const visibleUsers = computed(() =>
-  users.value.filter((user) => user.username.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())),
-);
+const role = ref('');
+const scope = ref('all');
+const filters = computed<Record<string, string>>(() => ({
+  all: t('全部', 'All'), normal: t('正常', 'Active'), expiring: t('即将到期', 'Expiring'),
+  expired: t('已到期', 'Expired'), disabled: t('已停用', 'Disabled'), unassigned: t('未授权设备', 'No devices'),
+}));
+// Index the permission snapshot once. Filtering never needs another API read.
+const cards = computed(() => {
+  const byDevice = new Map(devices.value.map(d => [d.device_id, d.name]));
+  const index = new Map(users.value.map(user => [user.username, { user, screens: [] as string[], profiles: [] as string[] }]));
+  for (const grant of grants.value) {
+    if (!grant.can_view) continue;
+    const id = grant.public_device_id || grant.device_id;
+    index.get(grant.username)?.screens.push(byDevice.get(id) || byDevice.get(grant.device_id) || id);
+  }
+  for (const binding of bindings.value) {
+    if (binding.username) index.get(binding.username)?.profiles.push(binding.config_name);
+  }
+  return Array.from(index.values(), ({user, screens, profiles}) => ({
+    user, screens: screens.join('、'), profiles: profiles.join('、'),
+    status: !user.enabled ? 'disabled' : user.expiration_state === 'expired' || user.is_active === false ? 'expired'
+      : user.expiration_state === 'expiring' ? 'expiring' : 'normal',
+  }));
+});
+const matches = computed(() => {
+  const query = search.value.trim().toLowerCase();
+  return cards.value.filter(({user, screens, profiles}) => (!role.value || user.role === role.value) &&
+    (!query || [user.username, user.qq, screens, profiles].some(v => v?.toLowerCase().includes(query))));
+});
+const count = computed(() => {
+  const totals: Record<string, number> = { all: matches.value.length, unassigned: 0 };
+  for (const {user, status, screens} of matches.value) {
+    totals[status] = (totals[status] || 0) + 1;
+    if (!screens && user.role !== 'admin') totals.unassigned++;
+  }
+  return totals;
+});
+const visibleUsers = computed(() => matches.value.filter(({user, status, screens}) =>
+  scope.value === 'all' || status === scope.value || (scope.value === 'unassigned' && !screens && user.role !== 'admin')));
 const selected = computed(() => users.value.find((user) => user.username === selectedUser.value));
 const selectedGrants = computed(() => permissionDraft.value?.grants ?? []);
 const selectedBindings = computed(() => permissionDraft.value?.bindings ?? []);
@@ -292,7 +329,7 @@ onMounted(load);
   <section class="page">
     <header class="page-head">
       <div>
-        <h1>{{ t('用户管理', 'User management') }}</h1>
+        <h1>{{ t('用户与权限', 'Users & permissions') }}</h1>
         <p>{{ t('维护账户、有效期和设备访问权限', 'Manage accounts, expiry, and device access') }}</p>
       </div>
       <div class="actions">
@@ -306,10 +343,15 @@ onMounted(load);
         </button>
       </div>
     </header>
-    <label class="search">
-      <Search />
-      <input v-model="search" type="search" :placeholder="t('搜索用户名', 'Search users')" />
-    </label>
+    <div class="toolbar">
+      <label class="search"><Search /><input v-model="search" type="search" :placeholder="t('用户、QQ、设备名或 ALAS', 'User, QQ, device or ALAS')" /></label>
+      <select v-model="role" :aria-label="t('角色', 'Role')">
+        <option value="">{{ t('全部角色', 'All roles') }}</option>
+        <option value="admin">{{ t('管理员', 'Administrator') }}</option>
+        <option value="user">{{ t('普通用户', 'User') }}</option>
+      </select>
+    </div>
+    <div class="tabs"><button v-for="(name, key) in filters" :key="key" :aria-pressed="scope === key" @click="scope = key">{{ name }} {{ count[key] || 0 }}</button></div>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div v-if="loading && !users.length" class="empty">{{ t('正在加载账户…', 'Loading accounts…') }}</div>
     <div v-else-if="!visibleUsers.length" class="empty">
@@ -319,29 +361,22 @@ onMounted(load);
       </strong>
     </div>
     <section v-else class="user-grid" aria-label="用户账户列表">
-      <article v-for="user in visibleUsers" :key="user.username" class="user-card">
+      <article v-for="{user, status, screens, profiles} in visibleUsers" :key="user.username" class="card user-card">
         <div class="identity">
-          <span class="avatar"><UserRound /></span>
-          <div>
-            <h2>{{ user.username }}</h2>
-            <p>
-              {{ user.role === 'admin' ? t('管理员', 'Administrator') : t('普通用户', 'User') }} ·
-              {{ user.is_active === false || !user.enabled ? t('已停用', 'Disabled') : t('有效', 'Active') }}
-            </p>
-          </div>
-          <span :class="['status', user.enabled && user.is_active !== false ? 'active' : 'inactive']">
-            {{ user.enabled && user.is_active !== false ? t('启用', 'Enabled') : t('停用', 'Disabled') }}
-          </span>
+          <span class="avatar">{{ user.username.slice(0, 1) }}</span>
+          <h2 class="truncate">{{ user.username }}</h2>
+          <button class="btn icon ml-auto" type="button" data-action="edit" :aria-label="t('编辑', 'Edit')" @click="editUser(user)"><Pencil /></button>
+        </div>
+        <div class="actions">
+          <span class="tag">{{ user.role === 'admin' ? t('管理员', 'Administrator') : t('普通用户', 'User') }}</span>
+          <span class="tag" :class="status === 'normal' ? 'success' : status === 'expiring' ? 'warning' : 'danger'">{{ filters[status] }}</span>
+          <small class="muted">{{ user.expires_at ? dateTime(user.expires_at) : t('长期有效', 'No expiration') }}</small>
         </div>
         <dl>
-          <div>
-            <dt>{{ t('有效期', 'Expires') }}</dt>
-            <dd>{{ user.expires_at ? dateTime(user.expires_at) : t('永久', 'Never') }}</dd>
-          </div>
-          <div>
-            <dt>{{ t('最近登录', 'Last login') }}</dt>
-            <dd>{{ user.last_login_at ? dateTime(user.last_login_at) : '—' }}</dd>
-          </div>
+          <dt><Smartphone />{{ t('设备', 'Devices') }}</dt>
+          <dd>{{ user.role === 'admin' ? t('全部设备', 'All devices') : screens || '—' }}</dd>
+          <dt><Bot /> ALAS</dt>
+          <dd>{{ user.role === 'admin' ? t('全部 ALAS 配置', 'All ALAS profiles') : profiles || '—' }}</dd>
         </dl>
         <div v-if="user.must_change_password || user.password_reminder_pending" class="notice">
           {{
@@ -351,14 +386,13 @@ onMounted(load);
           }}
         </div>
         <footer>
-          <button class="btn" type="button" data-action="edit" @click="editUser(user)">
-            <Pencil />
-            {{ t('编辑', 'Edit') }}
-          </button>
           <button v-if="user.role !== 'admin'" class="btn" type="button" @click="openPermissions(user)">
             <Shield />
             {{ t('权限', 'Access') }}
           </button>
+          <details>
+            <summary>{{ t('更多', 'More') }}</summary>
+            <small class="muted block">{{ t('最近登录', 'Last login') }} · {{ user.last_login_at ? dateTime(user.last_login_at) : '—' }}</small>
           <button class="btn" type="button" @click="remind(user)">
             <KeyRound />
             {{ t('提醒改密', 'Remind') }}
@@ -367,6 +401,7 @@ onMounted(load);
             <Trash2 />
             {{ t('删除', 'Delete') }}
           </button>
+          </details>
         </footer>
       </article>
     </section>
@@ -577,130 +612,30 @@ onMounted(load);
 </template>
 
 <style scoped>
-.page-head,
-.actions,
-.identity,
-.user-card footer,
-.grant-row,
-.binding-options {
-  display: flex;
-  align-items: center;
-}
-.page-head {
-  justify-content: space-between;
-  gap: 14px;
-}
-.page-head h1 {
-  margin: 0;
-  font-size: 22px;
-}
-.page-head p {
-  margin: 5px 0 0;
-  color: var(--muted);
-}
-.actions {
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 460px;
-  padding: 0 11px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--panel);
-}
-.search input {
-  width: 100%;
-  height: 40px;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-}
-.user-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
-  gap: 12px;
-}
-.user-card {
-  display: grid;
-  gap: 14px;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--panel);
-}
-.identity {
-  gap: 10px;
-  min-width: 0;
-}
-.identity > div {
-  min-width: 0;
-  flex: 1;
-}
-.identity h2 {
-  margin: 0;
-  overflow-wrap: anywhere;
-  font-size: 15px;
-}
-.identity p {
-  margin: 4px 0 0;
-  color: var(--muted);
-  font-size: 12px;
-}
-.avatar {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 12px;
-  background: var(--soft, var(--hover));
-  color: var(--primary);
-}
-.avatar svg {
-  width: 18px;
-}
-.status {
-  border-radius: 99px;
-  padding: 5px 8px;
-  font-size: 11px;
-}
-.status.active {
-  color: #14734a;
-  background: #e7f7ee;
-}
-.status.inactive {
-  color: var(--muted);
-  background: var(--hover);
-}
-dl {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin: 0;
-}
-dl div {
-  display: grid;
-  gap: 4px;
-}
-dt {
-  color: var(--muted);
-  font-size: 11px;
-}
-dd {
-  margin: 0;
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
+.search, .identity, dt, .user-card footer { display: flex; align-items: center; gap: 8px; }
+.search { flex: 1; max-width: 350px; min-width: 185px; padding: 0 10px; background: var(--segment); border-radius: 9px; }
+.search input[type='search'] { background: transparent; border: none; padding-inline: 0; }
+.user-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%, 310px),1fr)); gap: 12px; align-items: start; }
+.user-card { display: grid; gap: 12px; padding: 14px; }
+.identity { min-width: 0; }
+.identity h2 { font-size: 15px; }
+.avatar { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 50%; background: var(--solid); color: white; font-weight: 600; }
+.user-card .actions { gap: 5px; }
+.user-card .tag { font-size: 11px; border-radius: 16px; }
+.user-card .btn { min-height: 31px; padding: 5px 8px; font-size: 12px; }
+.user-card svg { width: 15px; height: 15px; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 7px 15px; border-radius: 9px; background: var(--bg); margin: 0; padding: 10px; font-size: 12px; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+.user-card details { margin-left: auto; }
+.user-card details[open] { width: 100%; }
+.user-card summary { text-align: right; cursor: pointer; color: var(--muted); padding: 6px; }
+.user-card details small { margin-bottom: 6px; }
 .notice {
   padding: 8px 10px;
   border-radius: 8px;
-  background: #fff6df;
-  color: #806116;
+  background: color-mix(in srgb, var(--warning) 10%, var(--panel));
+  color: var(--warning);
   font-size: 12px;
 }
 .user-card footer {
@@ -777,8 +712,8 @@ dd {
   .actions {
     width: 100%;
   }
-  .user-card footer .btn {
-    flex: 1 0 auto;
+  .user-card .btn {
+    min-height: 40px;
     white-space: nowrap;
   }
 }

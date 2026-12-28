@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { Activity, CircleHelp, ExternalLink, Pencil, Plus, RefreshCw, Shield, Smartphone, Trash2 } from '@lucide/vue';
 import { deviceStatus } from '../mirror/model';
 import { request } from '../api';
-import { errorText, t, toast } from '../app';
+import { dateTime, errorText, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
 
 interface Device {
@@ -14,6 +14,9 @@ interface Device {
   enabled: boolean;
   state?: string;
   adb_state?: string;
+  adb_ok?: boolean;
+  last_checked_at?: number;
+  latency_ms?: number;
   session?: Record<string, unknown> | null;
   can_control?: boolean;
 }
@@ -33,6 +36,33 @@ interface Grant {
 const devices = ref<Device[]>([]);
 const loading = ref(false);
 const error = ref('');
+const query = ref('');
+const status = ref('');
+const casting = ref('');
+const updated = ref(0);
+function online(d: Device) {
+  return d.enabled && (d.adb_ok ?? (d.adb_state || d.state) === 'device');
+}
+const overview = computed(() => {
+  const rows = devices.value;
+  const available = rows.filter(online).length;
+  const disabled = rows.filter(d => !d.enabled).length;
+  return [
+    [t('在线设备', 'Online devices'), `${available} / ${rows.length}`],
+    [t('投屏中', 'Casting'), rows.filter(d => d.session?.running).length],
+    [t('观看端', 'Viewers'), rows.reduce((sum, d) => sum + Number(d.session?.viewer_count || 0), 0)],
+    [t('需要处理', 'Needs attention'), `${rows.length - available - disabled} · ${disabled} ${t('已停用', 'disabled')}`],
+    [t('最近刷新', 'Last refresh'), dateTime(updated.value)],
+  ];
+});
+const matches = computed(() => {
+  const needle = query.value.toLowerCase().trim();
+  return devices.value.filter(d => {
+    if (status.value && (online(d) ? 'online' : d.enabled ? 'offline' : 'disabled') !== status.value) return false;
+    if (casting.value && !!d.session?.running !== (casting.value === 'live')) return false;
+    return !needle || `${d.name} ${d.address || ''}`.toLowerCase().includes(needle);
+  });
+});
 const selected = ref('');
 const editor = ref(false);
 const access = ref(false);
@@ -57,6 +87,7 @@ async function load() {
   try {
     const result = await request<{ devices: Device[] }>('/api/admin/devices');
     devices.value = result.devices ?? [];
+    updated.value = Date.now() / 1000;
     if (!devices.value.some((item) => item.id === selected.value)) selected.value = devices.value[0]?.id ?? '';
   } catch (reason) {
     error.value = errorText(reason);
@@ -91,7 +122,7 @@ function openEditor(item?: Device) {
 // Use the same ADB status terms in the inventory and the viewer.
 function statusOf(row: Device) {
   const state = row.enabled ? row.adb_state || row.state || 'unknown' : 'disabled';
-  return deviceStatus({ state, online: state === 'device' });
+  return deviceStatus({ state, online: online(row) });
 }
 
 // Save one device through the Go upsert route and refresh the server snapshot.
@@ -268,7 +299,14 @@ async function releaseControl() {
   }
 }
 
-onMounted(load);
+onMounted(() => {
+  void load();
+  const url = new URL(location.href);
+  if (url.searchParams.get('add') !== '1') return;
+  url.searchParams.delete('add');
+  history.replaceState(history.state, '', url);
+  openEditor();
+});
 </script>
 
 <template>
@@ -298,22 +336,40 @@ onMounted(load);
       <strong>{{ t('暂无设备', 'No devices') }}</strong>
       <span>{{ t('添加 ADB 地址以开始管理', 'Add an ADB address to get started') }}</span>
     </div>
-    <div v-else class="device-layout">
+    <template v-else>
+    <div class="overview">
+      <div v-for="[name, value] in overview" :key="name" class="card"><small class="muted">{{ name }}</small><strong>{{ value }}</strong></div>
+    </div>
+    <div class="device-layout">
       <section class="device-list" aria-label="设备列表">
+        <h2>{{ t('设备列表', 'Devices') }}</h2>
+        <input v-model="query" type="search" :placeholder="t('搜索设备名或 ADB 地址', 'Search name or ADB address')" />
+        <div class="flex gap-2 my-2">
+          <select v-model="status" :aria-label="t('在线状态', 'Device status')">
+            <option value="">{{ t('全部状态', 'All states') }}</option>
+            <option value="online">{{ t('在线', 'Online') }}</option><option value="offline">{{ t('离线', 'Offline') }}</option>
+            <option value="disabled">{{ t('已停用', 'Disabled') }}</option>
+          </select>
+          <select v-model="casting" :aria-label="t('投屏状态', 'Casting')">
+            <option value="">{{ t('全部投屏', 'All sessions') }}</option><option value="live">{{ t('投屏中', 'Casting') }}</option>
+            <option value="idle">{{ t('空闲', 'Idle') }}</option>
+          </select>
+        </div>
+        <p v-if="!matches.length" class="muted">{{ t('没有匹配的设备', 'No matching devices') }}</p>
         <button
-          v-for="item in devices"
+          v-for="item in matches"
           :key="item.id"
           type="button"
           class="device-row"
           :aria-pressed="selected === item.id"
           @click="selected = item.id"
         >
-          <Smartphone />
+          <b class="avatar">{{ item.name.slice(0, 1) }}</b>
           <span>
             <strong>{{ item.name }}</strong>
             <small>{{ item.address }}</small>
           </span>
-          <i :class="['state-dot', item.state === 'device' ? 'online' : '']" />
+          <i :class="['state-dot', online(item) ? 'online' : '']" />
           <small>{{ statusOf(item) }}</small>
         </button>
       </section>
@@ -321,13 +377,16 @@ onMounted(load);
         <header>
           <div>
             <h2>{{ device.name }}</h2>
-            <p>{{ device.address }}</p>
           </div>
-          <span :class="['state-chip', device.state === 'device' && device.enabled ? 'online' : '']">
+          <span :class="['state-chip', online(device) ? 'online' : '']">
             {{ statusOf(device) }}
           </span>
         </header>
         <div class="facts">
+          <div><span>{{ t('ADB 地址', 'ADB address') }}</span><strong>{{ device.address || '—' }}</strong></div>
+          <div><span>{{ t('最近检查', 'Last check') }}</span><strong>{{ dateTime(device.last_checked_at) }}</strong></div>
+          <div><span>{{ t('ADB 延迟', 'ADB latency') }}</span><strong>{{ online(device) && device.latency_ms != null ? device.latency_ms + ' ms' : '—' }}</strong></div>
+          <div><span>{{ t('观看端', 'Viewers') }}</span><strong>{{ device.session?.viewer_count || 0 }}</strong></div>
           <div>
             <span>{{ t('ADB 状态', 'ADB state') }}</span>
             <strong>{{ statusOf(device) }}</strong>
@@ -380,6 +439,7 @@ onMounted(load);
         </a>
       </section>
     </div>
+    </template>
     <Dialog
       v-if="editor"
       :title="form.id ? t('编辑设备', 'Edit device') : t('新增设备', 'Add device')"
@@ -541,18 +601,22 @@ onMounted(load);
   width: 16px;
   height: 16px;
 }
+.overview { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+.overview .card { padding:10px 14px; border-radius:10px; }
+.overview strong { display:block; font-size:14px; }
 .device-layout {
   display: grid;
-  grid-template-columns: minmax(240px, 0.8fr) minmax(0, 1.7fr);
-  gap: 14px;
-}
-.device-list,
-.detail-panel {
-  border: 1px solid var(--border);
-  border-radius: 14px;
+  grid-template-columns: minmax(270px, 28%) minmax(0, 1fr);
   background: var(--panel);
-  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
 }
+.device-list { background: var(--bg); padding: 16px 12px; border-right: 1px solid var(--border); }
+.device-list h2 { margin: 4px 4px 18px; }
+.device-list select, .device-list input[type='search'] { background: var(--segment); }
+.avatar { width:36px; height:36px; flex:none; display:grid; place-items:center; border-radius:50%; background:var(--segment); }
+.device-row[aria-pressed='true'] .avatar { background:var(--solid); color:white; }
 .device-row {
   width: 100%;
   gap: 10px;
@@ -592,6 +656,8 @@ onMounted(load);
   align-content: start;
   gap: 18px;
   padding: 20px;
+  min-width: 0;
+  grid-template-columns: minmax(0,1fr);
 }
 .state-chip {
   border-radius: 99px;
@@ -601,22 +667,20 @@ onMounted(load);
   font-size: 12px;
 }
 .state-chip.online {
-  background: #e6f6ed;
-  color: #14734a;
+  color: var(--success);
+  background: color-mix(in srgb,var(--success) 9%,var(--panel));
 }
 .facts {
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.facts > div {
-  flex: 1 1 120px;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 5px;
-  padding: 12px;
+  display: grid;
+  align-items: stretch;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 1px;
+  overflow: hidden;
+  background: var(--bg);
   border-radius: 10px;
-  background: var(--hover);
 }
+.facts > div { flex-direction: column; align-items: flex-start; gap: 5px; padding: 14px; background: var(--bg); overflow-wrap:anywhere; }
+.detail-actions { grid-row: 2; }
 .facts span,
 .muted {
   color: var(--muted);
@@ -694,6 +758,9 @@ onMounted(load);
   font: inherit;
 }
 @media (max-width: 760px) {
+  .overview .card:last-child { grid-column: 1 / -1; }
+  .device-list { max-height: 330px; overflow: auto; border: none; }
+  .detail-panel { padding: 14px; }
   .device-layout {
     grid-template-columns: 1fr;
   }

@@ -189,18 +189,30 @@ onBeforeUnmount(() => {
 <style scoped>
 .alas-editor {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-height: 0;
+  overflow: auto;
   gap: 12px;
   min-width: 0;
 }
 .editor-toolbar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--hover);
+}
+.btn {
+  border-radius: 99px;
+  min-height: 38px;
 }
 .editor-toolbar > span {
   color: var(--muted);
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .editor-toolbar select,
 .field-row input:not([type='checkbox']),
@@ -262,7 +274,7 @@ fieldset {
 }
 @media (max-width: 560px) {
   .field-row {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 6px;
   }
   .field-row button {

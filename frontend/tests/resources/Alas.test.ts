@@ -36,6 +36,56 @@ describe('Alas', () => {
     request.mockReset();
   });
 
+  it('shows implicit admin access without creating editable grants or duplicating bound configs', async () => {
+    request.mockResolvedValue({
+      ...overview,
+      users: [{ username: 'admin', role: 'admin' }, ...overview.users],
+      status: { ...overview.status, remote_configs: ['farm', 'daily'] },
+      assignments: [...overview.assignments, { ...overview.assignments[0], username: 'admin' }],
+    });
+    const wrapper = mount(Alas);
+    await flushPromises();
+    expect(wrapper.get('.status-strip').text()).toContain('已连接');
+    expect(wrapper.get('.status-strip').text()).toContain('0 个归属冲突');
+    const rows = wrapper.findAll('.binding-card');
+    expect(rows.map((row) => row.get('strong').text())).toEqual(['farm', 'daily']);
+    expect(rows[0].text()).toContain('已停止');
+    expect(rows[1].text()).toContain('未知');
+    expect(wrapper.get('.detail').text()).toContain('1 个自动授权');
+    expect(wrapper.find('.detail button').exists()).toBe(false);
+    await wrapper.get('.master input').setValue('OPER');
+    expect(wrapper.get('.detail h2').text()).toBe('operator');
+    expect(wrapper.get('.detail').text()).toContain('编辑关联');
+    expect(request).toHaveBeenCalledOnce();
+    wrapper.unmount();
+  });
+
+  it('counts conflicting configs rather than grants and filters users by distinct nonempty devices', async () => {
+    request.mockResolvedValue({
+      ...overview,
+      users: [{ username: 'admin', role: 'admin' }, ...overview.users, { username: 'guest', role: 'user' }],
+      assignments: [
+        ...overview.assignments,
+        { ...overview.assignments[0], username: 'guest', device_id: 'tablet' },
+        { ...overview.assignments[0], config_name: 'shared' },
+        { ...overview.assignments[0], config_name: 'shared', username: 'guest', device_id: '' },
+      ],
+      bound_configs: ['farm', 'shared'],
+    });
+    const wrapper = mount(Alas);
+    await flushPromises();
+    const conflicts = wrapper.get('.status-strip button');
+    expect(conflicts.text()).toContain('1 个归属冲突');
+    await conflicts.trigger('click');
+    expect(wrapper.findAll('.list strong').map((el) => el.text())).toEqual(['operator', 'guest']);
+    expect(wrapper.get('.detail h2').text()).toBe('operator');
+    expect(wrapper.findAll('.binding-card .error')).toHaveLength(1);
+    await wrapper.get('.master select').setValue('unlinked');
+    expect(wrapper.get('.detail h2').text()).toBe('admin');
+    expect(request).toHaveBeenCalledOnce();
+    wrapper.unmount();
+  });
+
   it('keeps the full native WebUI proxy link and sends the selected config action', async () => {
     request.mockImplementation((path: string, options?: { query?: Record<string, string> }) =>
       path === '/api/admin/alas' && options?.query?.refresh === '1'
