@@ -85,6 +85,9 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s.mirrors.OnStop = func(id string) {
 		s.db.Exec("DELETE FROM control_locks WHERE device_id=?", id)
 	}
+	s.mirrors.OnViewers = func(id string, count int) {
+		s.broadcastDevice(id, M{"device_id": s.db.PublicID(id), "viewer_count": count}, "viewer_count")
+	}
 	s.Use(s.boundary)
 	for _, path := range []string{"/healthz", "/api/access-status"} {
 		s.Get(path, func(w http.ResponseWriter, r *http.Request) { reply(w, 200, M{"ok": true}) })
