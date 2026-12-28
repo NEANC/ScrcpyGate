@@ -10,6 +10,7 @@ interface Preset {id:string;name:string;display_name?:string;width:number;height
 interface Catalog {
   presets:Preset[]; default_preset_id:string; fullscreen_profile:string; enabled_presets:string[]
   enabled_stream_modes:string[]; stream_modes:string[]; max_size_limit:number; bandwidth_preset:string
+  bandwidth_presets:{key:string;label:string}[]
   resolution_cap_options:{label:string;value:number}[]
 }
 interface Status {
@@ -182,8 +183,9 @@ onMounted(()=>{void load()})
         <label class="field">{{t('最大分辨率','Maximum resolution')}}<select v-model.number="data.max_size_limit">
           <option v-for="size in data.resolution_cap_options" :key="size.value" :value="size.value">{{size.label}}</option>
         </select></label>
-        <label class="field">{{t('网络带宽预设','Bandwidth profile')}}<select v-model="data.bandwidth_preset">
-          <option value="auto">{{t('自动','Automatic')}}</option><option v-for="rate in ['2mbps','5mbps','10mbps','20mbps']" :key="rate" :value="rate">{{rate}}</option>
+        <label class="field">{{t('网络带宽预设','Bandwidth profile')}}<select v-model="data.bandwidth_preset" name="bandwidth">
+          <option value="">{{t('自定义','Custom')}}</option>
+          <option v-for="rate in data.bandwidth_presets" :key="rate.key" :value="rate.key">{{t(rate.label)}}</option>
         </select></label>
       </div>
       <fieldset class="stack m-0 border-0 p-0" :disabled="busy"><legend>{{t('允许的画质预设','Available presets')}}</legend>
