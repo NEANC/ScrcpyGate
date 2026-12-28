@@ -87,7 +87,7 @@ async function save() {
 onMounted(() => void load());
 </script>
 <template>
-  <Dialog :title="t('画面与画质', 'Display and video quality')" wide @close="emit('close')">
+  <Dialog :title="t('画面与画质', 'Display and video quality')" drawer @close="emit('close')">
     <div class="quality">
       <p v-if="loading" class="muted">{{ t('正在读取画质选项…', 'Loading video options…') }}</p>
       <p v-else-if="error" class="error" role="alert">
@@ -122,13 +122,15 @@ onMounted(() => void load());
           </select>
         </label>
       </template>
+    </div>
+    <template #footer>
       <div class="actions">
         <button class="btn" :disabled="busy" @click="emit('close')">{{ t('取消', 'Cancel') }}</button>
         <button class="btn primary" :disabled="busy || loading || Boolean(error) || !presets.length" @click="save">
           {{ busy ? t('正在保存…', 'Saving…') : t('保存并应用', 'Save and apply') }}
         </button>
       </div>
-    </div>
+    </template>
   </Dialog>
 </template>
 <style scoped>
@@ -138,6 +140,7 @@ onMounted(() => void load());
 }
 .muted {
   margin: 0;
+  font-size: 12.5px;
   color: var(--muted);
 }
 .error {
@@ -145,71 +148,59 @@ onMounted(() => void load());
 }
 .presets {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-  gap: 9px;
+  min-width: 0;
+  gap: 8px;
   border: 0;
   padding: 0;
   margin: 0;
 }
 .presets legend {
-  grid-column: 1/-1;
-  font-weight: 650;
-  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 600;
+  margin-bottom: 10px;
 }
 .preset {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  min-height: 58px;
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 12px;
+  border-radius: 10px;
+  padding: 10px 14px;
   cursor: pointer;
+}
+.preset:hover {
+  background: var(--hover);
+}
+.preset input {
+  order: 1;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--primary);
 }
 .preset.chosen {
   border-color: var(--primary);
-  background: var(--soft);
+  box-shadow: inset 0 0 0 1px var(--primary);
 }
 .preset span {
+  flex: 1;
+  overflow-wrap: anywhere;
   display: grid;
   gap: 3px;
 }
 .preset small {
+  font-size: 12px;
   color: var(--muted);
 }
-.field {
-  display: grid;
-  gap: 6px;
-  font-weight: 600;
-}
 .field select {
-  max-width: 180px;
-  min-height: 38px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--panel);
-  padding: 7px;
-  color: inherit;
-}
-.actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 5px;
+  min-height: 40px;
+  border-radius: 10px;
 }
 .btn {
   min-height: 38px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--panel);
-  padding: 7px 12px;
-  color: inherit;
-}
-.primary {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: white;
-}
-.btn:disabled {
-  opacity: 0.5;
+  border-radius: 99px;
+  padding: 0 14px;
 }
 </style>

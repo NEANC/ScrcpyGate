@@ -4,16 +4,19 @@ import {
   ArrowLeft,
   Bot,
   Camera,
+  ChevronDown,
   ChevronUp,
+  CircleStop,
   Ellipsis,
   House,
   Keyboard,
-  LayoutList,
+  Copy,
   LoaderCircle,
   Maximize,
   Minimize,
   Monitor,
-  MousePointer2,
+  MonitorUp,
+  MousePointerClick,
   Play,
   RotateCw,
   Square,
@@ -23,7 +26,7 @@ import { createViewer, type Viewer, type ViewerState } from '../media';
 import { request } from '../api';
 import { errorText, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
-import { canControlDevice, deviceStatus, type MirrorDevice } from './model';
+import { alasStatus as formatAlas, canControlDevice, deviceStatus, type MirrorDevice } from './model';
 
 const props = defineProps<{
   device: MirrorDevice;
@@ -36,8 +39,10 @@ const props = defineProps<{
   actions: string[];
   moreActions: string[];
   features: Record<string, boolean>;
+  alasStatus?: string;
 }>();
 const emit = defineEmits<{
+  stats: [summary: string];
   state: [state: ViewerState];
   control: [owned: boolean];
   ready: [viewer: Viewer];
@@ -55,11 +60,14 @@ const state = ref<ViewerState>('idle'),
   owner = ref(''),
   detail = ref('');
 const fullscreen = ref(false),
+  dockHidden = ref(false),
+  ratio = ref(16 / 9),
   rotation = ref(0),
   menu = ref(''),
   textOpen = ref(false),
   textValue = ref('');
 const stats = ref<Record<string, unknown>>({});
+const compact = computed(() => props.grid && !fullscreen.value);
 const playing = computed(() => state.value === 'playing');
 const live = computed(() => playing.value || state.value === 'starting' || state.value === 'retrying');
 const allowed = computed(() => canControlDevice(props.device) && (!props.grid || props.controlMode));
@@ -74,14 +82,15 @@ const status = computed(
     })[state.value],
 );
 const labels = computed<Record<string, string>>(() => ({
-  watch: live.value
-    ? t('停止观看', 'Stop watching')
-    : props.grid
-      ? t('开始截图', 'Preview')
-      : t('开始观看', 'Start watching'),
+  watch: compact.value
+    ? live.value ? t('停止截图', 'Stop preview') : t('开始截图', 'Preview')
+    : live.value ? t('停止观看', 'Stop watching') : t('开始观看', 'Start watching'),
   acquire: owned.value ? t('释放控制', 'Release') : t('获取控制', 'Take control'),
   '@alas': 'ALAS',
   nav: t('导航', 'Navigation'),
+  back: t('返回', 'Back'),
+  home: t('主页', 'Home'),
+  recent: t('多任务', 'Recents'),
   keyboard: t('键盘', 'Keyboard'),
   fullscreen: fullscreen.value ? t('退出全屏', 'Exit fullscreen') : t('全屏', 'Fullscreen'),
   rotate: t('旋转', 'Rotate'),
@@ -100,24 +109,31 @@ const labels = computed<Record<string, string>>(() => ({
   collapse_panels: t('收起系统面板', 'Close panels'),
 }));
 const icons = computed<Record<string, unknown>>(() => ({
-  watch: live.value ? Square : Play,
-  acquire: MousePointer2,
+  watch: live.value ? (compact.value ? Square : CircleStop) : Play,
+  acquire: MousePointerClick,
   '@alas': Bot,
-  nav: ChevronUp,
+  back: ArrowLeft,
+  home: House,
+  recent: Copy,
   keyboard: Keyboard,
   fullscreen: fullscreen.value ? Minimize : Maximize,
   rotate: RotateCw,
   more: Ellipsis,
   shot: Camera,
 }));
-const visible = computed(() =>
-  props.actions.filter(
-    (id) =>
-      (id !== 'more' || props.moreActions.length) &&
-      (id !== 'acquire' || allowed.value || owned.value) &&
-      (!props.grid || fullscreen.value || ['watch', 'acquire', 'fullscreen', 'rotate', 'more'].includes(id)),
-  ),
-);
+const navKeys = { back: 4, home: 3, recent: 187 };
+const navActions = Object.keys(navKeys);
+function expandActions(ids: string[]) {
+  return ids.flatMap((id) => {
+    if (id === 'acquire' && !allowed.value && !owned.value) return [];
+    return id === 'nav' ? navActions : [id];
+  });
+}
+const secondary = computed(() => expandActions(props.moreActions));
+const visible = computed(() => props.actions.filter((id) =>
+  (id !== 'acquire' || allowed.value || owned.value) && (id !== 'more' || secondary.value.length)));
+const gridExtras = computed(() => visible.value.filter((id) => id === 'fullscreen' || id === 'rotate'));
+const gridMenu = computed(() => [...gridExtras.value, ...(visible.value.includes('more') ? secondary.value : [])]);
 const diagnostics = computed(() => {
   const s = stats.value;
   return [
@@ -142,14 +158,20 @@ function disabled(id: string) {
 // Apply transport changes without carrying RTT or throughput over from the retired transport.
 function updateStats(value: Record<string, unknown>) {
   if (value.protocol && value.protocol !== stats.value.protocol) stats.value = {};
-  if (Object.keys(value).some((k) => stats.value[k] !== value[k])) Object.assign(stats.value, value);
+  if (Object.keys(value).some((k) => stats.value[k] !== value[k])) {
+    Object.assign(stats.value, value);
+    if (!props.grid) emit('stats', diagnostics.value);
+  }
 }
 
 // A reconnect does not grant control automatically if permissions changed during negotiation.
 function updateState(next: ViewerState, message = '') {
   state.value = next;
   detail.value = message;
-  if (!live.value) stats.value = {};
+  if (!live.value) {
+    stats.value = {};
+    if (!props.grid) emit('stats', '');
+  }
   emit('state', next);
   if (playing.value && !props.grid && props.watchAuto && allowed.value) void viewer.value?.acquire(false, true);
 }
@@ -167,8 +189,10 @@ function rotate(degrees: number) {
   rotation.value = degrees % 360;
   viewer.value?.setRotation(rotation.value);
   const v = video.value;
-  if (v?.videoHeight && v.videoWidth)
-    emit('ratio', Math.abs(rotation.value) % 180 ? v.videoHeight / v.videoWidth : v.videoWidth / v.videoHeight);
+  if (v?.videoHeight && v.videoWidth) {
+    ratio.value = Math.abs(rotation.value) % 180 ? v.videoHeight / v.videoWidth : v.videoWidth / v.videoHeight;
+    emit('ratio', ratio.value);
+  }
 }
 
 // Automatic portrait orientation only turns landscape frames.
@@ -182,6 +206,8 @@ async function syncFullscreen() {
   const active = document.fullscreenElement === tile.value;
   if (active === fullscreen.value) return;
   fullscreen.value = active;
+  menu.value = '';
+  dockHidden.value = false;
   if (!playing.value || props.grid) return;
   if (active && props.fullscreenAuto && allowed.value) void viewer.value?.acquire(false, true);
   try {
@@ -228,13 +254,17 @@ async function screenshot() {
 async function run(id: string) {
   const v = viewer.value;
   if (!v || disabled(id)) return;
-  if (id === 'nav' || id === 'more') {
+  if (id === 'more') {
     menu.value = menu.value === id ? '' : id;
     return;
   }
   menu.value = '';
   try {
     switch (id) {
+      case 'back':
+      case 'home':
+      case 'recent':
+        return v.key(navKeys[id]);
       case 'watch':
         return live.value ? await v.stop() : await v.start();
       case 'acquire':
@@ -316,83 +346,99 @@ onBeforeUnmount(() => {
   <article
     ref="tile"
     class="tile"
-    :class="{ compact: grid }"
+    :class="{ compact, playing, owned }"
+    :style="{ '--ratio': ratio }"
     @fullscreenchange="syncFullscreen"
     @keydown.esc="menu = ''"
+    @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (menu = '')"
   >
-    <header v-if="grid">
+    <header v-if="compact">
+      <i :class="{ online: device.online }" />
       <strong class="truncate">{{ device.name }}</strong>
-      <button class="ml-auto" @click="$emit('open')">{{ t('打开', 'Open') }}</button>
+      <span class="truncate">{{ deviceStatus(device) }}</span>
+      <button v-if="visible.includes('acquire')" data-action="acquire" :disabled="disabled('acquire')"
+        :title="labels.acquire" :aria-label="labels.acquire" :class="{ active: owned }" @click="run('acquire')">
+        <MousePointerClick />
+      </button>
+      <button v-if="gridMenu.length" class="extras" :data-action="visible.includes('more') ? 'more' : 'grid-tools'" :title="labels.more" :aria-label="labels.more"
+        :aria-expanded="!!menu" @click="run('more')"><Ellipsis /></button>
     </header>
-    <div class="screen" @pointerdown="menu = ''">
-      <video
-        ref="video"
-        autoplay
-        muted
-        playsinline
-        tabindex="0"
-        :aria-label="t('设备画面', 'Device screen') + ' ' + device.name"
-        :class="{ turned: rotation % 180 !== 0 }"
-        :style="{ transform: 'rotate(' + rotation + 'deg)' }"
-        @resize="orient"
-      />
-      <div v-if="!playing" class="overlay">
-        <LoaderCircle v-if="live" class="spin" />
-        <Monitor v-else />
-        <strong :class="{ 'text-sm': grid }">{{ status }}</strong>
-        <button v-if="!live && actions.includes('watch') && device.online" class="btn primary" @click="run('watch')">
-          <Play />
-          {{ state === 'error' ? t('重试', 'Retry') : labels.watch }}
-        </button>
+    <div class="stage" @pointerdown="menu = ''">
+      <div class="screen">
+        <video
+          ref="video"
+          autoplay
+          muted
+          playsinline
+          tabindex="0"
+          :aria-label="t('设备画面', 'Device screen') + ' ' + device.name"
+          :class="{ turned: rotation % 180 !== 0 }"
+          :style="{ transform: 'rotate(' + rotation + 'deg)' }"
+          @resize="orient"
+        />
+        <div v-if="!playing" class="overlay">
+          <LoaderCircle v-if="live" class="spin" />
+          <Monitor v-else />
+          <strong :class="{ 'text-sm': grid }">{{ status }}</strong>
+          <button v-if="!compact && !live && actions.includes('watch') && device.online" class="btn primary" @click="run('watch')">
+            <Play />
+            {{ state === 'error' ? t('重试', 'Retry') : labels.watch }}
+          </button>
+        </div>
+        <span v-if="owned && compact" class="control-dot">{{ t('控制中', 'In control') }}</span>
       </div>
-      <span v-if="owned" class="control-dot">{{ t('控制中', 'In control') }}</span>
     </div>
-    <footer @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (menu = '')">
-      <div v-if="!grid && features.status !== false" class="readout">
+    <footer v-if="compact || visible.length">
+      <div v-if="fullscreen && !dockHidden && features.status !== false" class="readout">
         <strong v-if="features.status_control !== false">
           {{ owned ? t('控制中', 'In control') : owner || device.controller || t('仅观看', 'View only') }}
         </strong>
         <span v-if="features.status_quality !== false">{{ diagnostics }}</span>
       </div>
-      <div class="dock">
-        <button
-          v-for="id in visible"
-          :key="id"
-          type="button"
-          :data-action="id"
-          :disabled="disabled(id)"
-          :class="{ active: menu === id || (id === 'acquire' && owned) }"
-          :title="labels[id]"
-          :aria-label="labels[id]"
-          @click="run(id)"
-        >
-          <component :is="icons[id]" v-if="icons[id]" />
-          <span :class="{ 'sr-only': grid && !!icons[id] }">{{ labels[id] }}</span>
+      <div v-if="compact" class="pair">
+        <button v-if="visible.includes('watch')" data-action="watch" :disabled="disabled('watch')"
+          :class="{ stop: live }" :aria-label="labels.watch" @click="run('watch')">
+          <component :is="icons.watch" /><span>{{ labels.watch }}</span>
+        </button>
+        <button data-action="open" :aria-label="t('打开', 'Open')" @click="$emit('open')">
+          <MonitorUp /><span>{{ t('打开', 'Open') }}</span>
         </button>
       </div>
-      <div v-if="menu" class="popup" role="group">
-        <template v-if="menu === 'nav'">
-          <button
-            v-for="[code, icon, label] of [
-              [4, ArrowLeft, t('返回', 'Back')],
-              [3, House, t('主页', 'Home')],
-              [187, LayoutList, t('最近任务', 'Recents')],
-            ] as const"
-            :key="code"
-            @click="
-              viewer?.key(code);
-              menu = '';
-            "
+      <div v-else-if="!dockHidden" class="dock">
+        <template v-for="id in visible" :key="id">
+          <div v-if="id === 'nav'" role="group" data-action="nav" :aria-label="labels.nav">
+            <button v-for="key in navActions" :key="key" :data-action="key" :disabled="disabled(key)"
+              :aria-label="labels[key]" :title="labels[key]" @click="run(key)">
+              <component :is="icons[key]" /><span class="caption">{{ labels[key] }}</span>
+            </button>
+          </div>
+          <button v-else
+            type="button"
+            :data-action="id"
+            :disabled="disabled(id)"
+            :class="{ active: menu === id || (id === 'acquire' && owned), stop: id === 'watch' && live }"
+            :data-state="id === '@alas' ? alasStatus : undefined"
+            :title="labels[id]"
+            :aria-label="labels[id]"
+            @click="run(id)"
           >
-            <component :is="icon" />
-            {{ label }}
+            <component :is="icons[id]" v-if="icons[id]" />
+            <span :class="{ caption: icons[id] }">{{ labels[id] }}</span>
+            <small v-if="id === 'rotate'">{{ rotation }}°</small>
+            <small v-if="id === 'fullscreen' && !fullscreen">{{ t('窗口', 'Window') }}</small>
+            <small v-if="id === '@alas' && alasStatus">{{ formatAlas(alasStatus) }}</small>
           </button>
         </template>
-        <template v-else>
-          <button v-for="id in moreActions" :key="id" :data-action="id" :disabled="disabled(id)" @click="run(id)">
-            {{ labels[id] }}
-          </button>
-        </template>
+      </div>
+      <button v-if="!compact" class="toggle" :aria-expanded="!dockHidden"
+        :aria-label="dockHidden ? t('显示工具栏', 'Show toolbar') : t('隐藏工具栏', 'Hide toolbar')"
+        @click="dockHidden = !dockHidden; menu = ''">
+        <ChevronUp v-if="dockHidden" /><ChevronDown v-else />
+      </button>
+      <div v-if="menu" class="popup" role="group">
+        <button v-for="id in compact ? gridMenu : secondary" :key="id" :data-action="id" :disabled="disabled(id)" @click="run(id)">
+          <component :is="icons[id]" v-if="icons[id]" />{{ labels[id] }}
+        </button>
         <button :aria-label="t('关闭', 'Close')" @click="menu = ''"><X /></button>
       </div>
     </footer>
@@ -409,51 +455,127 @@ onBeforeUnmount(() => {
 </template>
 <style scoped>
 .tile {
+  position: relative;
+  container: viewer / inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 225px;
+  min-height: 0;
+  gap: 8px;
+}
+.compact {
+  min-height: 175px;
+  padding: 4px;
+  gap: 5px;
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 15px;
-  overflow: hidden;
-  box-shadow: var(--shadow);
+  border-radius: 11px;
+}
+.compact.playing {
+  border-color: var(--blue);
+  box-shadow: 0 10px 28px -14px #007aff73;
+}
+.compact.owned {
+  box-shadow: inset 0 0 0 1px var(--solid);
 }
 .tile:fullscreen {
   width: 100vw;
   height: 100dvh;
-  border: none;
-  border-radius: 0;
+  background: #000;
 }
 header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 12px;
+  gap: 7px;
+  padding: 1px 4px 0;
+  height: 21px;
   font-size: 13px;
 }
+header i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+header i.online {
+  background: #34c759;
+  box-shadow: 0 0 0 3px #34c75929;
+}
+header span {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
 header button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 24px;
+  border-radius: 6px;
   color: var(--primary);
-  font-size: 12px;
+}
+@media (hover: hover) {
+  .compact:not(:hover, :focus-within) .extras:not([aria-expanded='true']) {
+    position: absolute;
+    right: 5px;
+    opacity: 0;
+  }
+}
+.stage {
+  position: relative;
+  container-type: size;
+  display: grid;
+  place-items: center;
+  flex: 1;
+  min-height: 0;
+  padding: 9px;
 }
 .screen {
   position: relative;
   container-type: size;
   display: grid;
   place-items: center;
-  flex: 1;
-  min-height: 118px;
+  width: min(100cqw, 100cqh * var(--ratio));
+  aspect-ratio: var(--ratio);
   overflow: hidden;
-  background: #0b1120;
-  color: #eef4ff;
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 0 0 8px var(--bg), 0 0 0 9px var(--border), 0 7px 26px 9px #00000018;
+}
+.compact .stage, :fullscreen .stage {
+  padding: 0;
+}
+.compact .screen, :fullscreen .screen {
+  box-shadow: none;
+}
+:fullscreen .screen {
+  border-radius: 0;
+  background: #000;
+  color: #fff;
+}
+.tile:not(.playing) .screen {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
 }
 video {
   display: block;
   position: absolute;
+  max-width: none;
+  max-height: none;
   object-fit: contain;
   width: 100%;
   height: 100%;
   outline: none;
+}
+.tile:not(.playing) video {
+  opacity: 0;
+}
+video:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
 }
 video.turned {
   width: 100cqh;
@@ -469,6 +591,8 @@ video.turned {
   gap: 15px;
   padding: 14px;
   text-align: center;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 .overlay > svg.lucide {
   width: 46px;
@@ -489,20 +613,32 @@ video.turned {
   top: 10px;
   border-radius: 7px;
   background: #075645c9;
+  color: #fff;
   padding: 3px 8px;
   pointer-events: none;
   font-size: 12px;
 }
 footer {
   position: relative;
-  padding: 10px 12px;
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: space-between;
+  justify-content: center;
   align-items: center;
 }
+:fullscreen footer {
+  position: absolute;
+  inset: auto 8px calc(10px + env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+:fullscreen footer > * {
+  pointer-events: auto;
+}
 .readout {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: var(--panel);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -517,34 +653,107 @@ footer {
   align-items: center;
   gap: 4px;
   overflow-x: auto;
-  max-width: 100%;
-  margin-inline: auto;
-  scrollbar-width: thin;
+  max-width: calc(100% - 112px);
+  min-height: 54px;
+  padding: 4px 6px;
+  scrollbar-width: none;
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: 0 10px 28px #0000001a;
 }
 .dock button,
+.pair button,
 .popup button {
   display: flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  border-radius: 9px;
-  font-size: 13px;
-  padding: 8px 10px;
-  min-height: 38px;
+  gap: 5px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 550;
+  padding: 0 8px;
+  min-height: 32px;
+  white-space: nowrap;
 }
-.dock button:hover,
-.popup button:hover,
+.dock svg.lucide, .pair svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+.dock button {
+  position: relative;
+  min-width: 44px;
+}
+.dock [data-action='nav'] { display: contents; }
+.dock button:first-child { border-radius: 13px 8px 8px 13px; }
+.dock > button:not(:first-child, [data-action='rotate']), .dock [data-action='back'] {
+  margin-left: 10px;
+}
+.dock > button:not(:first-child, [data-action='rotate'])::before, .dock [data-action='back']::before {
+  content: '';
+  position: absolute;
+  left: -7px;
+  height: 16px;
+  border-left: 1px solid var(--border);
+  opacity: .65;
+}
+.dock small {
+  font-size: 10px;
+  font-weight: 400;
+}
+.dock button:hover:enabled,
+.popup button:hover:enabled,
 .active {
   background: var(--soft);
   color: var(--primary);
 }
-.compact footer {
-  padding: 4px;
+.dock [data-action='acquire']:enabled:not(.active) {
+  background: var(--solid);
+  color: white;
+  box-shadow: 0 4px 14px #007aff38;
 }
-.compact .dock button {
-  padding: 7px;
-  min-width: 32px;
+.dock [data-state='running'] {
+  color: var(--success);
+  background: #30d1581f;
+}
+.dock [data-state]:is([data-state='error'], [data-state='missing'], [data-state='disconnected']),
+.dock .stop, .pair .stop {
+  color: var(--danger);
+  background: #ff453a1a;
+  border-color: #ff453a55;
+}
+.toggle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 5px solid var(--panel);
+  background: #64a9f8;
+  color: white;
+  box-shadow: 0 2px 12px #0002;
+}
+.toggle:hover { background: var(--blue); }
+.pair {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  width: 100%;
+}
+.pair button {
+  min-height: 36px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.pair button:hover:enabled {
+  border-color: currentColor;
 }
 .popup {
   position: absolute;
@@ -562,24 +771,42 @@ footer {
   box-shadow: 0 10px 35px #081a3933;
   z-index: 3;
 }
+.compact footer { position: static; }
 .compact .popup {
-  max-height: 153px;
+  top: 28px;
+  bottom: auto;
+  max-height: calc(100% - 34px);
 }
-@media (max-width: 720px) {
-  footer {
-    padding: 6px;
+@container viewer (max-width: 970px) {
+  .dock .caption, .dock small, .dock button::before { display: none; }
+  .dock button:nth-child(n) { margin-left: 0; }
+  .dock [data-state]::after {
+    content: '';
+    position: absolute;
+    top: 6px;
+    right: 7px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: currentColor;
   }
-  .compact .dock button,
-  .dock button {
-    min-height: 44px;
-    flex-direction: column;
-    font-size: 11px;
-    min-width: 44px;
-    padding: 6px;
-    gap: 2px;
-  }
-  .readout {
-    padding-inline: 7px;
-  }
+}
+:fullscreen .dock :is(.caption, small), :fullscreen .dock button::before { display: none; }
+:fullscreen .dock button:nth-child(n) { margin-left: 0; }
+@container viewer (max-width: 620px) {
+  .dock { max-width: calc(100% - 52px); margin-right: auto; gap: 2px; }
+  .dock button { min-width: 38px; }
+}
+@container viewer (max-width: 280px) {
+  .pair span, header span { display: none; }
+  header strong { margin-right: auto; }
+}
+@media (pointer: coarse), (max-width: 720px) {
+  .dock button, .popup button, .pair button { min-height: 44px; }
+  header, header button { height: 32px; }
+  header button { width: 32px; }
+  .compact .popup { top: 38px; max-height: calc(100% - 44px); }
+  .stage { padding: 5px; }
+  .screen { box-shadow: 0 0 0 4px var(--bg), 0 0 0 5px var(--border); }
 }
 </style>

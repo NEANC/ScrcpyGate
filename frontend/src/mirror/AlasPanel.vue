@@ -182,11 +182,9 @@ watch(
 <style scoped>
 .alas-card {
   display: grid;
-  gap: 12px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--panel);
-  padding: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  overflow-wrap: anywhere;
 }
 .alas-card header,
 .heading,
@@ -196,24 +194,35 @@ watch(
   align-items: center;
   gap: 10px;
 }
-.alas-card header {
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 11px;
+.alas-card header,
+.toolbar {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--hover);
 }
 .icon {
   display: grid;
   place-items: center;
-  width: 35px;
-  height: 35px;
-  border-radius: 10px;
-  background: var(--soft);
-  color: var(--primary);
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--muted);
 }
 .heading {
   flex: 1;
+  min-width: 0;
   align-items: flex-start;
   flex-direction: column;
   gap: 2px;
+}
+.heading small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .heading small,
 .muted {
@@ -222,15 +231,19 @@ watch(
 }
 .toolbar {
   flex-wrap: wrap;
+  justify-content: space-between;
 }
 .field {
+  flex: 1 1 170px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   font-size: 12px;
   color: var(--muted);
 }
 select {
-  min-width: 180px;
+  min-width: 0;
+  width: 100%;
   min-height: 36px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -240,38 +253,30 @@ select {
 }
 .status {
   border-radius: 20px;
-  background: var(--soft);
-  padding: 7px 10px;
+  background: var(--panel);
+  padding: 3px 8px;
   font-size: 12px;
 }
 .status[data-state='running'] {
   color: var(--success, #087a55);
+  background: rgb(52 199 89 / 14%);
 }
 .status[data-state='error'] {
   color: var(--danger);
+  background: rgb(255 59 48 / 12%);
 }
 .actions {
   flex-wrap: wrap;
+  gap: 8px;
 }
 .btn {
-  display: inline-flex;
-  min-height: 36px;
-  align-items: center;
+  min-height: 38px;
   gap: 6px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: var(--panel);
-  padding: 6px 10px;
-  color: inherit;
+  border-radius: 99px;
+  padding: 0 14px;
 }
-.primary {
-  background: var(--primary);
-  color: white;
-}
-.btn:disabled {
-  opacity: 0.5;
-}
-.error {
-  color: var(--danger);
+.btn svg {
+  width: 14px;
+  height: 14px;
 }
 </style>

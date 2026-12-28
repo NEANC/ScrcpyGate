@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { GripVertical } from '@lucide/vue';
 import { preference, session, t } from '../app';
 
 const props = defineProps<{ ids: string[]; scope: string[] }>();
@@ -56,12 +55,11 @@ function end(event: PointerEvent) {
 }
 </script>
 <template>
-  <ul class="m-0 grid list-none gap-1 p-0">
+  <ul class="m-0 grid list-none p-0">
     <li
       v-for="(id, i) in order"
       :key="id"
-      class="flex items-center rounded-xl hover:bg-surface"
-      :class="{ 'bg-surface': drag === id }"
+      :class="{ dragging: drag === id, sortable: order.length > 1 }"
     >
       <slot :id="id" />
       <button
@@ -73,23 +71,59 @@ function end(event: PointerEvent) {
         @pointerdown="begin($event, id)"
         @pointerup="end"
         @pointercancel="drag = ''"
-      >
-        <GripVertical />
-      </button>
+      />
     </li>
   </ul>
 </template>
 <style scoped>
+ul {
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+}
+li {
+  position: relative;
+  --grip: 26px;
+}
+.sortable :slotted(button) {
+  padding-inline-end: calc(var(--grip) + 4px);
+}
 .handle {
-  padding: 10px 3px;
+  position: absolute;
+  inset-inline-end: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: var(--grip);
+  height: 44px;
+  border-radius: 9px;
   cursor: grab;
   touch-action: none;
+  user-select: none;
   color: var(--muted);
-  opacity: 0.6;
+}
+.handle::before {
+  content: '';
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  box-shadow: -3px -6px, 3px -6px, -3px 0, 3px 0, -3px 6px, 3px 6px;
 }
 .handle:hover,
 .handle:focus-visible {
-  opacity: 1;
-  color: var(--primary);
+  background: var(--hover);
+  color: var(--text);
+}
+.dragging {
+  opacity: 0.58;
+}
+.dragging .handle {
+  cursor: grabbing;
+}
+@media (max-width: 640px), (pointer: coarse) {
+  li { --grip: 44px; }
+}
+@media (max-height: 680px) {
+  ul { gap: 4px; }
 }
 </style>

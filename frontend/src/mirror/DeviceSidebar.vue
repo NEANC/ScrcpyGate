@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Bot, Columns2, MonitorSmartphone, Plus, X } from '@lucide/vue';
+import { Bot, CalendarDays, ChevronDown, MonitorSmartphone, PanelLeftClose, Plus, Settings, SlidersHorizontal } from '@lucide/vue';
 import { dateTime, session, t } from '../app';
-import Brand from '../components/Brand.vue';
 import OrderList from './OrderList.vue';
 import { alasStatus, deviceStatus, type MirrorDevice, type Instance, type Layout } from './model';
 
@@ -16,26 +15,40 @@ const props = defineProps<{
   alas: boolean;
   loading: boolean;
 }>();
-defineEmits<{ select: [id: string]; instance: [item: Instance]; split: []; close: [] }>();
+defineEmits<{
+  select: [id: string]; instance: [item: Instance]; split: []; close: []; quality: []; alasSettings: [];
+}>();
 const rows = computed(() => Object.fromEntries(props.devices.map((d) => [d.id, d])));
 const configs = computed(() => Object.fromEntries(props.instances.map((c) => [c.config_name, c])));
+
+function controlLabel(device: MirrorDevice) {
+  if (!device.online) return t('暂不可用', 'Unavailable');
+  if (!device.permission || !device.canControl) return t('仅观看', 'View only');
+  return device.controller ? t('有控制权限', 'Control permitted') : t('可获取控制', 'Control available');
+}
+
+const expiry = computed(() => {
+  if (!session.expires_at) return { state: 'permanent', text: t('长期有效', 'No expiration') };
+  const days = Math.ceil((session.expires_at * 1000 - Date.now()) / 86400000);
+  const state = days <= 3 ? 'expired' : days <= 7 ? 'warn' : 'ok';
+  const duration = `${Math.abs(days)} ${Math.abs(days) === 1 ? 'day' : 'days'}`;
+  if (days < 0) return { state, text: t(`已过期 ${-days} 天`, `Expired ${duration} ago`) };
+  return { state, text: days ? t(`剩余 ${days} 天`, `${duration} left`) : t('已过期', 'Expired') };
+});
+
 </script>
 <template>
-  <aside class="flex shrink-0 flex-col bg-panel" :aria-label="t('设备与实例', 'Devices and instances')">
-    <header class="flex items-center justify-between gap-2 p-5">
-      <Brand />
-      <button class="close-side" :aria-label="t('关闭侧栏', 'Close sidebar')" @click="$emit('close')">
-        <X />
-      </button>
-    </header>
-    <div class="min-h-0 grow overflow-y-auto px-3 pb-5">
+  <aside class="flex shrink-0 flex-col" :aria-label="t('设备与实例', 'Devices and instances')">
+    <div class="lists">
       <h2>
-        <MonitorSmartphone />
         {{ t('设备', 'Devices') }}
-        <span>{{ devices.length }}</span>
-        <a v-if="session.is_admin" class="ml-auto" href="/devices" :aria-label="t('添加设备', 'Add device')">
+        <span>{{ devices.length }}{{ t(' 台', '') }}</span>
+        <a v-if="session.is_admin" href="/devices?add=1" :aria-label="t('添加设备', 'Add device')">
           <Plus />
         </a>
+        <button class="close-side" :aria-label="t('关闭侧栏', 'Close sidebar')" @click="$emit('close')">
+          <PanelLeftClose />
+        </button>
       </h2>
       <p v-if="!devices.length" class="muted p-3">
         {{ loading ? t('加载中…', 'Loading…') : t('暂无可访问设备', 'No accessible devices') }}
@@ -44,28 +57,20 @@ const configs = computed(() => Object.fromEntries(props.instances.map((c) => [c.
         <button
           class="row"
           :data-device="id"
-          :aria-pressed="mode === 'single' ? selected === id : mode === 'split' && linked.includes(id)"
+          :aria-pressed="mode === 'split' ? linked.includes(id) : mode !== 'alas' && selected === id"
           @click="$emit('select', id)"
         >
-          <i :class="{ online: rows[id].online }" />
-          <span>
-            <strong>{{ rows[id].name }}</strong>
-            <small>
-              {{ deviceStatus(rows[id]) }} ·
-              {{
-                rows[id].controller ||
-                (!rows[id].canControl ? t('仅观看', 'View only') : t('可申请控制', 'Control available'))
-              }}
-            </small>
-          </span>
+          <span class="icon"><MonitorSmartphone /></span>
+          <strong :title="rows[id].name">{{ rows[id].name }}</strong>
+          <small :title="rows[id].controller || controlLabel(rows[id])">{{ controlLabel(rows[id]) }}</small>
+          <span class="state" :class="rows[id].online ? 'online' : 'offline'" :title="deviceStatus(rows[id])">{{ deviceStatus(rows[id]) }}</span>
         </button>
       </OrderList>
       <template v-if="alas">
         <h2>
-          <Bot />
           {{ t('ALAS 实例', 'ALAS instances') }}
-          <button class="link ml-auto" data-layout="split" :aria-pressed="mode === 'split'" @click="$emit('split')">
-            <Columns2 />
+          <span>{{ instances.length }}</span>
+          <button class="split" data-layout="split" :aria-pressed="mode === 'split'" @click="$emit('split')">
             {{ mode === 'split' ? t('退出联动', 'Exit split') : t('联动模式', 'Split') }}
           </button>
         </h2>
@@ -76,103 +81,181 @@ const configs = computed(() => Object.fromEntries(props.instances.map((c) => [c.
           v-slot="{ id }"
         >
           <button class="row" :data-config="id" :aria-pressed="current === id" @click="$emit('instance', configs[id])">
-            <Bot />
-            <span>
-              <strong>{{ id }}</strong>
-              <small v-if="configs[id].status" :title="dateTime(configs[id].checked_at)">
-                {{ alasStatus(configs[id].status) }}
-                <template v-if="configs[id].task">· {{ configs[id].task }}</template>
-              </small>
-              <small v-else-if="configs[id].device_name">{{ configs[id].device_name }}</small>
+            <span class="icon"><Bot /></span>
+            <strong :title="id">{{ id }}</strong>
+            <small :title="configs[id].task || configs[id].device_name">
+              {{ configs[id].status ? configs[id].task || t('无任务', 'No task') : configs[id].device_name }}
+            </small>
+            <span v-if="configs[id].status" class="state" :data-state="configs[id].status" :title="dateTime(configs[id].checked_at)">
+              {{ alasStatus(configs[id].status) }}
             </span>
           </button>
         </OrderList>
       </template>
     </div>
-    <a v-if="session.is_admin" href="/admin" class="admin">
-      {{ t('后台管理', 'Administration') }}
-      <span>↗</span>
-    </a>
+    <div class="shortcuts">
+      <button @click="$emit('quality')"><SlidersHorizontal />{{ t('画面设置', 'Quality') }}</button>
+      <button v-if="alas" @click="$emit('alasSettings')"><Bot />{{ t('ALAS 设置', 'ALAS settings') }}</button>
+    </div>
+    <details>
+      <summary><Settings />{{ t('投屏偏好', 'Mirror preferences') }}<ChevronDown /></summary>
+      <div class="preferences">
+        <slot name="preferences" />
+      </div>
+    </details>
+    <div class="expiry">
+      <CalendarDays />{{ t('账户有效期', 'Account expiry') }}
+      <span :data-state="expiry.state" :title="session.expires_at ? dateTime(session.expires_at) : expiry.text">{{ expiry.text }}</span>
+    </div>
   </aside>
 </template>
 <style scoped>
+aside {
+  min-height: 0;
+  padding: 6px 10px 10px;
+  gap: 8px;
+  overflow-y: auto;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  font-size: 13px;
+}
+.lists {
+  flex: 1;
+  min-height: 116px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.lists:has(.split) { min-height: 220px; }
 h2 {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 13px;
-  color: var(--muted);
-  padding: 15px 8px 11px;
-}
-ul + h2 {
-  margin-top: 18px;
-  border-top: 1px solid var(--border);
-}
-.link {
-  display: flex;
-  align-items: center;
-  gap: 3px;
+  gap: 6px;
+  padding-left: 10px;
+  margin: 0 0 4px;
   font-size: 12px;
-  color: var(--primary);
-  padding: 6px;
+  font-weight: 650;
+  color: color-mix(in srgb, var(--text) 75%, transparent);
 }
-.link[aria-pressed='true'] {
+h2 span {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+h2 a, .close-side {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 36px;
+  border-radius: 8px;
+  color: inherit;
+}
+.close-side { width: 36px; }
+.close-side svg { width: 20px; height: 20px; }
+ul + h2 { margin: 14px 0 6px; }
+.split {
+  border-radius: 8px;
+  background: var(--segment);
+  color: var(--text);
+  font-size: 11px;
+  min-height: 30px;
+  padding: 0 10px;
+}
+.split[aria-pressed='true'] {
   background: var(--soft);
-  border-radius: 7px;
+  color: var(--primary);
+}
+.row, .shortcuts button, details, .expiry {
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  flex: none;
+}
+h2 a:hover, .close-side:hover, .shortcuts button:hover, summary:hover, .row:enabled:hover {
+  background: var(--hover);
 }
 .row {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  align-items: center;
-  gap: 12px;
-  border-radius: 10px;
-  text-align: left;
-  padding: 11px;
-}
-.row[aria-pressed='true'] {
-  color: var(--primary);
-  background: var(--soft);
-}
-.row span {
   display: grid;
-  gap: 2px;
-  min-width: 0;
+  width: 100%;
+  grid-template-columns: 32px minmax(0, 1fr) fit-content(46%);
+  align-items: center;
+  gap: 2px 9px;
+  padding: 10px;
+  text-align: left;
+  transition: background-color .14s, border-color .14s;
 }
-.row strong,
-small {
+.row[aria-pressed='true'], .row[aria-pressed='true']:hover {
+  background: color-mix(in srgb, var(--blue) 13%, var(--panel));
+  border-color: var(--blue);
+}
+.icon {
+  grid-row: 1 / 3;
+  display: grid;
+  place-items: center;
+  height: 32px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+.icon svg { width: 18px; height: 18px; }
+.row[aria-pressed='true'] .icon { color: white; background: var(--blue); }
+.row strong, small, .state {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.row i {
-  background: var(--muted);
-  width: 8px;
-  height: 8px;
+.row strong { font-size: 13px; line-height: 18px; font-weight: 600; }
+small, .state { color: var(--muted); font-size: 11px; line-height: 15px; }
+small { grid-column: 2; }
+.state { grid-area: 1 / 3 / 3 / 4; min-width: 0; }
+.state::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  vertical-align: middle;
   border-radius: 50%;
-  flex: none;
+  background: currentColor;
 }
-.row i.online {
-  background: #12b981;
-  box-shadow: 0 0 0 3px #12b9811f;
-}
-small {
-  color: var(--muted);
-}
-.close-side {
-  display: none;
-}
-.admin {
-  padding: 17px 22px;
-  border-top: 1px solid var(--border);
+.online, .state[data-state='running'] { color: var(--success); }
+.offline::before { background: var(--danger); }
+.state:is([data-state='error'], [data-state='disconnected']) { color: var(--danger); }
+.shortcuts, .shortcuts button, summary, .expiry {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.shortcuts { gap: 6px; }
+.shortcuts button {
+  flex: 1;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
   font-weight: 600;
 }
-@media (max-width: 900px) {
-  .close-side {
-    display: block;
-    padding: 8px;
-  }
+summary, .expiry { min-height: 40px; padding: 0 10px; }
+summary { list-style: none; cursor: pointer; border-radius: 11px; }
+summary::-webkit-details-marker { display: none; }
+summary svg:last-child, .expiry span { margin-left: auto; }
+details[open] summary svg:last-child { transform: rotate(180deg); }
+.preferences { margin: 0 10px; border-top: 1px solid var(--border); }
+.expiry span {
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--success);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.expiry [data-state='permanent'] { color: var(--primary); }
+.expiry [data-state='expired'] { color: var(--danger); }
+.expiry [data-state='warn'] { color: var(--warning); }
+@media (max-height: 680px) {
+  .row { padding-block: 5px; }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  h2 a, .close-side { width: 44px; height: 44px; }
+  .split, .shortcuts button, summary { min-height: 44px; }
 }
 </style>

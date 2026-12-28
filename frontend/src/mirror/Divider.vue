@@ -66,17 +66,25 @@ function move(event: PointerEvent) {
   margin-inline: -5px;
   touch-action: none;
 }
-.divider::after {
+.divider:not(.percent)::before {
   content: '';
   position: absolute;
   inset: 0 auto 0 4px;
   background: var(--border);
   width: 1px;
 }
+.divider::after {
+  content: '';
+  position: absolute;
+  inset: calc(50% - 18px) auto auto 3px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--muted) 48%, transparent);
+  width: 4px;
+  height: 36px;
+}
 .divider:hover::after,
 .divider:focus-visible::after {
   background: var(--primary);
-  width: 3px;
 }
 .divider.stacked {
   margin: 0;

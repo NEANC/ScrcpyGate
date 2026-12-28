@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue';
 import {
-  Columns2,
+  Eye,
+  Grid2X2,
   LayoutGrid,
   Link2,
-  Menu,
+  PanelLeftOpen,
   Monitor,
   MousePointer2,
   Play,
@@ -12,7 +13,8 @@ import {
   Settings2,
   SlidersHorizontal,
   Square,
-  UserRound,
+  Shield,
+  ShieldCheck,
 } from '@lucide/vue';
 import { ApiError, request } from '../api';
 import { errorText, preference, session, t, toast } from '../app';
@@ -27,6 +29,7 @@ import Divider from './Divider.vue';
 import ViewerTile from './ViewerTile.vue';
 import {
   gridColumns,
+  alasStatus,
   normalizeDevice,
   selectVisibleDevices,
   deviceStatus,
@@ -64,8 +67,8 @@ const configs = ref<Instance[]>([]),
   runtimeDevice = ref(''),
   configError = ref('');
 const sideKey = 'scrcpygate-sidebar-width:' + session.username;
-const side = ref(Math.min(440, Math.max(205, Number(preference(sideKey)) || 260))),
-  split = ref({ width: 55, height: 50 });
+const side = ref(Math.min(440, Math.max(205, Number(preference(sideKey)) || 248))),
+  split = ref({ width: 50, height: 50 });
 const stacked = ref(false),
   panes = ref<HTMLElement>();
 const axis = computed(() => (stacked.value ? 'height' : 'width'));
@@ -109,7 +112,7 @@ const columns = computed(() =>
     : gridColumns(
         bounds.value.width,
         bounds.value.height,
-        visibleTiles.value.map((d) => ratios.value.get(d.id) || (orientation.value === 'portrait' ? 9 / 16 : 16 / 9)),
+        visibleTiles.value.map((d) => ratios.value.get(d.id) || (!isSplit.value && orientation.value === 'portrait' ? 9 / 16 : 16 / 9)),
         zoom.value,
       ),
 );
@@ -134,10 +137,42 @@ const primary = computed(() =>
 const secondary = computed(() =>
   filter(snapshot.value?.workbench_layout?.level2 ?? ['shot', 'text_input', 'reset_view']),
 );
+const canWatch = computed(() => primary.value.includes('watch') || secondary.value.includes('watch'));
+const canAcquire = computed(() => primary.value.includes('acquire') || secondary.value.includes('acquire'));
 let timer = 0,
   revision = 0,
   catalogGeneration = 0;
 let observe: ResizeObserver | undefined;
+
+const collapsed = ref(false);
+const measurements = ref('');
+const boundStatus = computed(() =>
+  features.value.status_alas !== false && selectedConfig.value?.device_id === selected.value
+    ? selectedConfig.value.status : undefined,
+);
+const controller = computed(() => {
+  if (owned.value.has(selected.value)) return t('我 · 控制中', 'In control');
+  if (sessionDevice.value?.controller) return sessionDevice.value.controller;
+  return sessionDevice.value?.canControl && sessionDevice.value.online && canAcquire.value
+    ? t('空闲（可获取）', 'Available') : t('仅观看', 'View only');
+});
+
+function reload() {
+  void refresh();
+  void instances(false, true);
+}
+
+function closeSidebar() {
+  collapsed.value = !sidebarOpen.value;
+  sidebarOpen.value = false;
+}
+
+function showAlasSettings() {
+  sidebarOpen.value = false;
+  if (selected.value) runtimeDevice.value = selected.value;
+  else if (session.is_admin) location.assign('/alas');
+  else toast(t('请先选择设备', 'Select a device first'));
+}
 
 // Menu switches are applied to both levels, including the ALAS anchor.
 function filter(items: string[]) {
@@ -249,6 +284,7 @@ function control(id: string, value: boolean) {
 // Forget the exact tile when the group shrinks. The remaining viewers keep their sockets.
 function dispose(id: string) {
   control(id, false);
+  if (id === selected.value) measurements.value = '';
   viewers.delete(id);
   states.value.delete(id);
   ratios.value.delete(id);
@@ -350,6 +386,7 @@ watch([visibleAlas, scope], () => {
   if (!visibleAlas.value && (isSplit.value || mode.value === 'alas')) layout('single');
   void instances(true);
 });
+watch(selected, () => { measurements.value = ''; });
 watch(side, (v) => preference(sideKey, String(v)));
 watch(orientation, (v) => preference('scrcpygate-grid-orientation', v));
 watch(zoom, (v) => preference('scrcpygate-grid-zoom', String(v)));
@@ -395,10 +432,89 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <main
-    class="workbench flex h-dvh overflow-hidden bg-surface"
+    class="workbench h-dvh overflow-hidden bg-surface"
     :style="{ '--side': side + 'px', '--split': split[axis] + '%' }"
     @keydown.esc="sidebarOpen = false"
   >
+    <header class="bar" :class="{ console: previews, linked: isSplit }">
+      <div class="identity">
+        <button class="btn icon open-side" :class="{ collapsed }" :aria-label="t('展开设备列表', 'Open devices')"
+          @click="sidebarOpen = !collapsed; collapsed = false">
+          <PanelLeftOpen />
+        </button>
+        <span class="app-icon"><Monitor /></span>
+        <h1>{{ t('投屏工作台', 'Mirror') }}</h1>
+        <nav class="views" :aria-label="t('视图布局', 'View layout')">
+          <button v-if="mode !== 'single' && !isGrid" data-layout="single" :aria-label="t('单屏', 'Single')" @click="layout('single')">
+            <Monitor /><span>{{ t('单屏', 'Single') }}</span>
+          </button>
+          <button v-if="session.is_admin" data-layout="grid" :aria-pressed="isGrid"
+            :aria-label="t('总控台', 'Console')" @click="layout(isGrid ? 'single' : 'grid')">
+            <LayoutGrid /><span>{{ t('总控台', 'Console') }}</span>
+          </button>
+        </nav>
+      </div>
+      <div v-if="previews" class="grid-tools">
+        <div class="grouped sizing">
+          <button :aria-pressed="!zoom" :title="t('自动等分', 'Auto fit')" :aria-label="t('自动等分', 'Auto fit')" @click="zoom = 0">
+            <Grid2X2 />
+          </button>
+          <input class="zoom" type="range" min="170" max="680" step="10" :value="zoom || bounds.width / columns"
+            :aria-label="t('预览宽度', 'Preview width')" @input="zoom = Number(($event.target as HTMLInputElement).value)" />
+          <span>{{ zoom ? zoom + ' px' : t('自动', 'Auto') }}</span>
+          <select v-model.number="fps" :aria-label="t('预览帧率', 'Preview rate')">
+            <option v-for="n in [1, 2, 5, 10]" :key="n" :value="n">{{ n }} fps</option>
+          </select>
+          <select v-if="!isSplit" v-model="orientation" :aria-label="t('画面方向', 'Orientation')">
+            <option value="portrait">{{ t('统一竖屏', 'Portrait') }}</option>
+            <option value="device">{{ t('跟随设备', 'Device') }}</option>
+          </select>
+        </div>
+        <div class="grouped">
+          <button v-if="canAcquire" data-grid="control" :aria-pressed="controlMode" :aria-label="t('控制模式', 'Control mode')"
+            :title="controlMode ? t('退出控制', 'Release all') : t('控制模式', 'Control mode')" @click="controlMode ? exitControl() : (controlMode = true)">
+            <MousePointer2 />
+          </button>
+          <template v-if="canWatch">
+            <button data-grid="start" :disabled="busy || !visibleTiles.length || liveIds.length === visibleTiles.length"
+              :aria-label="t('全部预览', 'Start all previews')" :title="t('全部预览', 'Start all previews')" @click="start(visibleTiles.map(d => d.id))"><Play /></button>
+            <button :disabled="busy || !liveIds.length" :aria-label="t('全部停止', 'Stop all')" :title="t('全部停止', 'Stop all')" @click="stopAll"><Square /></button>
+          </template>
+          <button :disabled="loading" :title="t('刷新设备', 'Refresh devices')" :aria-label="t('刷新设备', 'Refresh devices')" @click="reload">
+            <RefreshCw :class="{ spin: loading }" />
+          </button>
+          <button v-if="controlMode" data-grid="sync" :disabled="owned.size < 2" :aria-pressed="syncing"
+            :aria-label="t('同步控制', 'Sync control')" @click="sync(!syncing)">
+            <Link2 />{{ t('同步', 'Sync') }} · {{ owned.size }}
+          </button>
+        </div>
+        <small v-if="syncing" class="sync-note">{{ t('操作和粘贴内容将同步', 'Input and pasted text are shared') }}</small>
+      </div>
+      <div v-else-if="mode === 'alas'" class="truncate current">ALAS · {{ current }}</div>
+      <div v-else-if="sessionDevice && features.status !== false" class="status" role="region" tabindex="0" :aria-label="t('设备状态', 'Device status')">
+        <span v-if="features.status_device !== false" class="device">
+          <small>{{ t('设备连接', 'Device') }}</small><b>{{ sessionDevice.name }}</b><i :class="{ online: sessionDevice.online }" />{{ deviceStatus(sessionDevice) }}
+        </span>
+        <span v-if="features.status_control !== false"><small>{{ t('控制权', 'Control') }}</small><Shield />{{ controller }}</span>
+        <span v-if="features.status_viewers !== false"><small>{{ t('观看端', 'Viewers') }}</small><Eye />{{ sessionDevice.viewers }}</span>
+        <span v-if="boundStatus"><small>ALAS</small><i :class="{ online: boundStatus === 'running' }" />{{ alasStatus(boundStatus) }}</span>
+        <span v-if="features.status_quality !== false">
+          <small>{{ t('画质', 'Quality') }}</small><b>{{ t(snapshot?.quality?.selected_preset_name || '') }}</b>{{ measurements }}
+        </span>
+      </div>
+      <div class="utilities">
+        <Preferences v-if="!preferencesOpen" expanded />
+        <a v-if="session.is_admin" class="btn admin-link" href="/admin" :aria-label="t('后台管理', 'Administration')">
+          <ShieldCheck /><span>{{ t('后台管理', 'Administration') }}</span>
+        </a>
+        <button class="btn icon settings" :aria-label="t('显示设置', 'Display settings')" @click="preferencesOpen = true"><SlidersHorizontal /></button>
+        <Notifications v-if="features.notifications !== false" />
+        <button class="account" :aria-label="t('账户', 'Account') + ' ' + session.username" @click="accountOpen = true">
+          <b>{{ session.username.slice(0, 1).toUpperCase() }}</b>
+          <span>{{ session.username }}<small>{{ session.is_admin ? t('管理员', 'Administrator') : t('普通用户', 'User') }}</small></span>
+        </button>
+      </div>
+    </header>
     <button
       v-if="sidebarOpen"
       class="shade"
@@ -407,7 +523,7 @@ onBeforeUnmount(() => {
     />
     <DeviceSidebar
       class="sidebar"
-      :class="{ opened: sidebarOpen }"
+      :class="{ opened: sidebarOpen, collapsed }"
       :devices="devices"
       :selected="selected"
       :linked="linked"
@@ -419,147 +535,30 @@ onBeforeUnmount(() => {
       @select="choose"
       @instance="openConfig"
       @split="layout(isSplit ? 'single' : 'split')"
-      @close="sidebarOpen = false"
-    />
-    <Divider v-model="side" :label="t('调整侧栏宽度', 'Resize sidebar')" :min="205" :max="440" :initial="260" />
-    <section class="flex min-w-0 grow flex-col">
-      <header class="bar">
-        <button class="btn icon mobile" :aria-label="t('展开设备列表', 'Open devices')" @click="sidebarOpen = true">
-          <Menu />
-        </button>
-        <div class="min-w-0 grow">
-          <h1 class="truncate">
-            {{
-              mode === 'alas'
-                ? current || 'ALAS'
-                : isGrid
-                  ? t('总控台', 'Console')
-                  : isSplit
-                    ? t('联动模式', 'Linked view')
-                    : sessionDevice?.name || t('投屏工作台', 'Mirror workbench')
-            }}
-          </h1>
-          <div v-if="features.status !== false" class="status">
-            <span v-if="previews">{{ visibleTiles.length }} {{ t('台设备', 'devices') }}</span>
-            <template v-else-if="sessionDevice && mode !== 'alas'">
-              <span v-if="features.status_device !== false">{{ deviceStatus(sessionDevice) }}</span>
-              <span v-if="features.status_viewers !== false">
-                {{ sessionDevice.viewers }} {{ t('人观看', 'watching') }}
-              </span>
-              <span v-if="features.status_quality !== false">
-                {{ t(snapshot?.quality?.selected_preset_name || '') }}
-              </span>
-            </template>
-          </div>
-        </div>
-        <nav class="views" :aria-label="t('视图布局', 'View layout')">
-          <button
-            v-if="mode !== 'single'"
-            data-layout="single"
-            :aria-label="t('单屏', 'Single')"
-            @click="layout('single')"
-          >
-            <Monitor />
-            <span>{{ t('单屏', 'Single') }}</span>
-          </button>
-          <button
-            v-if="visibleAlas"
-            :aria-label="t('联动模式', 'Linked view')"
-            :aria-pressed="isSplit"
-            @click="layout(isSplit ? 'single' : 'split')"
-          >
-            <Columns2 />
-            <span>{{ t('联动', 'Link') }}</span>
-          </button>
-          <button
-            v-if="session.is_admin"
-            data-layout="grid"
-            :aria-label="t('总控台', 'Console')"
-            :aria-pressed="isGrid"
-            @click="layout(isGrid ? 'single' : 'grid')"
-          >
-            <LayoutGrid />
-            <span>{{ t('总控台', 'Console') }}</span>
-          </button>
-        </nav>
-        <button
-          class="btn icon"
-          :aria-label="t('刷新设备', 'Refresh devices')"
-          :disabled="loading"
-          @click="
-            refresh();
-            instances(false, true);
-          "
-        >
-          <RefreshCw :class="{ spin: loading }" />
-        </button>
-        <button class="btn icon" :aria-label="t('显示设置', 'Display settings')" @click="preferencesOpen = true">
-          <SlidersHorizontal />
-        </button>
-        <Notifications v-if="features.notifications !== false" />
-        <button
-          class="btn icon"
-          :aria-label="t('账户', 'Account') + ' ' + session.username"
-          @click="accountOpen = true"
-        >
-          <UserRound />
-        </button>
-      </header>
-      <div v-if="previews" class="grid-tools">
-        <template v-if="primary.includes('watch') || secondary.includes('watch')">
-          <button
-            data-grid="start"
-            :disabled="busy || !visibleTiles.length"
-            :aria-label="t('全部预览', 'Start all previews')"
-            @click="start(visibleTiles.map((d) => d.id))"
-          >
-            <Play />
-            <span>{{ t('全部预览', 'Start all') }}</span>
-          </button>
-          <button :disabled="busy || !states.size" :aria-label="t('全部停止', 'Stop all')" @click="stopAll">
-            <Square />
-            <span>{{ t('全部停止', 'Stop all') }}</span>
-          </button>
+      @quality="sidebarOpen = false; qualityOpen = true"
+      @alas-settings="showAlasSettings"
+      @close="closeSidebar"
+    >
+      <template #preferences>
+        <template v-if="features.auto_control !== false">
+          <label class="pref">
+            <input v-model="watchAuto" type="checkbox" />
+            {{ t('开始观看时获取空闲控制权', 'Acquire available control when watching') }}
+          </label>
+          <label class="pref">
+            <input v-model="fullscreenAuto" type="checkbox" />
+            {{ t('全屏时获取空闲控制权', 'Acquire available control on fullscreen') }}
+          </label>
         </template>
-        <button
-          v-if="primary.includes('acquire') || secondary.includes('acquire')"
-          data-grid="control"
-          :aria-label="t('控制模式', 'Control mode')"
-          :aria-pressed="controlMode"
-          @click="controlMode ? exitControl() : (controlMode = true)"
-        >
-          <MousePointer2 />
-          <span>{{ controlMode ? t('退出控制', 'Release all') : t('控制模式', 'Control mode') }}</span>
-        </button>
-        <button
-          v-if="controlMode"
-          data-grid="sync"
-          :disabled="owned.size < 2"
-          :aria-label="t('同步控制', 'Sync control')"
-          :aria-pressed="syncing"
-          @click="sync(!syncing)"
-        >
-          <Link2 />
-          <span>{{ t('同步控制', 'Sync control') }} · {{ owned.size }}</span>
-        </button>
-        <small v-if="syncing" class="text-accent">
-          {{ t('操作和粘贴内容将同步', 'Input and pasted text are shared') }}
-        </small>
-        <button class="ml-auto" @click="zoom = 0">{{ t('自动等分', 'Auto fit') }}</button>
-        <input
-          class="zoom"
-          type="range"
-          min="170"
-          max="680"
-          step="10"
-          :value="zoom || bounds.width / columns"
-          :aria-label="t('预览宽度', 'Preview width')"
-          @input="zoom = Number(($event.target as HTMLInputElement).value)"
-        />
-      </div>
+        <button class="pref" :disabled="loading" @click="reload"><RefreshCw />{{ t('刷新设备', 'Refresh devices') }}</button>
+        <button class="pref" @click="preferencesOpen = true"><SlidersHorizontal />{{ t('显示设置', 'Display settings') }}</button>
+      </template>
+    </DeviceSidebar>
+    <Divider v-model="side" :label="t('调整侧栏宽度', 'Resize sidebar')" :min="205" :max="440" :initial="248" />
+    <section class="content flex min-w-0 grow flex-col">
       <div v-if="failure || configError" class="error m-3" role="alert">{{ failure || configError }}</div>
       <div ref="panes" class="panes" :class="{ stacked }">
-        <section v-show="mode !== 'alas'" ref="workspace" class="workspace" :class="{ split: isSplit }">
+        <section v-show="mode !== 'alas'" ref="workspace" class="workspace" :class="{ split: isSplit, previews }">
           <div
             v-if="visibleTiles.length"
             class="tiles"
@@ -574,7 +573,7 @@ onBeforeUnmount(() => {
               :device="device"
               :grid="previews"
               :fps="fps"
-              :portrait="previews && orientation === 'portrait'"
+              :portrait="previews && !isSplit && orientation === 'portrait'"
               :style="
                 previews && zoom
                   ? { height: Math.max(232, zoom / (ratios.get(device.id) || 1.6) + 92) + 'px' }
@@ -585,6 +584,8 @@ onBeforeUnmount(() => {
               :actions="primary"
               :more-actions="secondary"
               :features="features"
+              :alas-status="device.id === selected ? boundStatus : undefined"
+              @stats="measurements = $event"
               :control-mode="controlMode"
               @toggle-auto="fullscreenAuto = !fullscreenAuto"
               @open="choose(device.id, true)"
@@ -622,7 +623,7 @@ onBeforeUnmount(() => {
             :label="t('调整联动分区', 'Resize panes')"
             :min="28"
             :max="75"
-            :initial="stacked ? 50 : 55"
+            :initial="50"
             percent
           />
           <section class="edit-area">
@@ -632,11 +633,11 @@ onBeforeUnmount(() => {
         </template>
       </div>
     </section>
-    <Dialog v-if="runtimeDevice && visibleAlas" title="ALAS" wide @close="runtimeDevice = ''">
+    <Dialog v-if="runtimeDevice && visibleAlas" title="ALAS" drawer @close="runtimeDevice = ''">
       <AlasPanel :enabled="visibleAlas" :device-id="runtimeDevice" />
     </Dialog>
     <Account v-if="accountOpen" @close="accountOpen = false" />
-    <Dialog v-if="preferencesOpen" :title="t('显示设置', 'Display settings')" @close="preferencesOpen = false">
+    <Dialog v-if="preferencesOpen" drawer :title="t('显示设置', 'Display settings')" @close="preferencesOpen = false">
       <section class="stack">
         <div class="flex items-center justify-between">
           {{ t('界面语言与主题', 'Language & theme') }}
@@ -652,16 +653,7 @@ onBeforeUnmount(() => {
           <Settings2 />
           {{ t('画面与画质', 'Video quality') }}
         </button>
-        <template v-if="features.auto_control !== false">
-          <label class="toolbar">
-            <input v-model="watchAuto" type="checkbox" />
-            {{ t('开始观看时获取空闲控制权', 'Acquire available control when watching') }}
-          </label>
-          <label class="toolbar">
-            <input v-model="fullscreenAuto" type="checkbox" />
-            {{ t('全屏时获取空闲控制权', 'Acquire available control on fullscreen') }}
-          </label>
-        </template>
+
         <template v-if="session.is_admin">
           <label class="field">
             {{ t('预览帧率', 'Preview rate') }}
@@ -701,72 +693,131 @@ onBeforeUnmount(() => {
   </main>
 </template>
 <style scoped>
-.sidebar {
-  width: min(var(--side), 32vw);
-}
-.bar,
-.grid-tools,
-.views,
-.grid-tools button,
-.views button {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.bar,
-.grid-tools {
-  padding: 12px 20px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
-}
-.bar h1 {
-  font-size: 18px;
-}
-.status {
-  white-space: nowrap;
-  overflow: auto;
-  color: var(--muted);
-  font-size: 12px;
-  scrollbar-width: none;
-}
-.status span + span::before {
-  content: '·';
-  padding-inline: 8px;
-}
-.views {
-  background: var(--bg);
-  border-radius: 10px;
-  padding: 3px;
-  gap: 3px;
-  margin-right: 5px;
-}
-.views:empty {
-  display: none;
-}
-.views button,
-.grid-tools button {
-  padding: 7px 10px;
-  border-radius: 8px;
-  font-weight: 550;
+.workbench {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: auto auto minmax(0, 1fr);
   font-size: 13px;
 }
-.views button:hover,
-.grid-tools button:hover {
-  background: var(--hover);
-}
-.views button[aria-pressed='true'],
-.grid-tools button[aria-pressed='true'] {
-  background: var(--soft);
-  color: var(--primary);
-}
-.grid-tools {
-  padding-block: 6px;
-  overflow: auto;
+.sidebar { width: min(var(--side), 32vw); }
+.content { grid-column: 3; grid-row: 2; min-height: 0; }
+.bar {
+  grid-column: 1 / -1;
+  padding: 0 16px;
+  min-height: 56px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
   white-space: nowrap;
+  gap: 12px;
 }
-.grid-tools button {
-  flex: none;
+.bar, .identity, .views, .grid-tools, .grouped, .utilities, .account, .status, .status span, .pref {
+  display: flex;
+  align-items: center;
 }
+.bar :deep(svg.lucide) { width: 16px; height: 16px; }
+.identity { gap: 10px; }
+.bar h1 { font-size: 16px; letter-spacing: -.03em; }
+.app-icon, .account b {
+  display: grid;
+  place-items: center;
+  background: var(--blue);
+  color: white;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+.views, .grouped, .status {
+  gap: 3px;
+  padding: 3px;
+  background: var(--segment);
+  border-radius: 11px;
+}
+.views { margin-left: 8px; }
+.views:empty, .status:empty, .open-side:not(.collapsed), .shade, .mobile, .settings { display: none; }
+.views button, .grouped button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding-inline: 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.views button:hover, .grouped button:hover:not(:disabled) { background: var(--hover); }
+.views button[aria-pressed='true'], .device { background: var(--panel); color: var(--text); box-shadow: 0 1px 4px #0001; }
+.status {
+  min-width: 0;
+  overflow-x: auto;
+  margin-inline: auto;
+  scrollbar-width: none;
+  font-size: 12px;
+}
+.status span { flex: none; padding: 0 6px; gap: 5px; height: 32px; border-radius: 8px; }
+.status b { max-width: 120px; text-overflow: ellipsis; overflow: hidden; }
+.status i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.status i.online { background: #34c759; }
+.status small { color: var(--muted); font-size: 11px; }
+.status svg.lucide { width: 13px; height: 13px; }
+.current { margin-inline: auto; font-weight: 600; }
+.grid-tools { flex-wrap: wrap; gap: 8px; padding-block: 5px; }
+.grouped button[aria-pressed='true'], .grouped button[data-grid='start']:not(:disabled) { background: var(--solid); color: white; }
+.grouped select { min-height: 30px; width: auto; padding: 3px 4px; background: var(--segment); border: 0; }
+.zoom { width: 96px; }
+.sync-note { color: var(--primary); }
+.utilities { gap: 5px; margin-left: auto; }
+.status + .utilities, .current + .utilities { margin-left: 0; }
+.utilities :deep(.btn.icon), .bar .open-side { border: none; background: transparent; color: var(--text); width: 30px; min-height: 32px; }
+.utilities :deep(.btn:hover) { background: var(--hover); }
+.utilities :deep(.language) { background: transparent; border: none; }
+.admin-link { padding: 5px 10px; min-height: 34px; border-radius: 11px; font-weight: 450; }
+.account { border-radius: 24px; border: 1px solid var(--border); padding: 4px 10px; gap: 7px; }
+.account b { width: 22px; height: 22px; border-radius: 50%; background: var(--solid); font-size: 11px; }
+.account span { line-height: 1.2; font-size: 11px; max-width: 92px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.account small { display: block; color: var(--muted); font-size: 10px; }
+.pref { gap: 7px; font-size: 12px; }
+.pref input { flex: none; }
+@media (min-width: 901px) {
+  .sidebar.collapsed, .sidebar.collapsed + .divider { display: none; }
+}
+@media (max-width: 1480px) {
+  .linked .status small { display: none; }
+}
+@media (max-width: 1200px) {
+  .admin-link span, .console .account span, .console h1, .status small { display: none; }
+  .bar { padding-inline: 10px; gap: 7px; }
+  .grouped button { padding-inline: 7px; }
+  .views { margin-left: 0; }
+  .zoom { width: 70px; }
+}
+@media (max-width: 900px) {
+  .mobile, .open-side:not(.collapsed), .settings { display: inline-flex; }
+  .sidebar { display: none; position: fixed; inset: 0 auto 0 0; width: min(85vw, 330px); z-index: 21; }
+  .sidebar.opened { display: flex; }
+  .shade { display: block; position: fixed; inset: 0; background: #11111866; z-index: 20; }
+  .bar { min-height: 50px; flex-wrap: wrap; gap: 3px; padding: 4px 8px; }
+  .identity { gap: 5px; }
+  .app-icon, .account span, .sizing, .admin-link { display: none; }
+  .account { border: none; padding: 5px; }
+  .account b { width: 26px; height: 26px; }
+  .utilities { gap: 2px; }
+  .bar .utilities { margin-left: auto; }
+  .status, .grid-tools { order: 3; width: 100%; justify-content: safe center; font-size: 11px; }
+  .status span { height: 24px; padding-inline: 4px; }
+  .grid-tools { gap: 3px; padding-block: 1px; }
+  .grouped button { min-width: 42px; height: 36px; }
+  .bar h1 { font-size: 14px; }
+  .views button { padding-inline: 7px; }
+  .sync-note { text-align: center; white-space: normal; }
+  .current { display: none; }
+}
+@media (max-width: 540px) {
+  .views button span { display: none; }
+  .bar .utilities :deep(.preferences) { display: none; }
+}
+@media (max-width: 360px) { .bar h1 { display: none; } }
 .panes {
   display: flex;
   flex: 1;
@@ -780,8 +831,9 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 16px;
+  padding: 10px 18px 16px;
 }
+.workspace.previews { padding-block: 14px; }
 .workspace.split {
   flex: 0 0 var(--split);
 }
@@ -814,87 +866,15 @@ onBeforeUnmount(() => {
   stroke-width: 1.3;
 }
 .edit-area {
+  padding: 12px;
+  margin: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
   background: var(--panel);
 }
-.mobile,
-.shade {
-  display: none;
-}
 @media (max-width: 900px) {
-  .mobile {
-    display: inline-flex;
-  }
-  .sidebar {
-    display: none;
-    width: min(85vw, 330px);
-    position: fixed;
-    inset: 0 auto 0 0;
-    z-index: 21;
-  }
-  .sidebar.opened {
-    display: flex;
-  }
-  .shade {
-    display: block;
-    position: fixed;
-    inset: 0;
-    background: #07163070;
-    z-index: 20;
-  }
-  .bar {
-    padding: 7px 9px;
-    gap: 3px;
-  }
-  .bar h1 {
-    font-size: 15px;
-  }
-  .workspace,
-  .edit-area {
-    padding: 8px;
-  }
-  .tiles {
-    gap: 8px;
-  }
-  .views button,
-  .grid-tools button {
-    height: 44px;
-    justify-content: center;
-    min-width: 44px;
-  }
-  .views button span,
-  .grid-tools button span,
-  .zoom {
-    display: none;
-  }
-  .grid-tools {
-    padding: 2px 8px;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .grid-tools small {
-    order: 1;
-    width: 100%;
-    text-align: center;
-    white-space: normal;
-    padding-bottom: 4px;
-  }
-}
-@media (max-width: 540px) {
-  .views {
-    margin: 0;
-    gap: 0;
-    padding: 0;
-    background: none;
-  }
-  .bar .btn.icon,
-  .views button {
-    border: 0;
-    width: 34px;
-    min-width: 34px;
-    padding: 0;
-  }
-  .views [data-layout='single']:has(+ [aria-pressed='true']) {
-    display: none;
-  }
+  .workspace { padding: 8px; }
+  .tiles { gap: 8px; }
+  .edit-area { margin: 6px; }
 }
 </style>
