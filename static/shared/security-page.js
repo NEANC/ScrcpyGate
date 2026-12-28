@@ -90,7 +90,7 @@
   var list = document.getElementById('security-locked-list');
   var summary = document.getElementById('security-guard-summary');
   var count = document.getElementById('security-locked-count');
-  var statusNode = document.getElementById('security-guard-status');
+  const setStatus = window.ScrcpyGateUi.setStatus.bind(null, 'security-guard-status');
   var saveBtn = document.getElementById('security-guard-save');
   var resetBtn = document.getElementById('security-guard-reset');
   var powSummary = document.getElementById('security-pow-summary');
@@ -127,12 +127,6 @@
     return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
   }
   function control(field) { return document.getElementById(field.id); }
-  function setStatus(text, tone) {
-    if (!statusNode) return;
-    statusNode.textContent = text;
-    statusNode.setAttribute('data-tone', tone || '');
-  }
-
   function readControl(field) {
     var node = control(field);
     if (!node) return undefined;

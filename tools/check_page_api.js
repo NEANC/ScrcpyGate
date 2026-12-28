@@ -38,6 +38,19 @@ test('shared UI escapes attributes and counts calendar days through local midnig
   assert.equal(expiryEpoch(''),null);
 });
 
+// Replacing a status must clear stale error styling without interpreting markup.
+test('shared status messages are plain text and reset the previous tone', () => {
+  const window = {}, node = {dataset:{}};
+  const document = {addEventListener(){},getElementById:() => node};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/page-runtime.js'),'utf8'), {window, document});
+  const status = window.ScrcpyGateUi.setStatus.bind(null,'notice');
+  status('<error>', 'error');
+  assert.equal(node.textContent,'<error>');
+  assert.equal(node.dataset.tone,'error');
+  status('saved');
+  assert.equal(node.dataset.tone,'');
+});
+
 // Browser focus needs to stay in the originating keyboard gesture.
 test('local actions run synchronously and failures stay catchable', async () => {
   const api = client();

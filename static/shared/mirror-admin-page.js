@@ -7,7 +7,7 @@
   var layoutRoot = document.getElementById('workbench-layout');
   if (!layoutRoot) return;
   var tabs = document.getElementById('workbench-roletabs');
-  var statusNode = document.getElementById('workbench-status');
+  const setStatus = window.ScrcpyGateUi.setStatus.bind(null, 'workbench-status');
   var saveBtn = document.getElementById('workbench-save');
   var resetBtn = document.getElementById('workbench-reset');
 
@@ -55,12 +55,6 @@
   };
   // 打开弹窗前的焦点，关闭时还给它（键盘用户不会掉到页面顶部）
   var modalOpener = null;
-
-  function setStatus(text, tone) {
-    if (!statusNode) return;
-    statusNode.textContent = text;
-    statusNode.setAttribute('data-tone', tone || '');
-  }
 
   function syncStructure() {
     state.roles = (state.roles || []).map(function (role) {

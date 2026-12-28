@@ -10,7 +10,6 @@
 
   var els = {
     summary: document.getElementById('ban-summary'),
-    status: document.getElementById('ban-status'),
     counters: document.getElementById('ban-counters'),
     ip: document.getElementById('ban-ip'),
     preset: document.getElementById('ban-preset'),
@@ -34,7 +33,7 @@
   var PAGE_SIZE = 50;
   var MAX_CUSTOM_MINUTES = 365 * 24 * 60;
   var dialog = document.getElementById('ban-dialog');
-  var dialogStatus = document.getElementById('ban-dialog-status');
+  const {setStatus: showStatus} = window.ScrcpyGateUi;
   var dialogWarning = document.getElementById('ban-dialog-warning');
   var dialogOrigin = null;
   var fromAccess = false;
@@ -69,11 +68,10 @@
     return Math.max(1, minutes) + ' 分钟';
   }
 
+  // Keep the open confirmation dialog in sync with the page.
   function setStatus(text, tone) {
-    if (!els.status) return;
-    els.status.textContent = text;
-    if (dialogStatus && dialog.open) { dialogStatus.textContent = text; dialogStatus.setAttribute("data-tone", tone || ""); }
-    els.status.setAttribute('data-tone', tone || '');
+    showStatus('ban-status', text, tone);
+    if (dialog.open) showStatus('ban-dialog-status', text, tone);
   }
 
   function setWarning(text) {
@@ -278,7 +276,7 @@
     if (els.preset) els.preset.value = row && row.permanent ? 'permanent' : row && row.active ? 'custom' : '1h';
     if (els.customWrap) els.customWrap.hidden = els.preset.value !== 'custom';
     if (els.custom) els.custom.value = String(row && row.active && !row.permanent ? Math.max(1, Math.ceil(row.remaining_seconds / 60)) : 60);
-    dialogStatus.textContent = '';
+    showStatus('ban-dialog-status', '');
     dialogWarning.hidden = true;
     dialog.showModal();
     (fromAccess ? els.preset : els.ip).focus();
