@@ -1,0 +1,186 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createViewer, setTargets, type Viewer } from '../../src/media';
+import { isNewerSequence, parseRawPacket, RawStartupQueue, type JMuxerPlayer } from '../../src/media/raw-v2';
+
+const { muxerFeed } = vi.hoisted(() => ({ muxerFeed: vi.fn() }));
+vi.mock('jmuxer', () => ({ default: class {
+  mseReady = true;
+  frameDuration = 33;
+  feed = muxerFeed;
+  destroy = vi.fn();
+  constructor(_options: unknown) {}
+} }));
+
+class FakeSocket extends EventTarget {
+  static readonly OPEN = 1;
+  readyState = 0;
+  binaryType = 'blob';
+  sent: Array<string | ArrayBuffer> = [];
+  onopen: ((event: Event) => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  constructor(readonly url: string) { super(); sockets.push(this); }
+  send(data: string | ArrayBuffer): void { this.sent.push(data); }
+  close(): void { this.readyState = 3; this.onclose?.(new CloseEvent('close')); }
+  open(): void { this.readyState = 1; this.onopen?.(new Event('open')); this.dispatchEvent(new Event('open')); }
+  message(data: string | ArrayBuffer): void {
+    const event = new MessageEvent('message', { data });
+    this.onmessage?.(event);
+    this.dispatchEvent(event);
+  }
+}
+
+const sockets: FakeSocket[] = [];
+
+function packet(sequence: number, keyframe = true): ArrayBuffer {
+  const payload = Uint8Array.of(0, 0, 1, keyframe ? 0x65 : 0x41);
+  const bytes = new ArrayBuffer(32 + payload.length);
+  const view = new DataView(bytes);
+  view.setUint32(0, 0x53475632);
+  view.setUint8(4, 1);
+  view.setUint8(5, keyframe ? 1 : 0);
+  view.setUint16(6, 32);
+  view.setUint32(8, sequence);
+  view.setUint32(12, 1);
+  view.setBigUint64(16, 1_700_000_000_000_000n + BigInt(sequence) * 33_000n);
+  view.setUint16(24, 720);
+  view.setUint16(26, 1280);
+  view.setUint32(28, payload.length);
+  new Uint8Array(bytes, 32).set(payload);
+  return bytes;
+}
+
+function setup(): { video: HTMLVideoElement; viewer: Viewer; state: ReturnType<typeof vi.fn>; control: ReturnType<typeof vi.fn>; frame: ReturnType<typeof vi.fn> } {
+  const video = document.createElement('video');
+  Object.defineProperties(video, {
+    videoWidth: { value: 720, configurable: true },
+    videoHeight: { value: 1280, configurable: true },
+    readyState: { value: 2, configurable: true },
+  });
+  video.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 720, bottom: 1280, width: 720, height: 1280, toJSON() {} });
+  video.setPointerCapture = vi.fn();
+  const state = vi.fn(), control = vi.fn(), frame = vi.fn();
+  const viewer = createViewer(video, { deviceId: 'test-device', onState: state, onControl: control, onNotice: vi.fn(), onFrame: frame });
+  return { video, viewer, state, control, frame };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  sockets.splice(0);
+  setTargets(() => []);
+});
+
+describe('Raw v2 video', () => {
+  it('validates packet framing and wraps sequence numbers', () => {
+    expect(parseRawPacket(packet(7)).sequence).toBe(7);
+    expect(isNewerSequence(0, 0xffff_ffff)).toBe(true);
+    expect(isNewerSequence(7, 7)).toBe(false);
+    const malformed = packet(8).slice(0);
+    new DataView(malformed).setUint32(28, 999);
+    expect(() => parseRawPacket(malformed)).toThrow('raw-v2-payload-length');
+  });
+
+  it('keeps a decodable keyframe chain and discards a sequence gap', () => {
+    const queue = new RawStartupQueue();
+    const frames: number[] = [];
+    const player: JMuxerPlayer = { mseReady: false, feed: input => frames.push(input.video[3]), destroy: vi.fn() };
+    const video = document.createElement('video');
+    queue.feed(player, video, parseRawPacket(packet(1)));
+    queue.feed(player, video, parseRawPacket(packet(3, false)));
+    player.mseReady = true;
+    expect(queue.flush(player, video)).toBe(false);
+    expect(frames).toEqual([]);
+  });
+});
+
+describe('Viewer lifecycle and input', () => {
+  it('starts playback, reports the first frame, and rejects stale frames', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    muxerFeed.mockReset();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ ok: true, viewer_token: 'one-use' }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    const { viewer, state, frame } = setup();
+    await viewer.start();
+    const videoSocket = sockets[0];
+    videoSocket.open();
+    videoSocket.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2' }));
+    videoSocket.message(packet(2));
+    videoSocket.message(packet(1));
+    videoSocket.message(packet(4, false));
+    videoSocket.message(packet(5));
+    expect(state).toHaveBeenCalledWith('playing');
+    expect(frame).toHaveBeenCalledTimes(1);
+    expect(muxerFeed).toHaveBeenCalledTimes(2);
+    expect(videoSocket.sent).toContain(JSON.stringify({ type: 'player_reset' }));
+    viewer.destroy();
+  });
+
+  it('sends touch only after the control lease is granted and releases it on teardown', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const { video, viewer, control } = setup();
+    const pending = viewer.acquire();
+    const socket = sockets[0];
+    socket.open();
+    await Promise.resolve();
+    socket.message(JSON.stringify({ type: 'control_lock', ok: true }));
+    expect(await pending).toBe(true);
+    const down = new Event('pointerdown', { cancelable: true });
+    Object.assign(down, { pointerId: 4, clientX: 360, clientY: 640 });
+    video.dispatchEvent(down);
+    const secondDown = new Event('pointerdown', { cancelable: true });
+    Object.assign(secondDown, { pointerId: 5, clientX: 180, clientY: 320 });
+    video.dispatchEvent(secondDown);
+    const sent = socket.sent.filter((entry): entry is ArrayBuffer => entry instanceof ArrayBuffer);
+    expect(sent).toHaveLength(2);
+    expect(new DataView(sent[0]).getUint8(0)).toBe(2);
+    expect(new DataView(sent[0]).getUint8(1)).toBe(0);
+    expect(new DataView(sent[1]).getUint32(6)).toBe(5);
+    viewer.text('中文');
+    const textPacket = socket.sent.filter((entry): entry is ArrayBuffer => entry instanceof ArrayBuffer).at(-1)!;
+    expect(new DataView(textPacket).getUint8(0)).toBe(9);
+    viewer.release();
+    expect(control).toHaveBeenLastCalledWith(false, undefined);
+    expect(socket.sent).toContain(JSON.stringify({ type: 'release_control' }));
+  });
+
+  it('keeps input disabled when the server denies the control lease', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const { video, viewer, control } = setup();
+    const pending = viewer.acquire(false, true);
+    const socket = sockets[0];
+    socket.open(); await Promise.resolve();
+    socket.message(JSON.stringify({ type: 'control_lock', ok: false, owner: 'operator' }));
+    expect(await pending).toBe(false);
+    const down = new Event('pointerdown', { cancelable: true });
+    Object.assign(down, { pointerId: 4, clientX: 360, clientY: 640 });
+    video.dispatchEvent(down);
+    expect(socket.sent.filter(value => value instanceof ArrayBuffer)).toHaveLength(0);
+    expect(control).toHaveBeenCalledWith(false, 'operator');
+    viewer.destroy();
+  });
+
+  it('remaps synchronized touch coordinates to authorized target dimensions', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const source = setup();
+    const target = setup();
+    Object.defineProperty(target.video, 'videoWidth', { value: 360, configurable: true });
+    Object.defineProperty(target.video, 'videoHeight', { value: 640, configurable: true });
+    const targetAcquire = target.viewer.acquire();
+    sockets[0].open(); await Promise.resolve(); sockets[0].message(JSON.stringify({ type: 'control_lock', ok: true }));
+    await targetAcquire;
+    const sourceAcquire = source.viewer.acquire();
+    sockets[1].open(); await Promise.resolve(); sockets[1].message(JSON.stringify({ type: 'control_lock', ok: true }));
+    await sourceAcquire;
+    setTargets(() => [source.viewer, target.viewer]);
+    const packet = new ArrayBuffer(32);
+    const view = new DataView(packet);
+    view.setUint8(0, 2); view.setUint8(1, 0); view.setInt32(10, 719); view.setInt32(14, 1279);
+    view.setUint16(18, 720); view.setUint16(20, 1280);
+    source.viewer.send(packet);
+    const targetData = sockets[0].sent.find(value => value instanceof ArrayBuffer) as ArrayBuffer;
+    expect(new DataView(targetData).getInt32(10)).toBe(359);
+    expect(new DataView(targetData).getInt32(14)).toBe(639);
+    source.viewer.destroy(); target.viewer.destroy();
+  });
+});
