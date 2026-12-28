@@ -71,8 +71,10 @@ def check_files() -> None:
     checked = 0
     for name in filter(None, names):
         path = Path(name)
+        # Keep developer test output private while allowing checked-in Vue test sources.
+        parts = path.parts[2:] if path.parts[:2] == ("frontend", "tests") and path.suffix == ".ts" else path.parts
         forbidden = (
-            bool(set(path.parts) & LOCAL_DIRECTORIES)
+            bool(set(parts) & LOCAL_DIRECTORIES)
             or name.startswith("docs/organized/")
             or name.endswith("/AGENTS.md")
             or path.name in {"CLAUDE.md", "initial_admin_password.txt"}

@@ -27,6 +27,14 @@ class SourceValidationTests(unittest.TestCase):
         self.git("add", "--", "VERSION", name)
         return path
 
+    def test_browser_tests_are_sources_only_under_frontend(self):
+        (self.root / "frontend/tests").mkdir(parents=True)
+        self.track("frontend/tests/button.test.ts", "export {}")
+        ci.check_files()
+        self.track("frontend/tests/private.txt", "private")
+        with self.assertRaisesRegex(ValueError, "private.txt"):
+            ci.check_files()
+
     def test_checks_regular_files_and_keeps_report_count(self):
         self.track("source.py", "READY = True\n")
         self.track("payload.json", "{}\n")
