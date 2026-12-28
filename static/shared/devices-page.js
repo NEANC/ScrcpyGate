@@ -375,8 +375,8 @@
         refreshIcons();
         $('devAccessBindings').querySelectorAll('[data-unbind-alas]').forEach(function (button) {
           button.addEventListener('click', function () {
-            var req = { username: button.getAttribute('data-unbind-user'), configName: button.getAttribute('data-unbind-alas'), deviceId: selectedId, enabled: false };
-            window.ScrcpyGateApi.configured('devices.alas.bind', { method: 'PUT', body: req }).then(loadAccessData).then(function () { toast('ALAS 绑定已解除', 'success'); }).catch(function (error) { showAccessError(apiError(error)); });
+            var req = { userId: button.getAttribute('data-unbind-user'), configId: button.getAttribute('data-unbind-alas'), deviceId: selectedId, enabled: false };
+            window.ScrcpyGateApi.configured('alas.permissions.save', { body: req }).then(loadAccessData).then(function () { toast('ALAS 绑定已解除', 'success'); }).catch(function (error) { showAccessError(apiError(error)); });
           });
         });
       }
@@ -469,16 +469,8 @@
           });
         });
       }
-      /* 改绑到本设备＝把配置从原设备移动过来：服务端先回 409（结构化 detail），
-         这里弹出二次确认，确认后带 confirmMove 重试，不再静默搬家。 */
-      function alasMoveConfirm(error) {
-        var payload = error && error.detail && error.detail.payload;
-        var detail = payload && payload.detail;
-        if (detail && typeof detail === 'object' && detail.code === 'alas_binding_move_confirm') return detail;
-        return null;
-      }
-      function saveAccessAlas(options) {
-        options = options || {};
+      // Retry only the exact grant that the administrator confirmed.
+      function saveAccessAlas() {
         var configName = $('devAccessConfig').value, username = $('devAccessUser').value;
         if (!username) return Promise.reject(new Error('请选择用户'));
         if (!configName) return Promise.reject(new Error('请选择 ALAS 配置'));
@@ -487,18 +479,17 @@
         })[0];
         if (conflict) return Promise.reject(new Error('该配置已关联给用户 ' + conflict.username + '，请先解除原关联'));
         var body = {
-          username: username, configName: configName, deviceId: selectedId,
+          userId: username, configId: configName, deviceId: selectedId,
           canRun: $('devAccessRun').checked, canEdit: $('devAccessEdit').checked,
-          grantView: $('devAccessGrantView').checked, enabled: true
+          grantView: $('devAccessGrantView').checked
         };
-        if (options.confirmMove) body.confirmMove = true;
-        return window.ScrcpyGateApi.configured('devices.alas.bind', { method: 'PUT', body: body })
+        return window.ScrcpyGateApi.configured('alas.permissions.save', {body})
           .catch(function (error) {
-            var move = alasMoveConfirm(error);
-            if (!move || options.confirmMove) throw error;
+            const move = error.move;
+            if (!move) throw error;
             var accepted = window.confirm((move.message || '该配置当前绑定到其他设备，保存会把它移动过来。') + '\n\n确定移动并保存？');
             if (!accepted) throw error;
-            return saveAccessAlas({ confirmMove: true });
+            return window.ScrcpyGateApi.configured('alas.permissions.save', {body:{...body, confirmMove:true}});
           });
       }
       document.querySelectorAll('[data-close-drawer]').forEach(function (btn) {

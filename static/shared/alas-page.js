@@ -27,8 +27,6 @@
       var userFilter = 'all';
       var userQuery = '';
       var cfgQuery = '';
-      var linkMode = 'add'; /* add / edit */
-      var linkRelId = null;
       var linkPresetUser = null;
       var linkPresetCfg = null;
       var linkGrantContext = '';
@@ -153,14 +151,6 @@
        function apiError(error) {
          return window.ScrcpyGateAlas.connectionMessage(error.detail?.payload?.detail) ||
            tr(window.ScrcpyGateApi ? window.ScrcpyGateApi.errorMessage(error) : '数据服务不可用');
-       }
-       /* 改绑到另一台设备＝移动：服务端先回 409（结构化 detail），
-          取出来交给二次确认，确认后带 confirmMove 重试。 */
-       function alasMoveConfirm(error) {
-         var payload = error && error.detail && error.detail.payload;
-         var detail = payload && payload.detail;
-         if (detail && typeof detail === 'object' && detail.code === 'alas_binding_move_confirm') return detail;
-         return null;
        }
        function unwrapData(payload) {
          if (!payload || typeof payload !== 'object') { return {}; }
@@ -327,8 +317,8 @@
          $('alasSyncBtn').disabled = !serviceEnabled || !window.ScrcpyGateApi.isConfigured('alas.overview');
          $('alasCheckConnBtn').disabled = !window.ScrcpyGateApi.isConfigured('alas.connection.check');
          $('alasRefreshAllBtn').disabled = !window.ScrcpyGateApi.isConfigured('alas.overview');
-         $('alasAddRelBtn').disabled = !window.ScrcpyGateApi.isConfigured('alas.relations.create');
-         $('alasSavePermBtn').disabled = !serviceEnabled || !window.ScrcpyGateApi.isConfigured('alas.relations.update');
+         $('alasAddRelBtn').disabled = !window.ScrcpyGateApi.isConfigured('alas.permissions.save');
+         $('alasSavePermBtn').disabled = !serviceEnabled || !window.ScrcpyGateApi.isConfigured('alas.permissions.save');
          $('alasCfgRefreshState').disabled = !serviceEnabled || !window.ScrcpyGateApi.isConfigured('alas.config.status');
          $('alasCfgPrimaryBtn').disabled = !serviceEnabled || !window.ScrcpyGateApi.isConfigured('alas.config.action');
        }
@@ -693,8 +683,6 @@
         $('alasLinkSaveBtn').disabled = !complete || !!sharedConflict;
       }
        function openLinkDrawer(mode, relId, presetUser, presetCfg) {
-        linkMode = mode;
-        linkRelId = relId;
         linkPresetUser = presetUser || null;
         linkPresetCfg = presetCfg || null;
         $('alasLinkTitle').textContent = mode === 'edit' ? '编辑关联' : '新增关联';
@@ -753,48 +741,36 @@
            toast(tr('共享配置必须关联同一台设备'), 'error');
            return false;
          }
-         var endpoint = linkMode === 'edit' ? 'alas.relations.update' : 'alas.relations.create';
+         const endpoint = 'alas.permissions.save';
          if (!guardService(endpoint)) { return false; }
          var fullAccess = $('alasLinkRun').checked;
          var body = { userId: userId, configId: cfgId, deviceId: device || null, canRun: fullAccess, canEdit: fullAccess, isDefault: $('alasLinkDefault').checked, grantView: $('alasLinkGrantView').checked };
-         var options = { method: linkMode === 'edit' ? 'PATCH' : 'POST', body: body };
-         if (linkMode === 'edit') { options.params = { id: linkRelId }; }
-         function retryWithMove(loading, close) {
-           var retryBody = {};
-           Object.keys(body).forEach(function (key) { retryBody[key] = body[key]; });
-           retryBody.confirmMove = true;
-           var retryOptions = { method: options.method, body: retryBody };
-           if (options.params) { retryOptions.params = options.params; }
-           window.ScrcpyGateApi.configured(endpoint, retryOptions).then(function (result) {
+         // Reuse the initial form values on retry, even if the device list refreshes.
+         async function submit(close, loading) {
+           const moving = !!close;
+           if (moving) loading(true);
+           try {
+             const result = await window.ScrcpyGateApi.configured(endpoint, {body:moving ? {...body, confirmMove:true} : body});
              closeDrawer('alasLinkDrawer');
-             return loadOverview(false).then(function () { return result; });
-           }).then(function (result) {
-             loading(false); close();
-             var issue = result.push_setup && (result.push_setup.status === 'error' || result.push_setup.reason === 'manual_config_preserved');
-             toast(issue ? '关联已移动，ALAS 推送未自动写入' : '配置关联已移动到新设备', issue ? 'info' : 'success');
-             if (done) { done(); }
-           }).catch(function (error) {
-             loading(false);
-             toast(apiError(error), 'error');
-             if (done) { done(error); }
-           });
-         }
-         window.ScrcpyGateApi.configured(endpoint, options).then(function (result) { closeDrawer('alasLinkDrawer'); return loadOverview(false).then(function () { return result; }); }).then(function (result) { var issue = result.push_setup && (result.push_setup.status === 'error' || result.push_setup.reason === 'manual_config_preserved'); toast(issue ? '关联已保存，ALAS 推送未自动写入' : '配置关联已保存', issue ? 'info' : 'success'); if (done) { done(); } }).catch(function (error) {
-           var move = alasMoveConfirm(error);
-           if (move) {
+             await loadOverview(false);
+             if (moving) close();
+             const issue = result.push_setup && (result.push_setup.status === 'error' || result.push_setup.reason === 'manual_config_preserved');
+             const success = moving ? '配置关联已移动到新设备' : '配置关联已保存';
+             const warning = moving ? '关联已移动，ALAS 推送未自动写入' : '关联已保存，ALAS 推送未自动写入';
+             toast(issue ? warning : success, issue ? 'info' : 'success');
+           } catch (error) {
+             if (!error.move) { toast(apiError(error), 'error'); return; }
              confirmModal({
                title: '移动配置绑定',
-               body: move.message || '该配置当前绑定到其他设备，保存会把它移动过来。',
-               okText: '移动并保存',
-               danger: true,
-               onConfirm: function (close, loading) { loading(true); retryWithMove(loading, close); }
+               body: error.move.message || '该配置当前绑定到其他设备，保存会把它移动过来。',
+               okText: '移动并保存', danger: true, onConfirm: submit
              });
-             if (done) { done(error); }
-             return;
+           } finally {
+             if (moving) loading(false);
+             else done();
            }
-           toast(apiError(error), 'error');
-           if (done) { done(error); }
-         });
+         }
+         submit();
          return true;
        }
        // Refresh just the affected instance after a command or an explicit status check.
@@ -827,9 +803,9 @@
          }
          performConfigAction(cfg.state === 'running' ? 'stop' : (cfg.state === 'error' ? 'restart' : 'start'), cfg.state === 'running' ? '配置已停止' : (cfg.state === 'error' ? '配置已重启' : '配置已启动'));
        }
-       function deleteRelation(relId) {
-         if (!guardService('alas.relations.delete')) { return; }
-         window.ScrcpyGateApi.configured('alas.relations.delete', { method: 'DELETE', params: { id: relId }, body: { relationId: relId } }).then(function (result) { return loadOverview(false).then(function () { return result; }); }).then(function (result) {
+       function deleteRelation(rel) {
+         if (!guardService('alas.permissions.save')) { return; }
+         window.ScrcpyGateApi.configured('alas.permissions.save', {body:{userId:rel.userId, configId:rel.cfgId, enabled:false}}).then(function (result) { return loadOverview(false).then(function () { return result; }); }).then(function (result) {
            var cleanup = result && result.push_cleanup;
            var warning = cleanup && (cleanup.status === 'error' || cleanup.reason === 'manual_config_preserved');
            toast(warning ? '关联已删除；ALAS 推送配置需检查或停用后重试' : '关联已删除', warning ? 'info' : 'success');
@@ -1057,7 +1033,7 @@
             okText: '删除',
             onConfirm: function (close, loading) {
               loading(true);
-               deleteRelation(rid);
+               deleteRelation(rel);
                close();
                loading(false);
             }
@@ -1085,12 +1061,22 @@
         if (!CONFIGS.length) { toast('尚未发现 ALAS 配置，请先检查连接并刷新配置目录', 'info'); return; }
         openLinkDrawer('add', null, selectedUserId, null);
       });
-      $('alasSavePermBtn').addEventListener('click', function () {
+      // Snapshot this user's grants before the first write and preserve their save order.
+      $('alasSavePermBtn').addEventListener('click', async function () {
         if (!selectedUserId) { toast('请先选择用户', 'error'); return; }
-        var btn = this;
-         if (!window.ScrcpyGateApi.isConfigured('alas.relations.bulkUpdate')) { toast('接口尚未配置：alas.relations.bulkUpdate', 'error'); return; }
-         setLoading(btn, true, '保存中…');
-         window.ScrcpyGateApi.configured('alas.relations.bulkUpdate', { method: 'PATCH', body: { userId: selectedUserId, relations: userRels(selectedUserId).map(function (r) { return { id: r.id, canRun: !!r.run, canEdit: !!r.edit, isDefault: !!r.def }; }) } }).then(function () { return loadOverview(false); }).then(function () { toast('用户 ALAS 权限已保存', 'success'); }).catch(function (error) { toast(apiError(error), 'error'); }).finally(function () { setLoading(btn, false); });
+        if (!guardService('alas.permissions.save')) return;
+        const grants = userRels(selectedUserId).map(r => ({
+          userId:r.userId, configId:r.cfgId, deviceId:r.device || undefined,
+          canRun:r.run, canEdit:r.edit, isDefault:r.def
+        }));
+        setLoading(this, true, '保存中…');
+        try {
+          for (const body of grants) await window.ScrcpyGateApi.configured('alas.permissions.save', {body});
+          await loadOverview(false);
+          toast('用户 ALAS 权限已保存', 'success');
+        } catch (error) {
+          toast(apiError(error), 'error');
+        } finally { setLoading(this, false); }
       });
 
       $('alasCfgSearch').addEventListener('input', function () {

@@ -695,7 +695,7 @@
             report.failed++;
             return report;
           }
-          return window.ScrcpyGateApi.configured('alas.relations.create', { method: 'POST', body: {
+          return window.ScrcpyGateApi.configured('alas.permissions.save', { body: {
             userId: username, configId: alasRelation.configId, deviceId: alasRelation.deviceId,
             canRun: true, canEdit: true, isDefault: true, grantView: false
           }}).then(function (result) {
@@ -813,25 +813,13 @@
       function saveEditedAlasRelation(user, relation) {
         if (!relation.configId || !relation.deviceId) return Promise.resolve({ skipped: true });
         if (user.configs.some(function (config) { return config.id === relation.configId && config.deviceId === relation.deviceId; })) return Promise.resolve({ skipped: true });
-        var owned = (user.configIds || []).indexOf(relation.configId) >= 0;
         var isDefault = !(user.configIds || []).length;
         return ensureEditDeviceGranted(user, relation.deviceId).then(function () {
-          var options = {
-            method: owned ? 'PATCH' : 'POST',
-            body: {
-              userId: user.username,
-              configId: relation.configId,
-              deviceId: relation.deviceId,
-              canRun: true,
-              canEdit: true,
-              isDefault: isDefault,
-              grantView: false,
-              // 设备换了一台就是「移动」：这里是管理员在弹窗里的显式选择，直接带上确认。
-              confirmMove: true
-            }
-          };
-          if (owned) options.params = { id: user.username + ':' + relation.configId };
-          return window.ScrcpyGateApi.configured(owned ? 'alas.relations.update' : 'alas.relations.create', options);
+          // Choosing a different device in the user editor already confirms the move.
+          return window.ScrcpyGateApi.configured('alas.permissions.save', {body:{
+            userId:user.username, configId:relation.configId, deviceId:relation.deviceId,
+            canRun:true, canEdit:true, isDefault:isDefault, grantView:false, confirmMove:true
+          }});
         });
       }
       function openEditModal(u) {

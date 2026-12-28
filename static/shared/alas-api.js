@@ -2,7 +2,7 @@
 
 // ALAS 管理、授权和工作台操作使用 Go 接口返回的公开设备标识。
 window.ScrcpyGateAlasApi = function createAlasApi({
-    state, apiGet, apiPost, apiPut, apiRequest, requireSuccessful, settingBoolean, userStatusOf, dateStr,
+    apiGet, apiPost, apiPut, apiRequest, requireSuccessful, settingBoolean, userStatusOf, dateStr,
     dashboardAlasEntry, deviceConnection, fmtTs, unsupportedError
 }) {
 
@@ -33,12 +33,10 @@ window.ScrcpyGateAlasApi = function createAlasApi({
     const remote = new Set(status.remote_configs || []);
     const statuses = new Map((status.config_statuses || []).map(item => [item.config, item]));
     const bound = new Map();
-    state.alasRelationsMap = Object.create(null);
     const relations = assignments.map(a => {
       const id = a.username + ':' + a.config_name;
       const device = a.device_id || '';
       if (!bound.has(a.config_name)) bound.set(a.config_name, device);
-      state.alasRelationsMap[id] = {username:a.username, configName:a.config_name, deviceId:device};
       return { id, userId:a.username, cfgId:a.config_name, device, def:!!a.is_default,
         run:a.can_run === true, edit:!!a.can_edit, updatedAt:fmtTs(a.updated_at) };
     });
@@ -107,78 +105,28 @@ window.ScrcpyGateAlasApi = function createAlasApi({
     }).then(function (r) { return requireSuccessful(r, 'ALAS 配置操作失败'); });
   }
 
-  function handlerAlasRelationUpdate(opts) {
-    var params = (opts && opts.params) || {};
-    var body = (opts && opts.body) || {};
-    var relId = params.id;
-    var rel = state.alasRelationsMap[relId];
-    var req = {
-      username: body.userId || (rel && rel.username),
-      config_name: body.configId || (rel && rel.configName),
-      can_run: body.canRun === true,
-      can_edit: body.canEdit !== undefined ? !!body.canEdit : false
-    };
+  // An omitted default or device preserves the existing grant. A move always belongs to the initiating editor.
+  async function savePermission({body}) {
+    if (!body.userId || !body.configId) throw unsupportedError('未找到要解除的 ALAS 绑定');
+    const req = {username:body.userId, config_name:body.configId};
     if (body.deviceId !== undefined) req.device_id = body.deviceId || null;
-    if (body.isDefault !== undefined) req.is_default = !!body.isDefault;
-    if (body.grantView !== undefined) req.grant_view = !!body.grantView;
-    if (body.confirmMove !== undefined) req.confirm_move = !!body.confirmMove;
-    return apiPut('/api/admin/alas/permissions', req).then(function (r) {
-      return requireSuccessful(r, 'ALAS 权限保存失败') || { ok: true };
-    });
-  }
-
-  function handlerAlasRelationCreate(opts) {
-    var body = (opts && opts.body) || {};
-    var req = {
-      username: body.userId,
-      config_name: body.configId,
-      can_run: body.canRun === true,
-      can_edit: body.canEdit !== undefined ? !!body.canEdit : false
-    };
-    if (body.deviceId !== undefined) req.device_id = body.deviceId || null;
-    if (body.isDefault !== undefined) req.is_default = !!body.isDefault;
-    if (body.grantView !== undefined) req.grant_view = !!body.grantView;
-    if (body.confirmMove !== undefined) req.confirm_move = !!body.confirmMove;
-    return apiPut('/api/admin/alas/permissions', req).then(function (r) {
-      return requireSuccessful(r, 'ALAS 权限保存失败') || { ok: true };
-    });
-  }
-
-  function handlerAlasRelationDelete(opts) {
-    var params = (opts && opts.params) || {};
-    var body = (opts && opts.body) || {};
-    var relId = params.id || body.relationId;
-    var rel = state.alasRelationsMap[relId] || {};
-    if (!rel.username || !rel.configName) return Promise.reject(unsupportedError('未找到要解除的 ALAS 绑定'));
-    return apiPut('/api/admin/alas/permissions', {
-      username: rel.username, config_name: rel.configName, enabled: false, is_default: false
-    }).then(function (r) {
-      return requireSuccessful(r, 'ALAS 绑定解除失败') || { ok: true };
-    });
-  }
-
-  function handlerAlasRelationBulk(opts) {
-    var body = (opts && opts.body) || {};
-    var userId = body.userId;
-    var relations = body.relations || [];
-    var chain = Promise.resolve();
-    relations.forEach(function (r) {
-      chain = chain.then(function () {
-        var rel = state.alasRelationsMap[r.id] || {};
-        var req = {
-          username: userId || rel.username,
-          config_name: rel.configName,
-          can_run: r.canRun === true,
-          can_edit: r.canEdit !== undefined ? !!r.canEdit : false,
-          is_default: !!r.isDefault
-        };
-        if (rel.deviceId) req.device_id = rel.deviceId;
-        return apiPut('/api/admin/alas/permissions', req).then(function (payload) {
-          return requireSuccessful(payload, 'ALAS 权限保存失败');
-        });
-      });
-    });
-    return chain.then(function () { return { ok: true }; });
+    if (body.enabled === false) {
+      req.enabled = false;
+    } else {
+      req.can_run = body.canRun === true;
+      req.can_edit = body.canEdit === true;
+      if (body.isDefault !== undefined) req.is_default = body.isDefault === true;
+      if (body.grantView !== undefined) req.grant_view = body.grantView === true;
+      if (body.confirmMove === true) req.confirm_move = true;
+    }
+    try {
+      const result = await apiPut('/api/admin/alas/permissions', req);
+      return requireSuccessful(result, body.enabled === false ? 'ALAS 绑定解除失败' : 'ALAS 权限保存失败');
+    } catch (error) {
+      const detail = error.detail?.payload?.detail;
+      if (!req.confirm_move && detail?.code === 'alas_binding_move_confirm') error.move = detail;
+      throw error;
+    }
   }
 
   function handlerAlasConnectionCheck(opts) {
@@ -281,10 +229,7 @@ window.ScrcpyGateAlasApi = function createAlasApi({
     'alas.overview': handlerAlasOverview,
     'alas.settings.update': handlerAlasSettingsUpdate,
     'alas.config.action': handlerAlasConfigAction,
-    'alas.relations.update': handlerAlasRelationUpdate,
-    'alas.relations.create': handlerAlasRelationCreate,
-    'alas.relations.delete': handlerAlasRelationDelete,
-    'alas.relations.bulkUpdate': handlerAlasRelationBulk,
+    'alas.permissions.save': savePermission,
     'alas.connection.check': handlerAlasConnectionCheck,
     'alas.config.status': handlerAlasConfigStatus,
     'alas.grid.status': readAlasStatuses,

@@ -102,6 +102,35 @@ test('one ALAS request covers assigned and unassigned configurations', async () 
   assert.doesNotMatch(save, /loadOverview/);
 });
 
+// All editors share the same write path. Missing optional fields must leave the default and device intact.
+test('ALAS permission writes preserve explicit choices and require confirmation before moving', async () => {
+  const window = {}, writes = [];
+  vm.runInNewContext(read('static/shared/alas-api.js'), {window});
+  const api = window.ScrcpyGateAlasApi({
+    requireSuccessful:row => row, unsupportedError:message => new Error(message),
+    apiPut:async (path, body) => {
+      assert.equal(path,'/api/admin/alas/permissions');
+      writes.push({...body});
+      if (body.device_id === 'B' && !body.confirm_move) {
+        throw {detail:{status:409,payload:{detail:{code:'alas_binding_move_confirm',target_device_id:'B'}}}};
+      }
+      return {ok:true};
+    }
+  });
+  const save = body => api['alas.permissions.save']({body});
+  const base = {userId:'viewer',configId:'Demo',canRun:true,canEdit:false};
+  await save(base);
+  assert.deepEqual(writes[0],{username:'viewer',config_name:'Demo',can_run:true,can_edit:false});
+  await assert.rejects(save({...base,deviceId:'B'}), e => e.move?.target_device_id === 'B');
+  assert.equal(writes.length,2);
+  await save({...base,deviceId:'B',confirmMove:true,isDefault:false,grantView:true});
+  assert.deepEqual(writes[2],{...writes[0],device_id:'B',confirm_move:true,is_default:false,grant_view:true});
+  await save({...base,enabled:false});
+  assert.deepEqual(writes[3],{username:'viewer',config_name:'Demo',enabled:false});
+  await assert.rejects(save({userId:'viewer',enabled:false}));
+  assert.equal(writes.length,4);
+});
+
 // API modules must be installed before the adapter on every page that calls them.
 test('admin and workbench pages load only the adapters their actions use', () => {
   const {scripts} = JSON.parse(read('server/internal/web/pages.json'));

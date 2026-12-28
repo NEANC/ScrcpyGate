@@ -59,7 +59,6 @@
     workbenchAlasVisible: true,
     workbenchFeatures: null,   // 投屏管理下发的功能开关；null = 未知（全部启用）
     workbenchLayout: null,     // 投屏管理下发的底部菜单编排；null = 未知（默认排布）
-    alasRelationsMap: {},   // relationId -> { username, configName }
     pendingControl: null,   // { resolve, reject, timer }
     watchActive: false,     // 观看意图:断线后据此自动重连
     videoRetryAttempt: null,

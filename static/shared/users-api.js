@@ -187,24 +187,6 @@ window.ScrcpyGateUsersApi = function createUsersApi({
     });
   }
 
-  function handlerDeviceAlasBinding(opts) {
-    var body = (opts && opts.body) || {};
-    var req = {
-      username: body.username,
-      config_name: body.configName || body.config_name,
-      device_id: body.deviceId || body.device_id,
-      enabled: body.enabled !== false,
-      can_run: body.canRun === true,
-      can_edit: body.canEdit !== undefined ? !!body.canEdit : false,
-      grant_view: body.grantView === true,
-      confirm_move: body.confirmMove === true
-    };
-    /* 只有调用方显式指定时才动「默认配置」：设备页从不显示默认，
-       以前这里默认 true 会在绑定配置时悄悄改掉用户的默认配置。 */
-    if (body.isDefault !== undefined) req.is_default = !!body.isDefault;
-    return apiPut('/api/admin/alas/permissions', req);
-  }
-
   // Save device and ALAS grants together, preserving grants added during editing.
   function handlerUsersPermissions(opts) {
     var params = (opts && opts.params) || {};
@@ -321,6 +303,5 @@ window.ScrcpyGateUsersApi = function createUsersApi({
     'users.delete': handlerUsersDelete,
     'users.reset-password': handlerUsersResetPassword,
     'devices.permissions.update': handlerDevicePermissionUpdate,
-    'devices.alas.bind': handlerDeviceAlasBinding,
   };
 };
