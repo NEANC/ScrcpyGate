@@ -109,7 +109,7 @@ async function act(device:Device, operation:'cast'|'toggle'|'start'|'stop',confi
     </header>
     <p v-if="failure" class="error" role="alert">{{failure}}</p>
     <template v-if="data">
-      <div class="stats">
+      <div class="stats grid grid-cols-2 gap-2.5 min-[561px]:gap-4 min-[961px]:grid-cols-4">
         <a v-for="metric in summary" :key="metric.url" :href="metric.url" class="card">
           <span><component :is="metric.icon"/>{{metric.name}}</span>
           <strong>{{metric.value}} <small v-if="metric.total!=null">/ {{metric.total}}</small></strong><ArrowUpRight/>
@@ -139,7 +139,7 @@ async function act(device:Device, operation:'cast'|'toggle'|'start'|'stop',confi
         </table></div>
         <div v-else class="empty"><Smartphone/><p>{{t('接入设备后即可开始投屏','Connect a device to start casting')}}</p><a class="btn primary" href="/devices">{{t('添加设备','Add device')}}</a></div>
       </section>
-      <div class="columns">
+      <div class="grid items-start gap-4 min-[961px]:grid-cols-2">
         <section class="card stack" id="viewers">
           <h2>{{t('在线会话','Connected viewers')}} · {{data.active_sessions.length}}</h2>
           <p v-if="!data.active_sessions.length" class="empty">{{t('当前没有人观看投屏','No active viewers')}}</p>
@@ -179,16 +179,14 @@ async function act(device:Device, operation:'cast'|'toggle'|'start'|'stop',confi
   </div>
 </template>
 <style scoped>
-.stats,.columns{display:grid;gap:16px;grid-template-columns:repeat(4,minmax(0,1fr))}
 .stats a{position:relative;color:var(--text);text-decoration:none}.stats a:hover{border-color:var(--primary)}
 .stats span,.line{display:flex;align-items:center;gap:10px;color:var(--muted)}
 .stats span svg{color:var(--primary)}.stats a>svg{position:absolute;right:16px;top:18px;color:var(--muted)}
 .stats strong{display:block;font-size:28px;margin-top:10px;line-height:1.25;font-variant-numeric:tabular-nums}
-.stats small{font-weight:400;font-size:16px;color:var(--muted)}.columns{grid-template-columns:1fr 1fr;align-items:start}
+.stats small{font-weight:400;font-size:16px;color:var(--muted)}
 .line{justify-content:space-between;color:inherit;text-align:left;overflow-wrap:anywhere}.line:hover{color:var(--primary)}
 .line small{display:block;color:var(--muted);margin-top:3px}.line span{flex:none}
 td .actions{flex-wrap:nowrap;justify-content:flex-end}td .btn{white-space:nowrap}
 .empty p{margin:8px 0 16px}.empty svg{width:32px;height:32px}
-@media(max-width:960px){.stats{grid-template-columns:1fr 1fr}.columns{grid-template-columns:1fr}}
-@media(max-width:560px){.stats{gap:10px}.stats a>svg{display:none}.stats span{font-size:12px}.stats strong{font-size:22px}}
+@media(max-width:560px){.stats a>svg{display:none}.stats span{font-size:12px}.stats strong{font-size:22px}}
 </style>

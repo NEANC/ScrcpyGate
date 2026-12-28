@@ -136,9 +136,9 @@ onBeforeUnmount(()=>{
 })
 </script>
 <template>
-  <main class="signin">
-    <section class="art" aria-hidden="true">
-      <div class="mesh"></div>
+  <main class="signin grid min-h-dvh bg-panel">
+    <section class="art relative isolate grid place-items-center overflow-hidden" aria-hidden="true">
+      <div class="mesh absolute inset-0 -z-1"></div>
       <svg viewBox="0 0 600 600" fill="none">
         <defs>
           <linearGradient id="screen" x2=".7" y2="1"><stop stop-color="#94E3FF"/><stop offset=".57" stop-color="#6395FF"/><stop offset="1" stop-color="#414AE3"/></linearGradient>
@@ -168,9 +168,9 @@ onBeforeUnmount(()=>{
         </g>
       </svg>
     </section>
-    <div class="entry">
-      <header><Brand/><Preferences/></header>
-      <form id="login-form" @submit.prevent="submit">
+    <div class="entry flex min-w-0 flex-col items-center justify-between gap-12.5">
+      <header class="flex w-full items-center justify-between gap-2.5"><Brand/><Preferences/></header>
+      <form class="grid w-full max-w-[378px] gap-5" id="login-form" @submit.prevent="submit">
         <h1>{{setup?t('设置管理员密码','Set the admin password'):t('登录','Sign in')}}</h1>
         <p class="intro">{{setup ? t('首次登录，请设置至少 '+minimum+' 位的密码。','Use at least '+minimum+' characters to finish setup.') : t('登录以访问投屏工作台','Sign in to your casting workspace')}}</p>
         <p class="notice" v-if="site.notice">{{site.notice}}</p>
@@ -201,18 +201,16 @@ onBeforeUnmount(()=>{
           <LoaderCircle v-if="initial||sending" class="spin"/>{{setup?t('设置密码并登录','Set password and sign in'):t('登录','Sign in')}}<ArrowRight v-if="!initial&&!sending"/>
         </button>
       </form>
-      <footer>© {{site.title}}<span v-if="site.version"> · {{site.version}}</span></footer>
+      <footer class="text-xs text-muted">© {{site.title}}<span v-if="site.version"> · {{site.version}}</span></footer>
     </div>
   </main>
 </template>
 <style scoped>
-.signin{min-height:100dvh;background:var(--panel);display:grid;grid-template-columns: minmax(0,1fr) minmax(520px,1fr)}
-.entry{padding:36px clamp(30px,4vw,80px);display:flex;align-items:center;flex-direction:column;justify-content:space-between;gap:50px;min-width:0}
-header{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px}
-.art{position:relative;isolation:isolate;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at 80% 0,#468bff 0%,transparent 66%),linear-gradient(158deg,#142959 0%,#214bc2 60%,#4697fa)}
+.signin{grid-template-columns: minmax(0,1fr) minmax(520px,1fr)}
+.entry{padding:36px clamp(30px,4vw,80px)}
+.art{background:radial-gradient(ellipse at 80% 0,#468bff 0%,transparent 66%),linear-gradient(158deg,#142959 0%,#214bc2 60%,#4697fa)}
 .art svg{width:94%;max-height:78vh;filter:drop-shadow(12px 30px 32px #03238355)}
-.mesh{position:absolute;inset:0;z-index:-1;background:linear-gradient(#ffffff10 1px,transparent 1px),linear-gradient(90deg,#ffffff10 1px,transparent 1px);background-size:46px 46px;mask-image:radial-gradient(ellipse,#000 35%,transparent)}
-form{display:grid;gap:20px;width:min(100%,378px)}
+.mesh{background:linear-gradient(#ffffff10 1px,transparent 1px),linear-gradient(90deg,#ffffff10 1px,transparent 1px);background-size:46px 46px;mask-image:radial-gradient(ellipse,#000 35%,transparent)}
 h1{font-size:30px;letter-spacing:-.6px}
 .intro{color:var(--muted);margin:-12px 0 11px}
 .notice{white-space:pre-line;overflow-wrap:anywhere;border-left:3px solid var(--primary);background:var(--soft);padding:10px 14px;border-radius:4px 8px 8px 4px}
@@ -223,6 +221,5 @@ h1{font-size:30px;letter-spacing:-.6px}
 .input:focus-within{box-shadow:0 0 0 3px var(--soft);border-color:var(--primary)}
 .input button{border:0}
 #login-submit{min-height:48px;font-size:15px}
-footer{font-size:12px;color:var(--muted)}
 @media(max-width:900px){.art{display:none}.entry{padding:26px 24px}.signin{display:flex}.entry{flex:1}.input input{font-size:16px}}
 </style>

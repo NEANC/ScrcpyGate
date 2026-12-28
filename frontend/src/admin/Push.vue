@@ -199,7 +199,7 @@ onMounted(()=>{void load();void deliveries();void loadSource()})
       <span v-if="saved" class="tag" :class="{success:saved.enabled}">{{saved.enabled?t('已启用','Enabled'):saved.configured?t('已停用','Disabled'):t('未配置','Not configured')}}</span>
     </header>
     <div v-if="failure && !saved" class="actions"><p class="error" role="alert">{{failure}}</p><button class="btn" @click="load">{{t('重试','Retry')}}</button></div>
-    <div class="columns">
+    <div class="grid items-start gap-5 min-[961px]:grid-cols-[minmax(0,3fr)_minmax(290px,2fr)]">
       <form class="card" v-if="saved" @submit.prevent="save">
         <fieldset class="stack" :disabled="busy">
           <div class="page-head"><h2>{{t('推送渠道','Delivery channel')}}</h2>
@@ -253,7 +253,7 @@ onMounted(()=>{void load();void deliveries();void loadSource()})
           <select v-model="testEvent" :aria-label="t('模拟事件','Sample event')"><option value="test">{{t('连通性测试','Connectivity test')}}</option>
             <option v-for="(text,event) in events" :value="event" :key="event">{{text}}</option>
           </select>
-          <div class="preview" v-if="sample"><b>{{sample.title}}</b><p>{{sample.message}}</p></div>
+          <div class="rounded-lg bg-surface p-3.5" v-if="sample"><b>{{sample.title}}</b><p>{{sample.message}}</p></div>
           <label class="field">{{t('测试收件人','Recipient')}}<input type="text" autocomplete="off" v-model.trim="recipient" :required="qq" :pattern="qq?'[0-9]{5,15}':undefined" :placeholder="qq?'QQ':t('留空使用已保存的目标','Leave blank to use saved recipient')"/></label>
           <small v-if="dirty||!saved.configured" class="muted">{{t('保存渠道后即可测试，无需启用自动推送。','Save your channel to test. Alerts can stay off.')}}</small>
           <button type="submit" name="test" class="btn" :disabled="busy||dirty||!saved.configured"><Send/>{{t('发送测试','Send test')}}</button>
@@ -282,8 +282,6 @@ onMounted(()=>{void load();void deliveries();void loadSource()})
   </div>
 </template>
 <style scoped>
-.columns{display:grid;grid-template-columns:minmax(0,3fr) minmax(290px,2fr);gap:20px;align-items:start}
-fieldset{padding:0;margin:0;border:0}.preview{background:var(--bg);padding:14px;border-radius:9px}
+fieldset{padding:0;margin:0;border:0}
 summary{cursor:pointer;font-weight:550}textarea{font-family:monospace;margin:10px 0}
-@media(max-width:960px){.columns{grid-template-columns:1fr}}
 </style>
