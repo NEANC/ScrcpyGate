@@ -1,6 +1,17 @@
 import { it, vi, expect } from 'vitest'
 import { startPresence } from '../../src/presence'
 
+it.each([4401,4403])('drops the operational view immediately on a revoked event socket (%i)',async code=>{
+  const closed=vi.fn()
+  document.addEventListener('scrcpygate:auth-invalid',closed,{once:true})
+  let socket!:WebSocket
+  vi.stubGlobal('WebSocket',class { constructor(){socket=this as unknown as WebSocket} close(){} })
+  const release=startPresence()
+  socket.onclose?.call(socket,new CloseEvent('close',{code}))
+  expect(closed).toHaveBeenCalledOnce()
+  release()
+})
+
 it('keeps a single event stream and shuts it down without starting a new retry', async () => {
   const sockets:Socket[]=[]
   class Socket {

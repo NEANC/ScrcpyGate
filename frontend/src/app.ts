@@ -1,4 +1,4 @@
-import { reactive, ref, watchEffect } from 'vue'
+import { reactive, ref, watch, watchEffect } from 'vue'
 import { request, ApiError } from './api'
 import english from './en.json'
 
@@ -64,10 +64,12 @@ export function syncPreferences() {
   const root = document.documentElement
   const system = matchMedia('(prefers-color-scheme: dark)')
   const apply = () => root.classList.toggle('dark',theme.value === 'system' ? system.matches : theme.value === 'dark')
+  watchEffect(()=>{ root.lang=locale.value })
+  watch(locale,value=>{
+    preference('scrcpygate:locale',value)
+    document.cookie='scrcpygate_locale='+value+'; Path=/; Max-Age=31536000; SameSite=Lax'
+  })
   watchEffect(clean => {
-    root.lang = locale.value
-    document.cookie = 'scrcpygate_locale=' + locale.value + '; Path=/; SameSite=Lax'
-    preference('scrcpygate:locale', locale.value)
     preference('scrcpygate-theme', theme.value)
     apply()
     system.addEventListener('change', apply)

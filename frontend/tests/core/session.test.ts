@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
+import { effectScope, nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
-import { refreshSession, session, t, locale } from '../../src/app'
+import { syncPreferences, refreshSession, session, t, locale } from '../../src/app'
 import Dialog from '../../src/components/Dialog.vue'
 
 it('discards the previous role even when an old session request finishes late', async () => {
@@ -21,6 +22,20 @@ it('switches interface copy while leaving user data to Vue text interpolation', 
   expect(t('测试','Test')).toBe('Test')
   locale.value = 'zh-CN'
   expect(t('测试','Test')).toBe('测试')
+})
+
+it('uses negotiated locale until the user explicitly chooses one',async()=>{
+  const scope=effectScope()
+  vi.stubGlobal('matchMedia',()=>({matches:false,addEventListener:vi.fn(),removeEventListener:vi.fn()}))
+  localStorage.clear()
+  locale.value='zh-CN'
+  scope.run(syncPreferences)
+  expect(localStorage.getItem('scrcpygate:locale')).toBeNull()
+  locale.value='en-US'
+  await nextTick()
+  expect(localStorage.getItem('scrcpygate:locale')).toBe('en-US')
+  expect(document.cookie).toContain('scrcpygate_locale=en-US')
+  scope.stop()
 })
 
 it('blocks Escape during mandatory password change but allows closing a normal sheet', async () => {
