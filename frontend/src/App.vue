@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, Info, LoaderCircle } from '@lucide/vue'
 import { admin, login } from './navigation'
 import { dateTime, errorText, flash, preference, refreshSession, session, site, syncPreferences, t } from './app'
 import { startPresence } from './presence'
+import { resumeWatch, stopWatch, watchWarning } from './media/watch'
 import Account from './components/Account.vue'
 import Dialog from './components/Dialog.vue'
 import AdminShell from './components/AdminShell.vue'
@@ -23,7 +24,21 @@ let disconnect:(()=>void)|undefined
 let active=true
 let loading=false
 syncPreferences()
-watchEffect(()=>{ document.title=(admin?.title() ?? (login?t('登录','Sign in'):t('投屏工作台','Cast')))+' · '+site.title })
+
+
+// Keep the tab's deadline visible when the viewer is in the background.
+const countdown=computed(()=>{
+  const value=watchWarning.value
+  if(!value) return ''
+  const labels={
+    idle:t('长时间未操作','Idle'),hidden:t('页面处于后台','Background tab'),
+    blur:t('窗口未激活','Window inactive'),control:t('即将释放控制权','Control expires'),
+    limit:t('即将达到投屏时限','Viewing limit'),
+  }
+  return labels[value.mode]+' · '+value.seconds+t(' 秒',' s')
+})
+
+watchEffect(()=>{ document.title=(countdown.value || admin?.title() || (login?t('登录','Sign in'):t('投屏工作台','Cast')))+' · '+site.title })
 
 // Mark a notice seen only when acknowledged, once per account, expiry and local day.
 function acknowledge() {
@@ -103,7 +118,12 @@ onBeforeUnmount(()=>{
       </Dialog>
     </template>
   </template>
-  <div v-if="flash" class="flash" role="status" :class="flash.tone">
+  <div v-if="watchWarning" data-countdown role="alert" class="flash">
+    <AlertTriangle/>{{countdown}}
+    <button v-if="watchWarning.mode==='idle'" class="underline" @click="resumeWatch()">{{t('继续观看','Keep watching')}}</button>
+    <button v-if="watchWarning.mode!=='control'" class="underline" @click="stopWatch()">{{t('停止观看','Stop watching')}}</button>
+  </div>
+  <div v-else-if="flash" class="flash" role="status" :class="flash.tone">
     <component :is="flash.tone==='error'?AlertTriangle:flash.tone==='success'?CheckCircle2:Info"/>{{flash.message}}
   </div>
 </template>
