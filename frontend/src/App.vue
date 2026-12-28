@@ -210,36 +210,39 @@ onBeforeUnmount(() => {
 }
 :root {
   color-scheme: light;
-  --bg: #f4f6fa;
+  --bg: #f7f7fa;
   --panel: #fff;
-  --muted: #606e85;
-  --text: #162239;
-  --border: #dce3ed;
-  --primary: #235de5;
-  --soft: #eaf1ff;
-  --success: #107255;
-  --danger: #c33144;
+  --text: #1d1d1f;
+  --muted: #636366;
+  --border: #e5e5ea;
+  --primary: #0064d6;
+  --solid: #0064d6;
+  --blue: #007aff;
+  --soft: #e1efff;
+  --segment: #ececf0;
+  --success: #137547;
+  --danger: #bd2530;
   --warning: #945907;
-  --shadow: 0 2px 4px #10245406, 0 1px 1px #0d214307;
-  --radius: 14px;
-  --hover: #f1f5fc;
+  --hover: #f2f2f5;
   --inverse: #fff;
-  --solid: #235de5;
+  --shadow: 0 1px 2px #00000006;
+  --radius: 14px;
 }
 :root.dark {
   color-scheme: dark;
-  --bg: #101522;
-  --panel: #192133;
-  --muted: #a1b1ca;
-  --text: #e7edf7;
-  --border: #303c53;
-  --primary: #8dafff;
-  --soft: #243964;
-  --success: #66d9ad;
-  --danger: #ff8492;
+  --bg: #111113;
+  --panel: #1c1c1e;
+  --text: #f5f5f7;
+  --muted: #aeaeb2;
+  --border: #38383a;
+  --primary: #6bb3ff;
+  --blue: #409cff;
+  --soft: #193859;
+  --segment: #323235;
+  --success: #57d993;
+  --danger: #ff8380;
   --warning: #f4bd61;
-  --hover: #222f49;
-  --solid: #3568db;
+  --hover: #2c2c2e;
 }
 * {
   box-sizing: border-box;
@@ -249,7 +252,8 @@ body {
   background: var(--bg);
   color: var(--text);
   font:
-    14px/1.55 Inter,
+    14px/1.5 -apple-system,
+    BlinkMacSystemFont,
     'Segoe UI',
     'PingFang SC',
     'Microsoft YaHei',
@@ -405,7 +409,16 @@ svg.lucide {
 .page {
   max-width: 1600px;
   margin: 0 auto;
-  gap: 22px;
+  gap: 18px;
+  font-size: 13px;
+}
+.page h1 {
+  font-size: 24px;
+}
+.page .btn {
+  border-radius: 9px;
+  min-height: 34px;
+  padding: 6px 11px;
 }
 .page-head,
 .toolbar,
@@ -421,7 +434,7 @@ svg.lucide {
   margin-top: 6px;
 }
 .card {
-  padding: 22px;
+  padding: 18px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -505,21 +518,35 @@ svg.lucide {
   color: var(--muted);
 }
 .tabs {
-  display: flex;
-  gap: 18px;
+  display: inline-flex;
+  max-width: 100%;
+  align-self: flex-start;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
   overflow-x: auto;
-  border-bottom: 1px solid var(--border);
+  scrollbar-width: thin;
 }
-.tabs button {
-  padding: 9px 3px;
+.tabs > :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 7px 12px;
+  border-radius: 8px;
   font-weight: 550;
   white-space: nowrap;
-  color: var(--muted);
-  border-bottom: 2px solid transparent;
+  color: var(--text);
+  text-decoration: none;
 }
-.tabs button.active {
+.tabs > :is(button, a):hover {
+  background: var(--hover);
+}
+.tabs > :is(.active, [aria-pressed='true'], [aria-current='page']) {
   color: var(--primary);
-  border-bottom-color: currentColor;
+  background: var(--soft);
 }
 .table-wrap {
   @apply overflow-auto max-w-full min-w-0;
@@ -532,7 +559,7 @@ table {
 }
 th,
 td {
-  padding: 13px 15px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--border);
   vertical-align: middle;
 }
@@ -580,6 +607,8 @@ tbody tr:hover {
   }
 }
 @media (max-width: 700px) {
+  .tabs { flex-wrap: wrap; }
+  .tabs > :is(button, a) { padding-inline: 8px; }
   .form-grid {
     grid-template-columns: 1fr;
   }
@@ -597,6 +626,8 @@ tbody tr:hover {
   td {
     padding: 11px 10px;
   }
+  .page .btn,
+  .tabs > :is(button, a),
   .btn,
   .btn.icon {
     min-height: 40px;

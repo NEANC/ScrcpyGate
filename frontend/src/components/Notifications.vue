@@ -126,7 +126,7 @@ onBeforeUnmount(() => {
     <Bell />
     <span v-if="unread">{{ unread > 99 ? '99+' : unread }}</span>
   </button>
-  <Dialog v-if="open" :title="t('通知', 'Notifications')" @close="open = false">
+  <Dialog v-if="open" class="notify-pop" :title="t('通知', 'Notifications')" @close="open = false">
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
     <div v-else-if="!inbox.length" class="empty">{{ t('暂无通知', 'No notifications') }}</div>
     <button
@@ -140,8 +140,8 @@ onBeforeUnmount(() => {
       {{ describe(row) }}
       <small>{{ dateTime(row.created_at) }}</small>
     </button>
-    <template #footer>
-      <button class="btn" :disabled="!unread || busy" @click="mark()">
+    <template #headerActions>
+      <button class="btn mark" :disabled="!unread || busy" @click="mark()">
         <CheckCheck />
         {{ t('全部已读', 'Mark all as read') }}
       </button>
@@ -151,6 +151,52 @@ onBeforeUnmount(() => {
 <style scoped>
 .bell {
   position: relative;
+  anchor-name: --notification-bell;
+}
+dialog.notify-pop {
+  position-anchor: --notification-bell;
+  inset: 58px 12px auto auto;
+  margin: 0;
+  width: min(320px, calc(100vw - 24px));
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 18%);
+}
+@supports (top: anchor(bottom)) {
+  dialog.notify-pop {
+    top: calc(anchor(bottom) + 8px);
+    right: clamp(12px, anchor(right), 100vw - 332px);
+  }
+}
+.notify-pop::backdrop {
+  background: transparent;
+  backdrop-filter: none;
+}
+.notify-pop :deep(section) {
+  max-height: calc(100dvh - 80px);
+}
+.notify-pop :deep(header) {
+  padding: 9px 14px;
+}
+.notify-pop :deep(h2) {
+  font-size: 13px;
+}
+.notify-pop :deep(.body) {
+  max-height: min(52dvh, 380px);
+  padding: 6px;
+  scrollbar-width: thin;
+}
+.btn.mark {
+  min-height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 99px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 11px;
+}
+.empty {
+  padding: 26px 14px;
+  font-size: 12.5px;
 }
 .bell span {
   position: absolute;
@@ -166,8 +212,10 @@ onBeforeUnmount(() => {
   display: grid;
   text-align: left;
   width: 100%;
-  gap: 6px;
-  padding: 14px;
+  gap: 3px;
+  padding: 9px 8px;
+  font-size: 12px;
+  line-height: 1.45;
   color: var(--text);
   border-radius: 10px;
   background: transparent;
@@ -177,11 +225,13 @@ onBeforeUnmount(() => {
   background: var(--bg);
 }
 small {
+  font-size: 10px;
+  font-weight: 400;
   color: var(--muted);
 }
 .new {
-  color: var(--primary);
+  font-weight: 600;
   background: var(--soft);
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 </style>

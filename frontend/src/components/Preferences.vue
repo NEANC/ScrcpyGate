@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { Languages, Sun, Moon, Laptop } from '@lucide/vue';
+import { Languages, Sun, Moon, Laptop, Globe, ChevronDown } from '@lucide/vue';
 import { t, locale, theme } from '../app';
+defineProps<{ expanded?: boolean }>();
 </script>
 <template>
-  <div class="preferences">
-    <label class="btn icon" :title="t('界面语言', 'Language')">
-      <Languages />
+  <div class="preferences" :class="{ expanded }">
+    <label class="btn" :class="expanded ? 'language' : 'icon'" :title="t('界面语言', 'Language')">
+      <template v-if="expanded">
+        <Globe /><span>{{ locale === 'en-US' ? 'English' : '简体中文' }}</span><ChevronDown class="arrow" />
+      </template>
+      <Languages v-else />
       <select id="lang-select" v-model="locale" :aria-label="t('界面语言', 'Language')">
         <option value="zh-CN">简体中文</option>
         <option value="en-US">English</option>
@@ -30,6 +34,24 @@ import { t, locale, theme } from '../app';
 label {
   position: relative;
   overflow: hidden;
+}
+.expanded .btn {
+  min-height: 34px;
+  padding: 6px;
+  background: var(--bg);
+  color: var(--text);
+}
+.expanded .language {
+  border-radius: 20px;
+  padding-inline: 10px;
+  font-weight: 450;
+  white-space: nowrap;
+}
+.expanded svg.lucide { width: 16px; height: 16px; }
+.expanded svg.arrow { width: 12px; }
+@media (max-width: 1100px) {
+  .language span, .language .arrow { display: none; }
+  .expanded .language { width: 34px; padding-inline: 0; border-radius: 8px; }
 }
 label:focus-within {
   outline: 2px solid var(--primary);

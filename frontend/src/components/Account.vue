@@ -70,15 +70,12 @@ async function close() {
 }
 </script>
 <template>
-  <Dialog :locked="session.must_change_password || busy" :title="t('账户设置', 'Account settings')" @close="close">
+  <Dialog drawer :locked="session.must_change_password || busy" :title="t('账户设置', 'Account settings')" @close="close">
     <div class="stack">
-      <div class="identity">
+      <div v-if="!session.must_change_password" class="identity">
+        <span class="avatar" aria-hidden="true">{{ Array.from(session.username)[0] }}</span>
         <strong>{{ session.username }}</strong>
         <span class="tag">{{ session.is_admin ? t('管理员', 'Admin') : t('普通用户', 'User') }}</span>
-        <button class="btn" @click="logout">
-          <LogOut />
-          {{ t('退出登录', 'Sign out') }}
-        </button>
       </div>
       <div class="muted">
         {{ t('有效期', 'Access until') }} ·
@@ -134,26 +131,61 @@ async function close() {
           </button>
         </div>
       </form>
+      <button class="btn danger" @click="logout">
+        <LogOut />
+        {{ t('退出登录', 'Sign out') }}
+      </button>
     </div>
   </Dialog>
 </template>
 <style scoped>
-.identity,
-.hint {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.identity strong {
+.stack {
+  gap: 12px;
   overflow-wrap: anywhere;
 }
-.identity button {
-  margin-left: auto;
+.identity {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 3px 12px;
+  justify-items: start;
+  font-size: 15px;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  grid-row: span 2;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--solid);
+  color: white;
+  font-weight: 600;
+}
+.identity,
+.hint {
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--hover);
+}
+.muted {
+  font-size: 12.5px;
 }
 .hint {
+  display: flex;
+  gap: 10px;
   color: var(--warning);
 }
 .actions {
-  justify-content: flex-end;
+  flex-direction: column-reverse;
+  align-items: stretch;
+}
+.btn {
+  min-height: 38px;
+  border-radius: 99px;
+}
+.btn.danger {
+  background: color-mix(in srgb, var(--danger) 6%, var(--panel));
+  border-color: color-mix(in srgb, var(--danger) 25%, transparent);
 }
 </style>

@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue';
-import { ArrowLeft, Menu, PanelLeftClose, PanelLeftOpen, ChevronRight, X } from '@lucide/vue';
+import { MonitorUp, Menu, PanelLeftClose, PanelLeftOpen, ChevronRight, X } from '@lucide/vue';
 import { site, session, t, preference } from '../app';
 import { admin, navigation } from '../navigation';
-import Brand from './Brand.vue';
 import Preferences from './Preferences.vue';
 import Notifications from './Notifications.vue';
 
@@ -22,7 +21,7 @@ onBeforeUnmount(() => narrow.removeEventListener('change', resize));
 const groups = [
   { title: () => t('工作台', 'Workspace'), items: navigation.slice(0, 1) },
   { title: () => t('资源管理', 'Resources'), items: navigation.slice(1, 5) },
-  { title: () => t('系统管理', 'System'), items: navigation.slice(5) },
+  { title: () => t('系统', 'System'), items: navigation.slice(5) },
 ];
 
 // Desktop density is independent from the mobile menu state.
@@ -32,8 +31,34 @@ function collapse() {
 }
 </script>
 <template>
-  <div class="console grid min-h-dvh" :class="{ compact }">
-    <aside class="rail sticky top-0 h-dvh bg-panel"></aside>
+  <div class="console grid h-dvh" :class="{ compact }">
+    <header class="flex items-center bg-panel">
+      <button class="btn icon menu" :aria-label="t('菜单', 'Menu')" @click="mobile?.showModal()">
+        <Menu />
+      </button>
+      <div class="crumb">
+        <a href="/mirror">{{ t('首页', 'Home') }}</a>
+        <ChevronRight />
+        <a href="/admin">{{ t('管理后台', 'Administration') }}</a>
+        <template v-if="admin?.path !== '/admin'">
+          <ChevronRight />{{ admin?.title() }}
+        </template>
+      </div>
+      <div class="actions">
+        <Preferences expanded />
+        <Notifications />
+        <button
+          class="identity"
+          :title="session.username"
+          :aria-label="t('账户设置', 'Account settings')"
+          @click="$emit('account')"
+        >
+          <b>{{ session.username.slice(0, 1).toUpperCase() }}</b>
+          <span class="max-w-[130px] truncate">{{ session.username }}<small>{{ t('管理员', 'Admin') }}</small></span>
+        </button>
+      </div>
+    </header>
+    <aside class="rail bg-panel"></aside>
     <dialog ref="mobile" class="drawer" @click.self="mobile?.close()" :aria-label="t('菜单', 'Menu')">
       <button class="btn icon drawer-close" @click="mobile?.close()" :aria-label="t('关闭', 'Close')">
         <X />
@@ -41,14 +66,18 @@ function collapse() {
     </dialog>
     <Teleport defer :to="small ? '.drawer' : '.rail'">
       <nav
-        class="navigation flex h-full flex-col gap-5.25 overflow-auto bg-panel px-3.5 py-5.5"
+        class="navigation flex h-full flex-col gap-3 overflow-auto bg-panel p-2.5"
         aria-label="ScrcpyGate"
       >
-        <Brand />
-        <a class="back" href="/mirror" :title="t('返回投屏工作台', 'Back to casting')">
-          <ArrowLeft />
-          <span>{{ t('返回投屏工作台', 'Back to casting') }}</span>
-        </a>
+        <button
+          type="button"
+          class="btn icon rail-toggle"
+          :aria-label="t('折叠侧边栏', 'Collapse sidebar')"
+          :aria-expanded="!compact"
+          @click="collapse"
+        >
+          <component :is="compact ? PanelLeftOpen : PanelLeftClose" />
+        </button>
         <div v-for="group in groups" :key="group.title()" class="group grid gap-0.75">
           <h3>{{ group.title() }}</h3>
           <a
@@ -62,143 +91,77 @@ function collapse() {
             <span>{{ link.title() }}</span>
           </a>
         </div>
-        <small>{{ site.version }}</small>
+        <a class="back" href="/mirror" :title="t('返回投屏工作台', 'Back to casting')">
+          <MonitorUp />
+          <span>{{ t('返回投屏工作台', 'Back to casting') }}</span>
+        </a>
+        <small v-if="site.version">ScrcpyGate {{ site.version }}</small>
       </nav>
     </Teleport>
-    <div class="stage">
-      <header class="sticky top-0 z-10 flex items-center bg-panel">
-        <button
-          type="button"
-          class="btn icon rail-toggle"
-          :aria-label="t('折叠侧边栏', 'Collapse sidebar')"
-          :aria-expanded="!compact"
-          @click="collapse"
-        >
-          <component :is="compact ? PanelLeftOpen : PanelLeftClose" />
-        </button>
-        <button class="btn icon menu" :aria-label="t('菜单', 'Menu')" @click="mobile?.showModal()">
-          <Menu />
-        </button>
-        <div class="crumb">
-          <a href="/admin">{{ t('管理后台', 'Administration') }}</a>
-          <ChevronRight />
-          {{ admin?.title() }}
-        </div>
-        <div class="actions">
-          <Preferences />
-          <Notifications />
-          <button
-            class="identity"
-            :title="session.username"
-            :aria-label="t('账户设置', 'Account settings')"
-            @click="$emit('account')"
-          >
-            <b>{{ session.username.slice(0, 1).toUpperCase() }}</b>
-            <span class="max-w-[130px] truncate">{{ session.username }}</span>
-          </button>
-        </div>
-      </header>
-      <main><slot /></main>
-    </div>
+    <main><slot /></main>
   </div>
 </template>
 <style scoped>
 .console {
-  grid-template-columns: 235px minmax(0, 1fr);
-}
-.rail {
-  border-right: 1px solid var(--border);
-}
-.navigation .brand {
-  padding: 0 10px;
-  flex: none;
-}
-.navigation a {
-  padding: 10px 12px;
-  min-height: 41px;
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  color: var(--muted);
-  font-weight: 520;
-  border-radius: 9px;
-  text-decoration: none;
-}
-.navigation a:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-.navigation a[aria-current] {
-  background: var(--soft);
-  color: var(--primary);
-  font-weight: 650;
-}
-.navigation .back {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  font-size: 13px;
-  color: var(--text);
-}
-.navigation small {
-  margin-top: auto;
-  padding: 5px 12px;
-  color: var(--muted);
-}
-.group h3 {
-  color: var(--muted);
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  padding: 0 12px 6px;
+  grid-template-columns: 208px minmax(0, 1fr);
+  grid-template-rows: 48px minmax(0, 1fr);
+  background: color-mix(in srgb, var(--bg) 50%, var(--segment));
 }
 header {
-  gap: 16px;
-  padding: 0 clamp(16px, 2.6vw, 42px);
-  min-height: 66px;
+  grid-column: 1 / -1;
+  gap: 12px;
+  padding-inline: 18px;
   border-bottom: 1px solid var(--border);
+  font-size: 13px;
 }
-.crumb,
-.identity {
+.crumb, .identity, .navigation a {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-weight: 550;
+  font-weight: 600;
 }
-.crumb a,
-.crumb svg {
-  color: var(--muted);
-  font-weight: 400;
-}
-.crumb svg {
-  width: 14px;
-}
-.actions {
-  margin-left: auto;
-  gap: 6px;
-}
-.identity {
-  border-left: 1px solid var(--border);
-  padding-left: 16px;
-  margin-left: 9px;
-}
+.crumb a, .crumb svg { color: var(--muted); font-weight: 400; }
+.crumb svg { width: 14px; }
+.actions { margin-left: auto; gap: 6px; }
+.identity { line-height: 1.25; text-align: left; }
+.identity small { display: block; font-weight: 400; color: var(--muted); }
 .identity b {
-  color: var(--primary);
-  background: var(--soft);
-  width: 34px;
-  height: 34px;
   display: grid;
   place-items: center;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
+  background: var(--solid);
+  color: #fff;
 }
-header :deep(.btn.icon) {
-  border: 0;
-  background: transparent;
+header :deep(.btn.icon), .rail-toggle { background: transparent; border: none; color: var(--text); }
+header :deep(.btn.icon:hover), .rail-toggle:hover { background: var(--hover); }
+.rail { border-right: 1px solid var(--border); }
+.navigation { scrollbar-width: thin; }
+.rail-toggle { margin-inline: 2px; }
+.group, .navigation .back {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
-header :deep(.btn.icon:hover) {
-  background: var(--hover);
+.group h3, .navigation small {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 3px 12px;
 }
-main {
-  padding: clamp(18px, 2.6vw, 42px);
+.navigation a {
+  padding: 8px 12px;
+  min-height: 40px;
+  gap: 12px;
+  border-radius: 9px;
+  color: color-mix(in srgb, var(--text) 82%, var(--muted));
+  text-decoration: none;
 }
+.navigation a:hover { background: var(--hover); }
+.navigation a[aria-current] { color: var(--text); background: var(--soft); }
+.navigation a[aria-current] svg { color: var(--blue); }
+.navigation .back { margin-top: auto; border-radius: 0; }
+.navigation small { margin-top: -9px; }
+main { min-width: 0; overflow: auto; padding: 24px 28px; }
 .menu,
 .drawer:not([open]) {
   display: none;
@@ -228,15 +191,11 @@ main {
     grid-template-columns: 74px minmax(0, 1fr);
   }
   .compact .navigation a {
-    justify-content: center;
-  }
-  .compact .navigation .brand {
-    padding: 0;
+    padding-inline: 0;
     justify-content: center;
   }
   .compact .navigation span,
   .compact .navigation small,
-  .compact .navigation :deep(.brand span),
   .compact h3 {
     display: none;
   }
@@ -252,12 +211,10 @@ main {
   .menu {
     display: inline-flex;
   }
-  .navigation .brand {
-    padding-right: 34px;
-  }
+  .navigation { padding-top: 60px; }
   header {
     gap: 8px;
-    min-height: 58px;
+    min-height: 48px;
   }
   main {
     padding: 16px;
@@ -265,19 +222,21 @@ main {
 }
 @media (max-width: 600px) {
   .identity span,
-  .crumb a,
+  .crumb a:not(:last-child),
   .crumb svg {
     display: none;
   }
   .identity {
     padding-left: 0;
-    border: 0;
   }
   .actions {
     gap: 2px;
   }
   .crumb {
     font-size: 13px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
   }
   header {
     padding: 0 12px;
