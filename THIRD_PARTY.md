@@ -47,28 +47,13 @@ The Docker image also installs Alpine's `android-tools` and runs the `adb` found
 execute inside that musl-based image; it stays for non-Alpine hosts that point
 `ADB_PATH` at it.
 
-## jMuxer
+## Frontend dependencies
 
-- File: `static/vendor/jmuxer.min.js`
-- Version: `v2.0.7`
-- Upstream: https://github.com/webstream-labs/jmuxer/tree/v2.0.7
-- Purpose: H264 remuxing and MSE playback in the browser.
-- License: MIT (`static/vendor/JMUXER_LICENSE`)
-- SHA-256 of the checked-in LF file: `4c5f204d50f114d116ff6884f4282c1e77d593ccb03c332c98488c07ca315e92`
-
-Git normalizes the file to LF. The previously listed SHA-256 `70381d825b1a2462885fb797bb952692e20993bc76d8f5cf5e13d7d4b0a2d6ae`
-corresponds to the same content with CRLF line endings.
-Update the version, hash, and bundled license when replacing this file.
-
-## Lucide Icons
-
-- Files: `static/vendor/lucide.min.js`, `static/icons/lucide.svg`, `static/icons/LUCIDE_LICENSE`
-- Upstream: https://github.com/lucide-icons/lucide
-- Purpose: Self-hosted interface icons used by the ScrcpyGate shell.
-- License: ISC
-
-Only the symbols used by the product shell are vendored. Keep the bundled ISC
-license and this attribution when updating or redistributing the sprite.
+The Vue 3, TypeScript, Tailwind CSS, Lucide, and jMuxer dependencies are declared
+in `frontend/package.json` and locked in `frontend/package-lock.json`. Build the
+frontend with Node.js 24. Vite writes the production assets and their bundled
+dependency notices to `server/internal/web/dist/`. Docker images and Windows
+preview archives include those notices as `licenses/frontend.txt`.
 
 ## OnePush
 

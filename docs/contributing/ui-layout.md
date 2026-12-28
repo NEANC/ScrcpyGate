@@ -1,6 +1,6 @@
 # ScrcpyGate UI layout rules
 
-These rules cover all pages in `static/pages/`. They apply the hierarchy and interaction principles in Apple's [Layout](https://developer.apple.com/design/human-interface-guidelines/layout), [Labels](https://developer.apple.com/design/human-interface-guidelines/labels), [Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars), and [Segmented controls](https://developer.apple.com/design/human-interface-guidelines/segmented-controls) guidance while retaining ScrcpyGate's existing palette, themes, icons, and native HTML/CSS/JS stack. They are not a pixel-for-pixel iOS imitation.
+These rules cover the Vue pages under `frontend/src/`. They apply the hierarchy and interaction principles in Apple's [Layout](https://developer.apple.com/design/human-interface-guidelines/layout), [Labels](https://developer.apple.com/design/human-interface-guidelines/labels), [Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars), and [Segmented controls](https://developer.apple.com/design/human-interface-guidelines/segmented-controls) guidance while retaining ScrcpyGate's palette, themes, icons, and Vue 3, TypeScript, and Tailwind CSS stack. They are not a pixel-for-pixel iOS imitation.
 
 ## Hierarchy
 
@@ -68,6 +68,7 @@ Validation uses isolated synthetic APIs and frames with the real page/grid contr
 
 ## Workbench video regression
 
-Run `node --test tools/check_video_startup.js tools/check_rtc_viewer.js` from the
-checkout. These browser-side checks cover MSE startup, H.264 capability handling,
-and WebRTC fallback behavior.
+Run `npm --prefix frontend run check`, `npm --prefix frontend test`, and
+`npm --prefix frontend run build` from the checkout. The offline browser lifecycle
+check is `python -m tools.check_watch_lifecycle --binary <Go binary>` and requires
+Chrome, ffmpeg, and the packages in `requirements-dev.txt`.

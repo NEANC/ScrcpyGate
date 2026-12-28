@@ -129,6 +129,10 @@ bitrate on the next stream. Go raw streams and Go WebRTC keep keyframe requests 
 | Maintain a deployment | [Backups and recovery](docs/deployment/guide.md#backups-and-recovery) · [Updates](docs/deployment/guide.md#updates) · [Troubleshooting](docs/deployment/guide.md#troubleshooting) |
 | Contribute | [Local development](docs/deployment/guide.md#development) · [Contributing](CONTRIBUTING.md) · [CI and releases](docs/deployment/ci-cd.md) |
 
+The frontend is built with Node.js 24, Vue 3, TypeScript, and Tailwind CSS.
+Docker builds embed the compiled assets in the Go gateway. No Node.js service
+is required at runtime. See the [contributing guide](CONTRIBUTING.md) for frontend checks.
+
 > [!IMPORTANT]
 > **Upgrading to 1.1.0** — Keep the same project name and update the single Compose file for your deployment. Stop the project and back up all volumes, `.env` and external keys. Test any [bind mount migration](server/PREVIEW.md) on a copy.
 

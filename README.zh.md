@@ -109,6 +109,8 @@ flowchart LR
 | 维护已有实例 | [备份与恢复](docs/deployment/guide.zh.md#备份与恢复) · [版本更新](docs/deployment/guide.zh.md#更新版本) · [常见问题](docs/deployment/guide.zh.md#常见问题) |
 | 参与开发 | [本地运行](docs/deployment/guide.zh.md#本地开发) · [贡献指南](CONTRIBUTING.md) · [持续集成与发布](docs/deployment/ci-cd.zh.md) |
 
+前端使用 Node.js 24、Vue 3、TypeScript 和 Tailwind CSS 构建。Docker 会将构建产物打包进 Go 网关，运行时无需额外的 Node.js 服务。前端检查命令见[贡献指南](CONTRIBUTING.md)。
+
 > [!IMPORTANT]
 > **1.1.0 升级提示**　保持项目名不变，只更新所选版本的 Compose 文件。升级前停服并备份全部数据卷、`.env` 和外部密钥。旧版绑定目录请先按 [迁移说明](server/PREVIEW.md#迁移演练与回退) 演练。
 

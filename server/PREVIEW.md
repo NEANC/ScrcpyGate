@@ -18,7 +18,7 @@ Windows 启动器使用本机 TCP 15000 和 UDP 15001。解压包包含 Pion 网
 
 ## 从源码构建
 
-Windows 使用 Go 1.27 和 Git，在仓库根目录运行 `powershell -NoProfile -File tools/build-preview.ps1`。只打包程序、受版本控制的前端与推送文件、投屏资源和许可证。重新构建会替换 `build/ScrcpyGate-Go-Windows-amd64.zip`。
+Windows 使用 Go 1.27、Node.js 24 和 Git。在仓库根目录运行 `powershell -NoProfile -File tools/build-preview.ps1`。脚本会安装锁定的前端依赖并构建 Vue 页面，Go 网关通过 `go:embed` 提供这些页面。运行预览包无需安装 Node.js。包内前端依赖声明位于 `licenses/frontend.txt`。重新构建会替换 `build/ScrcpyGate-Go-Windows-amd64.zip`。
 
 ## Linux 与 Docker
 

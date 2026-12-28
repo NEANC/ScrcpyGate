@@ -168,9 +168,13 @@ location / {
 
 ## 本地开发
 
-使用 Go 1.27 和 Android Platform Tools。在源码根目录执行以下命令，本地数据放入独立目录。Windows 打包见 [本地运行](../../server/PREVIEW.md)。
+使用 Node.js 24 构建 Vue 前端，并安装 Go 1.27 和 Android Platform Tools。在源码根目录执行以下命令，本地数据放入独立目录。Go 网关内嵌前端资源，部署时无需安装 Node.js。Windows 打包见 [本地运行](../../server/PREVIEW.md)。
 
 ```sh
+npm --prefix frontend ci
+npm --prefix frontend run check
+npm --prefix frontend test
+npm --prefix frontend run build
 mkdir -p build
 go -C server build -o ../build/scrcpygate ./cmd/scrcpygate
 WEB_SCRCPY_INTERNAL_BIND=127.0.0.1 WEB_SCRCPY_DATA_DIR=./build/dev-data ./build/scrcpygate serve

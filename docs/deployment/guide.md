@@ -172,9 +172,13 @@ Back up the stopped project, update its Compose file and [pull the images](ci-cd
 
 ## Development
 
-With Go 1.27 and Android Platform Tools installed, run from the repository root using a separate local data directory. See the [Windows guide](../../server/PREVIEW.md) for packaging.
+Build the Vue frontend with Node.js 24, then run the gateway with Go 1.27, Android Platform Tools and a separate local data directory. The gateway embeds the built frontend. See the [Windows guide](../../server/PREVIEW.md) for packaging.
 
 ```sh
+npm --prefix frontend ci
+npm --prefix frontend run check
+npm --prefix frontend test
+npm --prefix frontend run build
 mkdir -p build
 go -C server build -o ../build/scrcpygate ./cmd/scrcpygate
 WEB_SCRCPY_INTERNAL_BIND=127.0.0.1 WEB_SCRCPY_DATA_DIR=./build/dev-data ./build/scrcpygate serve

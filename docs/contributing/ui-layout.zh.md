@@ -1,6 +1,6 @@
 # ScrcpyGate 界面布局规范
 
-本规范适用于 `static/pages/` 的全部页面。以 [Apple HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout)、[Labels](https://developer.apple.com/design/human-interface-guidelines/labels)、[Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars) 和 [Segmented controls](https://developer.apple.com/design/human-interface-guidelines/segmented-controls) 的信息层级与交互原则为参考，沿用项目现有配色、字体、图标、原生 HTML/CSS/JS 以及深浅色主题。它不是 iOS 外观的逐像素复刻。
+本规范适用于 `frontend/src/` 下的 Vue 页面。以 [Apple HIG Layout](https://developer.apple.com/design/human-interface-guidelines/layout)、[Labels](https://developer.apple.com/design/human-interface-guidelines/labels)、[Toolbars](https://developer.apple.com/design/human-interface-guidelines/toolbars) 和 [Segmented controls](https://developer.apple.com/design/human-interface-guidelines/segmented-controls) 的信息层级与交互原则为参考，沿用项目配色、字体、图标、Vue 3、TypeScript、Tailwind CSS 及深浅色主题。它不是 iOS 外观的逐像素复刻。
 
 ## 层级与位置
 
@@ -69,5 +69,7 @@
 
 ## 投屏画面回归
 
-在源码目录运行 `node --test tools/check_video_startup.js tools/check_rtc_viewer.js`。
-这些浏览器侧检查覆盖 MSE 启动、H.264 能力判断和 WebRTC 回退。
+在源码目录运行 `npm --prefix frontend run check`、`npm --prefix frontend test` 和
+`npm --prefix frontend run build`。离线浏览器生命周期检查使用
+`python -m tools.check_watch_lifecycle --binary <Go 二进制路径>`，需要 Chrome、ffmpeg
+以及 `requirements-dev.txt` 中的依赖。

@@ -9,7 +9,7 @@ For installation and a local development server, follow the
 - Go 1.27 for the gateway and RTC helpers.
 - Python 3.12 for the OnePush notification worker and the dependencies in
   `requirements-dev.txt`.
-- Node.js 24 for JavaScript syntax checks; the shipped frontend needs no bundler.
+- Node.js 24 for the Vue 3 and TypeScript frontend build.
 - A POSIX shell for verification helpers. On Windows, use Git Bash or WSL for
   the shell commands below.
 - Docker Engine and Docker Compose for image and deployment validation.
@@ -44,15 +44,19 @@ Run from the repository root after installing `requirements-dev.txt`:
 python tools/ci.py check-files
 python -m ruff check --no-cache app/version.py tools workers/onepush rtc/check_lab.py
 git diff --check
+npm --prefix frontend ci
+npm --prefix frontend run check
+npm --prefix frontend test
+npm --prefix frontend run build
+mkdir -p build
+go -C server build -o ../build/scrcpygate ./cmd/scrcpygate
 go -C server test ./...
 go -C server vet ./...
 go -C rtc test ./...
 go -C rtc vet ./...
-node --test tools/check_*.js
 python -m unittest discover -s tools -p 'check_*.py'
-
-git ls-files -z 'static/*.js' 'static/**/*.js' |
-  while IFS= read -r -d '' file; do node --check "$file" || exit; done
+python -m tools.smoke_go --binary build/scrcpygate
+python -m tools.check_watch_lifecycle --binary build/scrcpygate
 for file in tools/*.sh; do
   sh -n "$file" || exit
 done
@@ -62,8 +66,9 @@ docker compose -f compose.full.yaml config --quiet
 pip-audit -r requirements.txt --progress-spinner off
 ```
 
-The JavaScript loop uses Bash. `check-files` inspects tracked files: stage new
-source files explicitly before running it so they are included. For workflow
+The watcher lifecycle check requires Chrome, ffmpeg, and the packages in
+`requirements-dev.txt`. `check-files` inspects tracked files: stage new source
+files explicitly before running it so they are included. For workflow
 changes, also run `actionlint -shellcheck= -pyflakes=`. CI verifies scanner
 downloads and scans reachable history with redacted Gitleaks output.
 
