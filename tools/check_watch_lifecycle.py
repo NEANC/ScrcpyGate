@@ -366,10 +366,11 @@ def check_mirror(page, url):
     await_count(page, messages, offset + 4)
     targets = {item[0] for item in messages[offset:] if isinstance(item, tuple)}
     assert targets == {c.url for c in control} and len(targets) == 2, targets
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.locator(".grid-tools").evaluate("(row)=>row.scrollWidth<=row.clientWidth")
     control[1].send(json.dumps({"type": "control_released"}))
     expect(sync).to_be_disabled()
     expect(sync).to_have_attribute("aria-pressed", "false")
-    page.set_viewport_size({"width": 390, "height": 844})
     page.get_by_role("button", name="展开设备列表").click()
     expect(page.locator('.sidebar [data-device="test1"]')).to_be_visible()
     assert page.evaluate("document.body.scrollWidth<=innerWidth")

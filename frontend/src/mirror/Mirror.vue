@@ -510,11 +510,11 @@ onBeforeUnmount(() => {
           <button
             data-grid="start"
             :disabled="busy || !visibleTiles.length"
-            :aria-label="t('全部截图', 'Start all previews')"
+            :aria-label="t('全部预览', 'Start all previews')"
             @click="start(visibleTiles.map((d) => d.id))"
           >
             <Play />
-            <span>{{ t('全部截图', 'Start all') }}</span>
+            <span>{{ t('全部预览', 'Start all') }}</span>
           </button>
           <button :disabled="busy || !states.size" :aria-label="t('全部停止', 'Stop all')" @click="stopAll">
             <Square />
@@ -868,6 +868,15 @@ onBeforeUnmount(() => {
   }
   .grid-tools {
     padding: 2px 8px;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .grid-tools small {
+    order: 1;
+    width: 100%;
+    text-align: center;
+    white-space: normal;
+    padding-bottom: 4px;
   }
 }
 @media (max-width: 540px) {

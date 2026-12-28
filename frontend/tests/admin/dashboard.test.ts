@@ -4,7 +4,17 @@ import Dashboard from '../../src/admin/Dashboard.vue';
 
 it('resolves public links, de-duplicates bound configs and probes ALAS only on explicit refresh', async () => {
   const snapshot = {
-    devices: [{ id: 'device_real', public_id: 'dev_public', name: 'Lab', enabled: true, session: null }],
+    devices: [
+      {
+        id: 'device_real',
+        public_id: 'dev_public',
+        name: 'Lab',
+        enabled: true,
+        adb_ok: false,
+        adb_state: 'network_unreachable',
+        session: null,
+      },
+    ],
     users: [],
     attention: [],
     active_sessions: [],
@@ -23,6 +33,7 @@ it('resolves public links, de-duplicates bound configs and probes ALAS only on e
   try {
     await flushPromises();
     expect(fetcher).toHaveBeenCalledWith(expect.stringContaining('runtime=1'), expect.anything());
+    expect(page.text()).toContain('网络不可达');
     expect(page.get('a[href*="device="]').attributes('href')).toBe('/mirror?device=dev_public');
     await vi.advanceTimersByTimeAsync(30000);
     await flushPromises();

@@ -2,6 +2,7 @@
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import { Activity, ArrowUpRight, Bot, Ellipsis, MonitorPlay, RefreshCw, Smartphone, UsersRound } from '@lucide/vue';
 import { request } from '../api';
+import { deviceStatus } from '../mirror/model';
 import { dateTime, errorText, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
 import AuditDetail from './AuditDetail.vue';
@@ -222,7 +223,7 @@ async function act(device: Device, operation: 'cast' | 'toggle' | 'start' | 'sto
                 </td>
                 <td>
                   <span class="tag" :class="tone(d.adb_state)">
-                    {{ d.adb_ok ? t('在线', 'Online') : label('status', d.adb_state) }}
+                    {{ deviceStatus({ state: d.enabled ? d.adb_state : 'disabled', online: d.enabled && d.adb_ok }) }}
                   </span>
                 </td>
                 <td>{{ d.session?.running ? t('投屏中', 'Casting') : t('空闲', 'Idle') }}</td>

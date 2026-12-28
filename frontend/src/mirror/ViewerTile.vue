@@ -569,7 +569,9 @@ footer {
   footer {
     padding: 6px;
   }
+  .compact .dock button,
   .dock button {
+    min-height: 44px;
     flex-direction: column;
     font-size: 11px;
     min-width: 44px;
