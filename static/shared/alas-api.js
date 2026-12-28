@@ -23,9 +23,7 @@ window.ScrcpyGateAlasApi = function createAlasApi({
   }
 
   // One admin snapshot has all grants, devices and the running state of each instance.
-  async function adaptAlasOverview(opts) {
-    const refresh = !!opts?.refresh;
-    const data = await apiRequest('/api/admin/alas', { query: refresh ? {refresh:'1'} : {}, force:refresh });
+  function adaptAlasOverview(data) {
     const {settings, status, assignments} = data;
     const users = data.users.map(u => ({
       id:u.username, name:u.username, role:u.role, status:userStatusOf(u), expiry:dateStr(u.expires_at),
@@ -59,8 +57,27 @@ window.ScrcpyGateAlasApi = function createAlasApi({
     };
   }
 
-  function handlerAlasOverview(opts) {
-    return adaptAlasOverview({ refresh: !!(opts && opts.query && opts.query.refresh) });
+  // Initial load and explicit synchronizations refresh the catalog and live states.
+  function handlerAlasOverview() {
+    return apiRequest('/api/admin/alas', {query:{refresh:'1'},force:true}).then(adaptAlasOverview);
+  }
+
+  // Both the grid and the editor use the same cache-only poll by default.
+  function readAlasStatuses(opts) {
+    return apiRequest('/api/admin/overview/alas', {
+      query: opts?.runtime ? {runtime:'1'} : {}, force:true, cache:false
+    });
+  }
+
+  // Only update runtime fields. Guard preferences and catalog membership are edited separately.
+  async function cachedAlasStates() {
+    const snapshot = await readAlasStatuses();
+    const states = new Map();
+    for (const row of snapshot.config_statuses || []) {
+      const {state, task, stopReason} = instanceState(row);
+      states.set(row.config, {state, task, stopReason});
+    }
+    return {enabled:snapshot.enabled, states};
   }
 
   function handlerAlasSettingsUpdate(opts) {
@@ -75,7 +92,7 @@ window.ScrcpyGateAlasApi = function createAlasApi({
     if (body.hiddenWebUIMenus !== undefined) req.hidden_webui_menus = body.hiddenWebUIMenus;
     if (body.password !== undefined) req.password = body.password;
     return apiPut('/api/admin/alas', req).then(function (r) {
-      return r || { ok: true };
+      return r.status ? adaptAlasOverview(r) : r;
     });
   }
 
@@ -270,11 +287,8 @@ window.ScrcpyGateAlasApi = function createAlasApi({
     'alas.relations.bulkUpdate': handlerAlasRelationBulk,
     'alas.connection.check': handlerAlasConnectionCheck,
     'alas.config.status': handlerAlasConfigStatus,
-    'alas.grid.status': function (opts) {
-      return apiRequest('/api/admin/overview/alas', {
-        query: opts && opts.runtime ? { runtime: '1' } : {}, force: true, cache: false
-      });
-    },
+    'alas.grid.status': readAlasStatuses,
+    'alas.cached': cachedAlasStates,
     // 仅在管理员明确发起匹配时写入设备绑定。
     'alas.autoBind': function () {
       return apiPost('/api/admin/alas/auto-bind', {}).then(function (payload) { return payload || { ok: true }; });

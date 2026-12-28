@@ -81,9 +81,10 @@ test('one ALAS request covers assigned and unassigned configurations', async () 
         status:{config_statuses:[{config:'Other',status:'idle'}],remote_configs:['Other','Demo']}};
     }
   };
-  const src = read('static/shared/alas-api.js');
-  vm.runInNewContext(src.slice(src.indexOf('function alasConnState('),src.indexOf('function handlerAlasOverview')), ctx);
-  const result = await ctx.adaptAlasOverview({refresh:true});
+  const window = {};
+  vm.runInNewContext(read('static/shared/alas-api.js'), {window});
+  const api = window.ScrcpyGateAlasApi({...ctx, apiPut:ctx.apiRequest});
+  const result = await api['alas.overview']({query:{refresh:true}});
   assert.deepEqual(requests,['/api/admin/alas']);
   assert.deepEqual(result.users[0].deviceIds,['A']);
   assert.equal(result.devices[0].online,true);
@@ -92,6 +93,13 @@ test('one ALAS request covers assigned and unassigned configurations', async () 
   assert.equal(result.relations[0].run,true);
   assert.deepEqual(result.hiddenTasks,['Main']);
   assert.deepEqual(result.hiddenWebUIMenus,['Remote']);
+  const saved = await api['alas.settings.update']({body:{enabled:true}});
+  assert.equal(saved.configs.length,2);
+  assert.equal(requests.length,2);
+  const page = read('static/shared/alas-page.js');
+  const save = page.slice(page.indexOf("$('alasSaveConnBtn').addEventListener"),page.indexOf("$('alasUserSearch').addEventListener"));
+  assert.match(save, /applyOverview/);
+  assert.doesNotMatch(save, /loadOverview/);
 });
 
 // API modules must be installed before the adapter on every page that calls them.
@@ -110,4 +118,45 @@ test('admin and workbench pages load only the adapters their actions use', () =>
       assert.equal(index >= 0 && index < main,pages.includes(page.split('.')[0]),page+' '+file);
     }
   }
+});
+
+// An automatic poll reads the existing snapshot and never overwrites editor permissions or guard preferences.
+test('ALAS editor polls cached states without reloading the catalog', async () => {
+  const window = {};
+  vm.runInNewContext(read('static/shared/alas-api.js'), {window});
+  const api = window.ScrcpyGateAlasApi({dashboardAlasEntry:row=>({code:row.status}), fmtTs:String,
+    apiRequest:async (path, opts)=>{
+      assert.equal(path,'/api/admin/overview/alas');
+      assert.equal(opts.query?.runtime,undefined);
+      assert.equal(opts.cache,false);
+      return {enabled:true,config_statuses:[{config:'Demo',status:'running',task:'Test'}]};
+    }});
+  const configs = [{name:'Demo',guardEnabled:true,available:true},{name:'Unbound',state:'running'}];
+  const page = read('static/shared/alas-page.js');
+  const start = page.indexOf('async function refreshCachedStatus(');
+  assert.ok(start>0);
+  const ctx = {window:{ScrcpyGateApi:{configured:key=>api[key]()}}, CONFIGS:configs, serviceEnabled:true,
+    overviewRequest:null,statusPoll:null,renderAll(){},stopAlasHeartbeat(){},alasLastRefreshAt:0};
+  vm.runInNewContext(page.slice(start,page.indexOf('function startAlasHeartbeat(',start)), ctx);
+  await ctx.refreshCachedStatus();
+  assert.equal(configs[0].state,'running');
+  assert.equal(configs[0].task,'Test');
+  assert.equal(configs[0].guardEnabled,true);
+  assert.equal(configs[0].available,true);
+  assert.equal(configs[1].state,'unknown');
+});
+
+// A stale result cannot be used to start a task that may already be running.
+test('unknown ALAS status prompts a single refresh before any control action', () => {
+  const src = read('static/shared/alas-page.js');
+  const actions = [];
+  const cfg = {state:'unknown'};
+  const ctx = {selectedCfgId:'Demo',cfgById:()=>cfg,performConfigAction:op=>actions.push(op),
+    $:id=>({click:()=>actions.push(id)})};
+  vm.runInNewContext(src.slice(src.indexOf('function runPrimaryCfg('),src.indexOf('function deleteRelation(')),ctx);
+  for (const state of ['unknown','unreachable','stopped','running','error']) {
+    cfg.state = state;
+    ctx.runPrimaryCfg();
+  }
+  assert.deepEqual(actions,['alasCfgRefreshState','alasCfgRefreshState','start','stop','restart']);
 });

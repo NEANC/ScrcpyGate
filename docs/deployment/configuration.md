@@ -68,7 +68,7 @@ When all viewers have left or disconnected and no reservations remain, the encod
 
 ## ALAS instance guard
 
-The gateway enables recovery when it observes an instance running. The proxied native WebUI reports scheduler changes directly. For a task started outside the gateway, refresh the directory to detect it. The background check polls enabled instances every 30 seconds. Stopping a task in the gateway clears its active guard. An explicit opt-out in the config directory survives restarts. Opening the dashboard or mirror grid and manually refreshing either view queries ALAS live. Automatic updates show the last check time and reuse existing results. A result older than 90 seconds appears as unknown.
+The gateway enables recovery when it observes an instance running. The proxied native WebUI reports scheduler changes directly. For a task started outside the gateway, refresh the directory to detect it. The background check polls enabled instances every 30 seconds. Stopping a task in the gateway clears its active guard. An explicit opt-out in the config directory survives restarts. The dashboard, mirror grid and ALAS management page query ALAS on first load and manual refresh. Automatic updates reuse cached results. Refresh the directory to see new configurations. Saving menu visibility does not contact ALAS. A result older than 90 seconds appears as unknown.
 
 Recovery requires a confirmed failure and valid run permissions. Idle, authentication errors, disconnections and unknown status never trigger recovery. After the first attempt the next two attempts must wait at least 30 seconds and 2 minutes respectively. After three attempts the administrator must re-enable recovery. Failed requests are audited and an administrator is notified.
 

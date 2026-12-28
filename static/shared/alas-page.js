@@ -198,6 +198,8 @@
          if (selectedCfgId && !cfgById(selectedCfgId)) { selectedCfgId = null; }
          if (!selectedUserId && USERS.length) { selectedUserId = USERS[0].id; }
          if (!selectedCfgId && CONFIGS.length) { selectedCfgId = CONFIGS[0].id; }
+         alasLastRefreshAt = Date.now();
+         if (serviceEnabled) startAlasHeartbeat(); else stopAlasHeartbeat();
          renderAll();
        }
        var overviewRequest = null;
@@ -229,22 +231,21 @@
            } else toast('没有可新增的匹配，请核对设备和配置', 'info');
          }).catch(function () { autoBindState = 'done'; toast('读取 ALAS 配置失败', 'error'); });
        }
-       function loadOverview(showMessage, autoRefresh) {
+       // Full reads are reserved for initial loading, explicit refreshes and catalog changes.
+       function loadOverview(showMessage) {
          var background = dataState === 'ready' && (USERS.length || DEVICES.length || CONFIGS.length || RELS.length);
          if (overviewRequest) return overviewRequest;
          if (!background) {
            dataState = 'loading'; syncState = 'loading'; renderAll();
          }
-         alasLastRefreshAt = Date.now();
-         overviewRequest = window.ScrcpyGateApi.configured('alas.overview', { query: { include: 'users,devices,configs,relations', refresh: !autoRefresh }, background: !!(autoRefresh && background) }).then(function (payload) {
+         overviewRequest = window.ScrcpyGateApi.configured('alas.overview').then(function (payload) {
            applyOverview(payload);
-           if (serviceEnabled) startAlasHeartbeat(); else stopAlasHeartbeat();
            if (showMessage) { toast('ALAS 数据已刷新', 'success'); }
            return payload;
          }).catch(function (error) {
            dataErrorText = apiError(error);
            if (background) {
-             // 后台心跳失败不清空当前数据，也不切换骨架屏；保留最后一次可用状态。
+             // 刷新失败不清空当前数据，也不切换骨架屏；保留最后一次可用状态。
              dataState = 'ready';
              syncState = CONFIGS.length ? 'ready' : 'error';
              if (showMessage) toast(dataErrorText, 'error');
@@ -587,7 +588,10 @@
          $('alasCfgOpenAlas').disabled = !serviceEnabled || !cfg.available;
         var btn = $('alasCfgPrimaryBtn');
         btn.disabled = !serviceEnabled || !cfg.available;
-        if (cfg.state === 'running') {
+        if (!['running','stopped','error'].includes(cfg.state)) {
+          btn.className = 'btn-primary';
+          btn.innerHTML = icon('refresh-cw') + '<span>' + esc(tr('刷新状态')) + '</span>';
+        } else if (cfg.state === 'running') {
           btn.className = 'btn-primary danger';
           btn.innerHTML = icon('square') + '<span>停止配置</span>';
         } else if (cfg.state === 'error') {
@@ -793,17 +797,34 @@
          });
          return true;
        }
+       // Refresh just the affected instance after a command or an explicit status check.
+       async function refreshInstance(id) {
+         const config = cfgById(id);
+         if (!config) return;
+         const update = await window.ScrcpyGateApi.configured('alas.config.status', {params:{id}});
+         if (cfgById(id) !== config) return;
+         statusPoll = null;
+         Object.assign(config, update);
+         renderAll();
+         return config;
+       }
+       // Keep the confirmation, command and refresh bound to the same instance.
        function performConfigAction(action, successText) {
          if (!selectedCfgId || !guardService('alas.config.action')) { return; }
          var cfg = cfgById(selectedCfgId);
         confirmModal({ title: action === 'stop' ? '停止配置' : (action === 'restart' ? '重启异常配置' : '启动配置'), body: '确定对配置「' + (cfg ? cfg.name : '') + '」执行此操作？', danger: action !== 'start', okText: action === 'stop' ? '停止' : (action === 'restart' ? '重启' : '启动'), onConfirm: function (close, loading) {
            loading(true);
-           window.ScrcpyGateApi.configured('alas.config.action', { method: 'POST', params: { id: selectedCfgId }, body: { action: action, configId: selectedCfgId, deviceId: cfg && (cfg.deviceId || cfg.device) || '' } }).then(function () { return loadOverview(false); }).then(function () { loading(false); close(); toast(successText, 'success'); }).catch(function (error) { loading(false); toast(apiError(error), 'error'); });
+           window.ScrcpyGateApi.configured('alas.config.action', { method: 'POST', params: { id: cfg.id }, body: { action: action, configId: cfg.id, deviceId: cfg && (cfg.deviceId || cfg.device) || '' } }).then(function () { return refreshInstance(cfg.id); }).then(function () { loading(false); close(); toast(successText, 'success'); }).catch(function (error) { loading(false); toast(apiError(error), 'error'); });
          } });
        }
+       // Unknown or unreachable states need a live check before offering a start or stop.
        function runPrimaryCfg() {
          var cfg = cfgById(selectedCfgId);
          if (!cfg) { return; }
+         if (!['running','stopped','error'].includes(cfg.state)) {
+           $('alasCfgRefreshState').click();
+           return;
+         }
          performConfigAction(cfg.state === 'running' ? 'stop' : (cfg.state === 'error' ? 'restart' : 'start'), cfg.state === 'running' ? '配置已停止' : (cfg.state === 'error' ? '配置已重启' : '配置已启动'));
        }
        function deleteRelation(relId) {
@@ -995,9 +1016,9 @@
         body.workbenchAlasVisible = $('alasWorkbenchVisible').checked;
         setLoading(this, true, '保存中…');
         try {
-          await window.ScrcpyGateApi.configured('alas.settings.update', {method:'PUT', body:body});
+          const saved = await window.ScrcpyGateApi.configured('alas.settings.update', {method:'PUT', body});
           closeDrawer('alasConnDrawer');
-          await loadOverview(false);
+          applyOverview(saved);
           toast('连接设置已保存', 'success');
         } catch (error) { toast(apiError(error), 'error'); }
         finally { setLoading(this, false); renderStats(); }
@@ -1096,13 +1117,8 @@
          if (!guardService('alas.config.status')) { return; }
         var btn = this;
         setLoading(btn, true, '刷新中…');
-         var id = selectedCfgId;
-         window.ScrcpyGateApi.configured('alas.config.status', {params: {id: id}}).then(function (update) {
-           var cfg = cfgById(id);
+         refreshInstance(selectedCfgId).then(function (cfg) {
            if (!cfg) return;
-           Object.assign(cfg, update);
-           renderConfigs();
-           if (selectedCfgId === id) renderCfgDetail();
            toast(cfg.stopReason || '状态已刷新', cfg.stopReason ? 'error' : 'success');
          }).catch(function (error) { toast(apiError(error), 'error'); }).finally(function () { setLoading(btn, false); });
       });
@@ -1149,12 +1165,33 @@
       var ALAS_HEARTBEAT_MS = 120000;
       var ALAS_VISIBLE_REFRESH_MIN_MS = 60000;
       var alasHeartbeatTimer = null;
+      var statusPoll = null;
+      // A poll that started before a full refresh must not overwrite newer data.
+      async function refreshCachedStatus() {
+        if (overviewRequest) return;
+        const configs = CONFIGS;
+        const poll = statusPoll = {};
+        alasLastRefreshAt = Date.now();
+        const snapshot = await window.ScrcpyGateApi.configured('alas.cached');
+        if (poll !== statusPoll || configs !== CONFIGS || overviewRequest) return;
+        if (!snapshot.enabled) {
+          serviceEnabled = false;
+          $('alasServiceEnabled').checked = false;
+          connState = 'unchecked';
+          stopAlasHeartbeat();
+        }
+        for (const config of configs) {
+          Object.assign(config, snapshot.states.get(config.name) || {state:'unknown',task:'',stopReason:null});
+        }
+        renderAll();
+      }
+      // Pause polling when the page is hidden or connection settings are being edited.
       function startAlasHeartbeat() {
         stopAlasHeartbeat();
         alasHeartbeatTimer = window.setInterval(function () {
           if ($('alasConnDrawer').classList.contains('open') || document.visibilityState !== 'visible') { return; }
           if (dataState === 'loading') { return; }
-          loadOverview(false, true).catch(function () {});
+          refreshCachedStatus().catch(function () {});
         }, ALAS_HEARTBEAT_MS);
       }
       function stopAlasHeartbeat() {
@@ -1162,7 +1199,7 @@
       }
       document.addEventListener('visibilitychange', function () {
         if (alasHeartbeatTimer && !$('alasConnDrawer').classList.contains('open') && document.visibilityState === 'visible' && Date.now() - alasLastRefreshAt >= ALAS_VISIBLE_REFRESH_MIN_MS) {
-          loadOverview(false, true).catch(function () {});
+          refreshCachedStatus().catch(function () {});
         }
       });
 

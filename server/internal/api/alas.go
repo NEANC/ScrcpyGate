@@ -180,7 +180,7 @@ func (s *Server) alasMenu(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, M{"items": items, "user_tasks": userTasks})
 }
 
-// updateAlas saves address and password together only after successful discovery.
+// updateAlas validates connection changes before saving and reports whether a full overview should follow.
 func (s *Server) updateAlas(w http.ResponseWriter, r *http.Request) bool {
 	var p struct {
 		Enabled  *bool   `json:"enabled"`
@@ -273,6 +273,17 @@ func (s *Server) updateAlas(w http.ResponseWriter, r *http.Request) bool {
 	}
 	if s.db.Save(changes) != nil {
 		fail(w, 503, "ALAS unavailable")
+		return false
+	}
+	if (p.Tasks != nil || p.WebUI != nil) && p.Enabled == nil && p.URL == nil && p.Password == nil && p.Current == nil && p.Visible == nil {
+		// Menu edits are local. Do not invalidate running instances or reconnect to the WebUI.
+		if p.Tasks != nil {
+			v.hiddenTasks = strings.Fields(changes["alas_hidden_tasks"])
+		}
+		if p.WebUI != nil {
+			v.hiddenWebUI = strings.Fields(changes["alas_hidden_webui_menus"])
+		}
+		reply(w, 200, M{"ok": true, "settings": v.public()})
 		return false
 	}
 	return true

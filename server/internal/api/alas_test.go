@@ -210,3 +210,31 @@ func TestOverviewTimeout(t *testing.T) {
 		t.Fatal(st)
 	}
 }
+
+// TestALASEditorRequests counts native sessions with two idle instances and a warm cache.
+func TestALASEditorRequests(t *testing.T) {
+	s, db := fixture(t)
+	sid, csrf := adminSession(t, s)
+	var visits atomic.Int32
+	up := serveALAS(t, testALAS{names: []string{"Demo", "Other"}, visit: func() { visits.Add(1) }})
+	defer up.Close()
+	if err := db.Save(map[string]string{"alas_enabled": "true", "alas_base_url": up.URL, "alas_current_config": "Demo"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		method, path, body, want string
+		opens                    int32
+	}{
+		{"PUT", "/api/admin/alas", fmt.Sprintf(`{"base_url":%q,"enabled":true}`, up.URL), `"remote_configs":["Demo","Other"]`, 3},
+		{"PUT", "/api/admin/alas", `{"hidden_webui_menus":["Update"]}`, `"hidden_webui_menus":["Update"]`, 0},
+		{"GET", "/api/admin/overview/alas", "", `"config":"Other"`, 0},
+		{"GET", "/api/alas/status?config=Demo", "", `"config":"Demo"`, 0},
+		{"GET", "/api/admin/alas?refresh=1", "", `"hidden_webui_menus":["Update"]`, 3},
+	} {
+		visits.Store(0)
+		w := call(s, step.method, step.path, step.body, sid, csrf)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), step.want) || visits.Load() != step.opens {
+			t.Fatalf("%s %s: status %d, opened %d sessions, want %d, expected %s", step.method, step.path, w.Code, visits.Load(), step.opens, step.want)
+		}
+	}
+}
