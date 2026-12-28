@@ -10,5 +10,5 @@ export default defineConfig({
     rollupOptions: { input: 'src/main.ts' },
     license: { fileName: 'licenses.txt' },
   },
-  test: { environment: 'jsdom', restoreMocks: true, unstubGlobals: true },
+  test: { environment: 'jsdom', setupFiles:['./tests/setup.ts'], restoreMocks: true, unstubGlobals: true },
 })
