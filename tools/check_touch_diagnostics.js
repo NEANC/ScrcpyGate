@@ -61,11 +61,11 @@ function fixture({admin = true, frameApi = true, request} = {}) {
     }}
   };
   class ClockDate extends Date { static now(){return origin+ms;} }
-  const context = {window,document,performance:window.performance,CustomEvent,Date:ClockDate,ArrayBuffer,Uint8Array,console};
+  const context = {window,document,setTimeout:window.setTimeout,clearTimeout:window.clearTimeout,performance:window.performance,CustomEvent,Date:ClockDate,ArrayBuffer,Uint8Array,console};
   // Match production script order while stubbing only network and current account.
   const {request:send} = window.ScrcpyGateApi;
   const {current} = window.ScrcpyGateSession;
-  for (const name of ['api','session']) {
+  for (const name of ['api','session','raw-v2']) {
     vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/'+name+'.js'),'utf8'),context);
   }
   window.ScrcpyGateApi.request = send;
@@ -123,6 +123,64 @@ test('playback health stays available without cadence or per-frame diagnostics',
   rate();f.advance(1000);rate();
   assert.equal(f.entries().filter(e=>e.kind==='video_health').length,1);
   assert.equal(v.out.some(x=>typeof x==='string'&&x.includes('video_cadence')),false);
+});
+
+// Both workbench views must load the same wire parser before creating a socket.
+test('the shared Raw v2 codec handles both single and grid playback',()=>{
+  const assets = require('../server/internal/web/pages.json').scripts['mirror.html'].join(' ');
+  assert.match(assets,/raw-v2\.js.*mirror-transport\.js.*mirror-grid\.js/);
+  const f=fixture();
+  assert.equal(typeof f.window.ScrcpyGateRawV2?.parse,'function');
+  assert.doesNotMatch(src,/function (parseRawV2Packet|rawV2SequenceIsNewer)\(/);
+});
+
+// Late control messages and media packets must never take over a new device.
+test('video signaling is scoped to the current socket and RTC epoch',async()=>{
+  const f=fixture(), old=await f.open();
+  const v=await f.open({deviceId:'B',clientId:'current'});
+  const answers=[];
+  f.rtc().answer=(...args)=>answers.push(args);
+  old.recv({type:'hello',session:{},client_id:'retired'});
+  old.recv({type:'stream_reset'});
+  old.recv({type:'rtc_answer',rtc_epoch:1,sdp:'old'});
+  old.recv(new ArrayBuffer(1));
+  old.onclose({code:4401});
+  v.recv({type:'rtc_fallback',rtc_epoch:0});
+  v.recv({type:'rtc_answer',rtc_epoch:0,sdp:'stale'});
+  v.recv({type:'rtc_answer',rtc_epoch:1,sdp:'accepted',restart:true});
+  assert.deepEqual(answers,[['accepted',true]]);
+  assert.equal(f.state.session.client_id,'current');
+  assert.equal(f.state.videoSocket,v);
+  assert.equal(f.state.authInvalid,false);
+});
+
+// A bad control message is ignored. A corrupt media frame terminates only this viewer.
+test('ignored control payloads and decoder failures do not consume the next keyframe',async()=>{
+  const f=fixture(), v=await f.open({supportsRTC:false});
+  for(const text of ['not-json','null','{}','{"type":"rtc_unknown"}']) v.recv(text);
+  f.raw(v,1,false);
+  assert.equal(f.state.rawV2KeyframeSeen,false);
+  f.raw(v,2,true);
+  assert.equal(f.state.rawV2LastFedSequence,2);
+  f.state.jmuxer.feed=()=>{throw Error('decoder busy');};
+  f.raw(v,3);
+  assert.equal(f.state.watchActive,true);
+  f.state.jmuxer.feed=noop;
+  f.raw(v,4,true);
+  assert.equal(f.state.rawV2LastFedSequence,4);
+  v.recv(new ArrayBuffer(1));
+  assert.equal(f.state.session,null);
+  assert.equal(f.state.watchActive,false);
+  assert.ok(!f.state.viewerToken && !f.state.videoSocket);
+});
+
+// The policy can synchronously stop playback during the handshake.
+test('a stopped viewer cannot be reactivated by the remainder of hello',async()=>{
+  const f=fixture(), v=await f.open({supportsRTC:false});
+  f.window.ViewerPolicy.limit=()=>{f.state.videoSocket=null;};
+  v.recv({type:'hello',rtc:true,video_transport:'raw-v2',rtc_epoch:4,session:{},client_id:'obsolete'});
+  assert.equal(f.rtc(),undefined);
+  assert.notEqual(f.state.session.client_id,'obsolete');
 });
 
 test('a long-lived socket without a playable frame cannot replenish retries',async()=>{

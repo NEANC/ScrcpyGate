@@ -11,7 +11,7 @@
 (function (global) {
   'use strict';
 
-  var RawV2 = global.ScrcpyGateRawV2 || null;
+  const RawV2 = global.ScrcpyGateRawV2;
   var DEFAULT_MAX_LIVE = 12;
   /* 宫格坑位数量：与页面工具栏「同时显示 12 路」一致，缺设备的坑位显示空坑位。 */
   var DEFAULT_SLOT_COUNT = 12;
@@ -523,7 +523,7 @@
         tile.transitionFrame = null;
       }
       if (tile.jmuxer) {
-        if (RawV2 && RawV2.cancelStartup) RawV2.cancelStartup(tile.jmuxer);
+        RawV2.cancelStartup(tile.jmuxer);
         try { tile.jmuxer.destroy(); } catch (error) {}
         tile.jmuxer = null;
       }
@@ -550,7 +550,7 @@
           onReady: function () {
             if (tile.jmuxer !== player) return;
             try {
-              if (RawV2.flushStartup && !RawV2.flushStartup(player, tile.video)) requestKeyframe(tile);
+              if (!RawV2.flushStartup(player, tile.video)) requestKeyframe(tile);
             } catch (error) {
               destroyPlayer(tile);
               tile.keyframeSeen = false;
@@ -594,12 +594,8 @@
     function acceptPacket(tile, packet) {
       var sequence = Number(packet.sequence) >>> 0;
       var configGeneration = Number(packet.configGeneration) >>> 0;
-      var newer = RawV2 ? RawV2.sequenceIsNewer : function (next, current) {
-        var distance = (Number(next) - Number(current)) >>> 0;
-        return distance !== 0 && distance < 0x80000000;
-      };
-      if (tile.sequenceSeen && !newer(sequence, tile.sequence)) return false;
-      if (tile.configGenerationSeen && configGeneration !== tile.configGeneration && !newer(configGeneration, tile.configGeneration)) return false;
+      if (tile.sequenceSeen && !RawV2.sequenceIsNewer(sequence, tile.sequence)) return false;
+      if (tile.configGenerationSeen && configGeneration !== tile.configGeneration && !RawV2.sequenceIsNewer(configGeneration, tile.configGeneration)) return false;
       var generationChanged = tile.configGenerationSeen && configGeneration !== tile.configGeneration;
       tile.sequence = sequence;
       tile.sequenceSeen = true;
@@ -661,7 +657,6 @@
         try { tile.jmuxer.feed({ video: bytes, duration: 0 }); } catch (error) {}
         return;
       }
-      if (!RawV2) return;
       var packet;
       try { packet = RawV2.parse(bytes); } catch (error) { return; }
       if (!acceptPacket(tile, packet)) return;
