@@ -200,7 +200,11 @@ describe('Viewer lifecycle and input', () => {
     viewer.text('中文');
     const textPacket = socket.sent.filter((entry): entry is ArrayBuffer => entry instanceof ArrayBuffer).at(-1)!;
     expect(new DataView(textPacket).getUint8(0)).toBe(9);
+    viewer.text('a'.repeat(4095)+'中');
+    const chunks=socket.sent.filter((entry): entry is ArrayBuffer => entry instanceof ArrayBuffer).slice(-2);
+    expect(chunks.map(entry=>entry.byteLength)).toEqual([4100,17]);
     viewer.release();
+    expect(document.querySelector('textarea')).toBeNull();
     expect(control).toHaveBeenLastCalledWith(false, undefined);
     expect(socket.sent).toContain(JSON.stringify({ type: 'release_control' }));
   });
@@ -242,6 +246,10 @@ describe('Viewer lifecycle and input', () => {
     const targetData = sockets[0].sent.find(value => value instanceof ArrayBuffer) as ArrayBuffer;
     expect(new DataView(targetData).getInt32(10)).toBe(359);
     expect(new DataView(targetData).getInt32(14)).toBe(639);
+    const count=sockets[0].sent.length;
+    setTargets(()=>[target.viewer]);
+    source.viewer.key(3);
+    expect(sockets[0].sent).toHaveLength(count);
     source.viewer.destroy(); target.viewer.destroy();
   });
 });

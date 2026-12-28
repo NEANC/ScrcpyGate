@@ -1,5 +1,6 @@
 import { isNewerSequence, parseRawPacket, RawStartupQueue, type JMuxerPlayer } from './raw-v2';
 import { request, wsUrl } from '../api';
+import { attachKeyboard } from './keyboard';
 import JMuxer from 'jmuxer';
 import { openReceiver } from './rtc';
 
@@ -24,6 +25,7 @@ export interface Viewer {
   setRotation(degrees: number): void;
   key(code: number): void;
   text(value: string): void;
+  keyboard?():void;
   readonly owned: boolean;
   readonly protocol: string;
 }
@@ -64,6 +66,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   let viewerId = '';
   let pending: Promise<boolean> | null = null;
   let finish: ((ok: boolean) => void) | undefined;
+  let keyboard:ReturnType<typeof attachKeyboard>|undefined;
   let clearing = false;
   const pointers = new Map<number, { x: number; y: number }>();
   let rightButton = false;
@@ -196,6 +199,8 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     }
     if (!value && !clearing) {
       clearing = true;
+      keyboard?.cleanup();
+      keyboard=undefined;
       for (const [id, point] of pointers) sendTouch(1, point.x, point.y, id);
       if (rightButton) sendScreen(1);
       clearing = false;
@@ -212,6 +217,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       rightButton = false;
       removeInput();
     } else {
+      keyboard=attachKeyboard(video,viewer);
       installInput();
       controlHeartbeat = window.setInterval(() => sendToSocket(controlSocket, JSON.stringify({ type: 'control_keepalive' })), 30_000);
     }
@@ -545,7 +551,9 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       const sent = sendToSocket(controlSocket, data);
       if (!sent && !clearing) release();
       if (sent) {
-        for (const target of synchronizedTargets()) {
+        const targets=synchronizedTargets();
+        if(!targets.includes(viewer)) return true;
+        for (const target of targets) {
           if (target !== viewer && target.owned) {
             const packet = data.byteLength === 32 && new DataView(data).getUint8(0) === 2 ? remapTouch(data, target) : data;
             sendToSocket(viewerControlSockets.get(target) || null, packet);
@@ -560,9 +568,11 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       const view = new DataView(packet);
       view.setUint8(0, 0); view.setInt32(2, code); view.setUint32(6, 0); view.setUint32(10, 0);
       viewer.send(packet);
-      view.setUint8(1, 1);
-      viewer.send(packet);
+      const up=packet.slice(0);
+      new DataView(up).setUint8(1,1);
+      viewer.send(up);
     },
+    keyboard() {keyboard?.open()},
     text(value) {
       if (!owned || !value) return;
       const encoder = new TextEncoder();
