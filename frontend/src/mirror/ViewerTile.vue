@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import {
   ArrowLeft,
   Bot,
@@ -47,8 +47,9 @@ const emit = defineEmits<{
   toggleAuto: [];
   ratio: [value: number];
 }>();
-const video = ref<HTMLVideoElement>(),
-  tile = ref<HTMLElement>(),
+const screens: Record<string, HTMLVideoElement | null> = {};
+const rtcMounted = ref(false);
+const tile = ref<HTMLElement>(),
   viewer = shallowRef<Viewer>();
 const state = ref<ViewerState>('idle'),
   owned = ref(false),
@@ -60,6 +61,7 @@ const fullscreen = ref(false),
   textOpen = ref(false),
   textValue = ref('');
 const stats = ref<Record<string, unknown>>({});
+const activeScreen = computed(() => rtcMounted.value && stats.value.protocol === 'webrtc' ? 'rtc' : 'ws');
 const playing = computed(() => state.value === 'playing');
 const live = computed(() => playing.value || state.value === 'starting' || state.value === 'retrying');
 const allowed = computed(() => canControlDevice(props.device) && (!props.grid || props.controlMode));
@@ -166,14 +168,14 @@ async function acquire() {
 function rotate(degrees: number) {
   rotation.value = degrees % 360;
   viewer.value?.setRotation(rotation.value);
-  const v = video.value;
+  const v = screens[activeScreen.value];
   if (v?.videoHeight && v.videoWidth)
     emit('ratio', Math.abs(rotation.value) % 180 ? v.videoHeight / v.videoWidth : v.videoWidth / v.videoHeight);
 }
 
 // Automatic portrait orientation only turns landscape frames.
 function orient() {
-  const v = video.value;
+  const v = screens[activeScreen.value];
   rotate(props.portrait && v && v.videoWidth > v.videoHeight ? 90 : 0);
 }
 
@@ -200,7 +202,7 @@ async function syncFullscreen() {
 
 // Fall back to downloading the frame when clipboard writes are unavailable on HTTP.
 async function screenshot() {
-  const v = video.value;
+  const v = screens[activeScreen.value];
   if (!v?.videoWidth) return;
   const canvas = document.createElement('canvas');
   canvas.width = v.videoWidth;
@@ -283,12 +285,21 @@ function closeText(send = false) {
   textOpen.value = false;
 }
 
-watch(() => props.portrait, orient);
+// Keep the decoder mounted after its first frame. A static Android screen may never send another.
+async function mountRtc(mount: boolean) {
+  rtcMounted.value = mount;
+  if (!mount) return;
+  await nextTick();
+  return screens.rtc ?? undefined;
+}
+
+watch([() => props.portrait, activeScreen], orient);
 watch(allowed, (ok) => {
   if (!ok) viewer.value?.release();
 });
 onMounted(() => {
-  viewer.value = createViewer(video.value!, {
+  viewer.value = createViewer(screens.ws!, {
+    mountRtc,
     deviceId: props.device.id,
     grid: props.grid,
     fps: props.grid ? props.fps : undefined,
@@ -326,15 +337,18 @@ onBeforeUnmount(() => {
     </header>
     <div class="screen" @pointerdown="menu = ''">
       <video
-        ref="video"
+        v-for="kind in rtcMounted ? ['rtc', 'ws'] : ['ws']"
+        :key="kind"
+        :ref="node => { screens[kind] = node as HTMLVideoElement | null }"
         autoplay
         muted
         playsinline
-        tabindex="0"
-        :aria-label="t('设备画面', 'Device screen') + ' ' + device.name"
-        :class="{ turned: rotation % 180 !== 0 }"
+        :tabindex="kind === activeScreen ? 0 : -1"
+        :aria-hidden="kind !== activeScreen"
+        :aria-label="kind === activeScreen ? t('设备画面', 'Device screen') + ' ' + device.name : undefined"
+        :class="{ turned: rotation % 180 !== 0, 'pointer-events-none opacity-0': kind !== activeScreen }"
         :style="{ transform: 'rotate(' + rotation + 'deg)' }"
-        @resize="orient"
+        @resize="kind === activeScreen && orient()"
       />
       <div v-if="!playing" class="overlay">
         <LoaderCircle v-if="live" class="spin" />

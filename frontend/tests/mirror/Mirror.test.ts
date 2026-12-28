@@ -122,6 +122,28 @@ describe('mirror workbench', () => {
     page.unmount();
   });
 
+  it('exposes only the decoded player to keyboard and pointer input across RTC and WS switches', async () => {
+    const page = mountWorkbench();
+    await flushPromises();
+    const options = state.opts.get('a')!;
+    const ws = page.get('video[aria-label]').element;
+    const rtc = await options.mountRtc!(true);
+    expect(rtc).toBeInstanceOf(HTMLVideoElement);
+    expect(page.get('video[aria-label]').element).toBe(ws);
+    expect(rtc?.tabIndex).toBe(-1);
+    options.onStats?.({ protocol: 'webrtc' });
+    await flushPromises();
+    expect(page.findAll('video[aria-label]')).toHaveLength(1);
+    expect(page.get('video[aria-label]').element).toBe(rtc);
+    expect(rtc?.tabIndex).toBe(0);
+    expect(ws.classList.contains('pointer-events-none')).toBe(true);
+    await options.mountRtc!(false);
+    await flushPromises();
+    expect(page.findAll('video')).toHaveLength(1);
+    expect(page.get('video[aria-label]').element).toBe(ws);
+    page.unmount();
+  });
+
   it('shows active transport measurements, deep links and visibility choices', async () => {
     state.toggles = { keyboard: false };
     history.replaceState(null, '', '/mirror?device=b');
