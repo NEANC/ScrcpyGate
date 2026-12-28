@@ -474,11 +474,6 @@
      .notify-line { display:flex; align-items:center; gap:6px; min-width:0; }
      .notify-text { min-width:0; flex:1 1 auto; font-size:12px; line-height:1.45; color:var(--c-text); overflow:hidden; display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; }
      .notify-item.unread .notify-text { font-weight:600; color:var(--c-text-strong); }
-     .notify-status { flex:0 0 auto; display:inline-flex; align-items:center; min-height:18px; padding:0 6px; border-radius:999px; font-size:10px; line-height:1.2; font-weight:600; white-space:nowrap; }
-     .notify-status.success { color:#18794e; background:rgba(52,199,89,.14); }
-     .notify-status.fail { color:#b42318; background:rgba(239,83,80,.14); }
-     .notify-status.denied { color:#9a6700; background:rgba(255,159,10,.16); }
-     .notify-status.pending, .notify-status.unknown { color:var(--c-text-sub); background:var(--c-surface-soft); }
      .notify-detail { display:-webkit-box; margin-top:2px; color:var(--c-text-sub); font-size:11px; line-height:1.35; overflow:hidden; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
      .notify-time { display:block; margin-top:3px; font-size:10px; color:var(--c-text-faint); }
     .notify-empty { display:flex; flex-direction:column; align-items:center; gap:6px; padding:26px 14px; text-align:center; }

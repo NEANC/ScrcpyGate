@@ -16,6 +16,14 @@
       "path": "/api/account/password-reminder/dismiss",
       "method": "POST"
     },
+    "notifications.list": {
+      "path": "/api/notifications",
+      "method": "GET"
+    },
+    "notifications.markRead": {
+      "path": "/api/notifications/read",
+      "method": "POST"
+    },
     "login.sessions": {
       "path": "/api/admin/login-sessions",
       "method": "GET"

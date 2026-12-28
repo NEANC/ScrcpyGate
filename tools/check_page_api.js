@@ -178,6 +178,43 @@ test('audit labels follow the locale and the strongest event signal', () => {
   assert.equal(event.outcome,'success');
 });
 
+// Go returns structured notices. Switching languages should not need a second inbox request.
+test('the mirror inbox localizes live notices and sends numeric read IDs without V2', async () => {
+  const calls = [];
+  let lang = 'zh-CN', translate, click, markAll;
+  const list = {querySelectorAll:() => [{
+    addEventListener:(_, handler) => { click = handler; },
+    getAttribute:name => name === 'data-notify-id' ? '42' : ''
+  }]};
+  const all = {addEventListener:(_, handler) => { markAll = handler; }};
+  const document = {addEventListener() {}, getElementById:id => ({'notify-list':list,'notify-mark-all':all})[id]};
+  const window = {ScrcpyGateConfig:{endpoints},ScrcpyGateI18n:{getLang:() => lang, on:fn => { translate = fn; }}};
+  for (const name of ['api','session','mirror-notifications','audit-mapping']) {
+    vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/'+name+'.js'),'utf8'),{window, document});
+  }
+  window.ScrcpyGateApi.request = async (path, options) => {
+    calls.push([path, options.method, JSON.stringify(options.body)]);
+    if (options.method === 'POST') return {unread:options.body.all ? 0 : 1};
+    return {unread:2, items:[{id:42, kind:'alas_guard_failed', data:{config:'A<B'}, severity:'warning'}]};
+  };
+  await window.ScrcpyGateMirrorNotifications.create().load();
+  assert.match(list.innerHTML,/无法恢复 ALAS 实例 A&lt;B/);
+  lang = 'en-US';
+  translate();
+  assert.match(list.innerHTML,/Could not recover ALAS instance A&lt;B/);
+  click();
+  await new Promise(setImmediate);
+  assert.equal(all.disabled,false);
+  markAll();
+  await new Promise(setImmediate);
+  assert.equal(all.disabled,true);
+  assert.deepEqual(calls, [
+    ['/api/notifications','GET',undefined],
+    ['/api/notifications/read','POST','{"ids":[42]}'],
+    ['/api/notifications/read','POST','{"all":true}']
+  ]);
+});
+
 // Log exports must preserve CSV quoting and treat user-controlled formulas as text.
 test('access, runtime and audit CSV share escaping without the V2 adapter', () => {
   const csv = client().toCsv(['account','path'], [{account:'  =1+1',path:'/a,"b"'}]);

@@ -978,7 +978,7 @@
     '和': 'and', '台': 'units', '位': 'digits', '共': '',
     '已': '', '路': '', '项': '', // 「个 / 条 / 次 / 秒」等单字词条见 EXACT_EN（只整段匹配）
     // 属性专用
-    '页面导航': 'Page navigation', '切换主题': 'Toggle theme', '通知': 'Notifications', '通知中心': 'Notification center', '全部已读': 'Mark all as read', '暂无通知': 'No notifications', '新的通知将在出现时显示': 'New notifications will appear here', '通知接口未配置': 'Notification service is not configured', '连接数据服务后将显示通知': 'Connect the data service to show notifications', '系统事件': 'System event', '未知': 'Unknown', '主导航': 'Main navigation',
+    '页面导航': 'Page navigation', '切换主题': 'Toggle theme', '通知': 'Notifications', '通知中心': 'Notification center', '全部已读': 'Mark all as read', '暂无通知': 'No notifications', '新的通知将在出现时显示': 'New notifications will appear here', '系统事件': 'System event', '未知': 'Unknown', '主导航': 'Main navigation',
     '收起侧边栏': 'Collapse sidebar', '展开侧边栏': 'Expand sidebar', '工作区导航': 'Workspace navigation',
     '账户菜单': 'Account menu', '管理导航': 'Admin navigation', '设备管理面板': 'Device panel',
     '资源导航': 'Resources navigation', '系统导航': 'System navigation', '面包屑': 'Breadcrumb',

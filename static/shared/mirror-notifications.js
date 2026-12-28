@@ -3,20 +3,108 @@
 (function (global) {
   'use strict';
 
+  var NOTIFICATION_TITLES = {
+    account_expiring: ['账户即将到期', 'Account expiring soon'],
+    account_expired: ['账户已到期', 'Account expired'],
+    alas_guard_failed: ['ALAS 实例恢复失败', 'ALAS instance recovery failed'],
+    login_environment_changed: ['登录环境发生变化', 'Sign-in environment changed'],
+    account_updated: ['账户信息已更新', 'Account updated'],
+    permission_changed: ['权限已变更', 'Permissions changed'],
+    session_disconnected: ['投屏会话已断开', 'Casting session ended'],
+    device_unavailable: ['设备已不可用', 'Device unavailable']
+  };
+  var ACCOUNT_FIELD_LABELS = {
+    created: ['新建', 'created'],
+    enabled: ['启用状态', 'enabled'],
+    role: ['角色', 'role'],
+    expires_at: ['到期时间', 'expiry'],
+    password: ['密码', 'password']
+  };
+
+  // Use the current language on each render without reading the inbox again.
+  function notificationMessage(kind, data, en) {
+    var days = Number(data.days);
+    var expires = Number(data.expires_at) > 0 ? global.ScrcpyGateSession.dateStr(data.expires_at) : '';
+    var device = String(data.device || '').trim();
+    var actor = String(data.actor || '').trim();
+    if (kind === 'alas_guard_failed') {
+      var config = String(data.config || '').trim();
+      return (en ? 'Could not recover ALAS instance' : '无法恢复 ALAS 实例') + (config ? ' ' + config : '');
+    }
+    if (kind === 'account_expiring') {
+      if (en) {
+        return (expires ? 'Expires on ' + expires : 'Expiring soon')
+          + (isFinite(days) && days > 0 ? ' · ' + days + ' days left' : '')
+          + ' — ask an administrator to renew';
+      }
+      return (expires ? '将于 ' + expires + ' 到期' : '即将到期')
+        + (isFinite(days) && days > 0 ? '，还剩 ' + days + ' 天' : '')
+        + '，请联系管理员续期';
+    }
+    if (kind === 'account_expired') {
+      if (en) {
+        return (expires ? 'Expired on ' + expires : 'Expired') + ' — device and ALAS access has stopped';
+      }
+      return (expires ? '已于 ' + expires + ' 到期' : '已到期') + '，设备投屏与 ALAS 权限已失效';
+    }
+    if (kind === 'login_environment_changed') {
+      var change = data.device ? (en ? 'Different browser' : '浏览器标识发生变化') : (en ? 'Different IP address' : '登录 IP 发生变化');
+      return change + (en ? '. If unexpected, change your password and sign out other devices.' : '。如非本人操作，请修改密码并退出其他设备。');
+    }
+    if (kind === 'account_updated') {
+      var changed = (data.changed || []).map(function (key) {
+        var labels = ACCOUNT_FIELD_LABELS[key];
+        return labels ? labels[en ? 1 : 0] : String(key || '');
+      }).filter(Boolean);
+      var list = changed.join(en ? ', ' : '、');
+      if (en) {
+        return 'An administrator' + (actor ? ' ' + actor : '') + ' updated your account'
+          + (list ? ' (' + list + ')' : '');
+      }
+      return '管理员' + (actor ? ' ' + actor + ' ' : '') + '更新了你的账户' + (list ? '（' + list + '）' : '');
+    }
+    if (kind === 'permission_changed') {
+      var scope = String(data.scope || '').toLowerCase();
+      var detail = String(data.detail || '').trim();
+      if (en) {
+        var what = scope === 'alas' ? 'ALAS config' : (scope === 'device' ? 'Device' : 'Permission');
+        return what + ' access ' + (data.revoked ? 'was revoked' : 'was updated')
+          + (detail ? ': ' + detail : '')
+          + (actor ? ' (by ' + actor + ')' : '');
+      }
+      var label = scope === 'alas' ? 'ALAS 配置' : (scope === 'device' ? '设备' : '权限');
+      return label + '权限' + (data.revoked ? '已被收回' : '已更新')
+        + (detail ? '：' + detail : '')
+        + (actor ? '（管理员 ' + actor + '）' : '');
+    }
+    if (kind === 'session_disconnected') {
+      if (en) {
+        return 'An administrator' + (actor ? ' ' + actor : '') + ' ended '
+          + (device ? 'the "' + device + '"' : 'your') + ' casting session';
+      }
+      return '管理员' + (actor ? ' ' + actor + ' ' : '') + '结束了'
+        + (device ? '「' + device + '」' : '你的') + '投屏会话';
+    }
+    if (kind === 'device_unavailable') {
+      if (en) return (device ? 'Device "' + device + '"' : 'A device you used') + ' was disabled or removed';
+      return (device ? '设备「' + device + '」' : '你使用的设备') + '已被停用或删除';
+    }
+    return '';
+  }
+
+  // Keep inbox data and read state local to the workbench.
   function create(options) {
     options = options || {};
     var tr = options.tr || function (value) { return String(value == null ? '' : value); };
-    var escHtml = options.escHtml || function (value) {
+    // Both the title and notification details are inserted into HTML.
+    function escHtml(value) {
       return String(value == null ? '' : value).replace(/[&<>"']/g, function (character) {
         return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character];
       });
-    };
-    var api = options.api || global.ScrcpyGateApi || null;
+    }
+    const api = global.ScrcpyGateApi;
     const display = global.ScrcpyGateDashboard;
     var closeFixedPops = options.closeFixedPops || function () {};
-    var refreshIcons = options.refreshIcons || function () {
-      if (global.lucide && typeof global.lucide.createIcons === 'function') global.lucide.createIcons();
-    };
     var notifyBtn = document.getElementById('notify-btn');
     var notifyPop = document.getElementById('notify-pop');
     var notifyList = document.getElementById('notify-list');
@@ -34,7 +122,7 @@
     }
 
     function icon(type) {
-      if (type === 'warn') return '<span class="notify-ic warn"><i data-lucide="triangle-alert"></i></span>';
+      if (type === 'warn' || type === 'warning') return '<span class="notify-ic warn"><i data-lucide="triangle-alert"></i></span>';
       if (type === 'danger' || type === 'error') return '<span class="notify-ic danger"><i data-lucide="circle-alert"></i></span>';
       return '<span class="notify-ic info"><i data-lucide="info"></i></span>';
     }
@@ -47,35 +135,22 @@
       return '<time class="notify-time"' + datetime + ' title="' + escHtml(full) + '">' + escHtml(relative || '—') + '</time>';
     }
 
-    function result(item) {
-      /* 收件箱条目（带 kind）用图标表达语气，不再叠一个「成功/拒绝」状态胶囊：
-         对「即将到期」这类提醒来说那个词毫无意义。 */
-      if (item && item.kind) return '';
-      var label = display.resultLabel(item);
-      var tone = display.resultClass(item);
-      return '<span class="notify-status ' + escHtml(tone) + '">' + escHtml(label || tr('未知')) + '</span>';
-    }
-
+    // The icon indicates severity and the message describes the event.
     function render() {
       if (!notifyList) return;
       if (!notifications.length) {
         notifyList.innerHTML = '<div class="notify-empty"><i data-lucide="bell-off"></i><span>' + escHtml(tr('暂无通知')) + '</span><small>' + escHtml(tr('新的通知将在出现时显示')) + '</small></div>';
       } else {
+        const en = display.isEnglish();
         notifyList.innerHTML = notifications.map(function (item) {
-          var title = String(item.title || item.message || '').trim();
-          var details = [];
-          var message = String(item.message || '').trim();
-          if (message && message !== title) details.push(message);
-          var target = String(item.deviceName || '').trim();
-          if (target) details.push(tr('设备') + ' ' + target);
-          var actor = String(item.operatorLabel || '').trim();
-          if (actor && actor !== '系统' && actor !== 'System') details.push(tr('操作者') + ' ' + actor);
-          var detail = details.join(' · ');
+          const titles = NOTIFICATION_TITLES[item.kind] || ['通知', 'Notice'];
+          const title = titles[en ? 1 : 0];
+          const detail = notificationMessage(item.kind, item.data || {}, en);
           var href = String(item.href || '').trim();
           return '<button class="notify-item' + (item.read !== true ? ' unread' : '') + '" type="button" data-notify-id="' + escHtml(item.id) + '"'
             + (href ? ' data-notify-href="' + escHtml(href) + '"' : '') + '>' +
-            icon(item.type) + '<span class="notify-copy"><span class="notify-line"><span class="notify-text">' + escHtml(title) + '</span>' +
-            result(item) + '</span>' + (detail ? '<span class="notify-detail">' + escHtml(detail) + '</span>' : '') + time(item.createdAt || item.time || '') + '</span></button>';
+            icon(item.severity) + '<span class="notify-copy"><span class="notify-line"><span class="notify-text">' + escHtml(title) + '</span></span>' +
+            (detail ? '<span class="notify-detail">' + escHtml(detail) + '</span>' : '') + time(item.created_at) + '</span></button>';
         }).join('');
         notifyList.querySelectorAll('[data-notify-id]').forEach(function (item) {
           item.addEventListener('click', function () {
@@ -93,89 +168,32 @@
         notifyBtn.setAttribute('aria-label', label);
         notifyBtn.setAttribute('title', label);
       }
-      refreshIcons();
+      if (global.lucide) global.lucide.createIcons();
     }
 
-    function apply(payload) {
-      var list = api && typeof api.list === 'function' ? api.list(payload) : [];
-      unreadFromServer = payload && typeof payload === 'object' && payload.unread != null
-        ? Number(payload.unread)
-        : null;
-      notifications = list.map(function (raw) {
-        var item = raw || {};
-        var severity = String(item.severity || item.level || '').trim().toLowerCase();
-        var resultValue = display.displayResult(item);
-        var alert = display.isAlertRecord(item);
-        var rawTitle = String(item.title || item.message || '').trim();
-        var readableTitle = display.readableText(rawTitle);
-        var action = item.action || item.action_code || item.event || item.event_name || item.actionLabel || item.action_label || rawTitle;
-        var mapped = Object.assign({}, item, { isAlert: alert, action: action, result: resultValue, severity: severity });
-        var reasonLabel = item.reasonLabel || item.reason_label || display.reasonLabel(mapped);
-        /* 收件箱条目（带 kind）的标题/正文由适配层按 kind 生成；
-           审计标题映射是给日志记录用的，不能把它覆盖成「系统事件」。 */
-        var isInboxItem = !!item.kind;
-        var title;
-        var message;
-        if (isInboxItem) {
-          title = String(item.title || '').trim() || rawTitle;
-          message = String(item.message || '').trim() || title;
-        } else {
-          title = display.title(mapped);
-          if (!title || title === '系统操作' || title === 'System action') title = readableTitle || rawTitle;
-          title = String(title || tr('系统事件')).replace(/(?:成功|通过|失败|错误|拒绝|阻止|超时)$/, '').replace(/\s+(?:successfully|success|failed|failure|error|denied|blocked|timed\s+out)$/i, '').trim() || tr('系统事件');
-          message = display.readableText(item.message) || reasonLabel || title;
-        }
-        return {
-          id: item.id,
-          kind: item.kind || '',
-          title: title,
-          message: message,
-          href: String(item.href || ''),
-          reasonLabel: reasonLabel,
-          actionLabel: title,
-          severity: severity,
-          result: resultValue,
-          alertType: item.alertType || item.alert_type || '',
-          target: item.target || item.targetId || item.target_id || '',
-          targetType: item.targetType || item.target_type || '',
-          deviceName: item.deviceName || item.device_name || '',
-          operatorLabel: display.readableActor(item),
-          type: item.type || (severity === 'error' || severity === 'critical' || ['fail', 'failure', 'error', 'denied', 'blocked', 'timeout'].indexOf(resultValue) >= 0 ? 'error' : (alert ? 'warn' : 'info')),
-          createdAt: item.createdAt || item.time,
-          read: item.read === true || item.read === '1'
-        };
-      });
-      loaded = true;
-      render();
-    }
-
-    function load() {
-      if (!api || typeof api.isConfigured !== 'function' || !api.isConfigured('notifications.list')) {
+    // The server's unread count includes notifications outside the current page.
+    async function load() {
+      try {
+        const payload = await api.configured('notifications.list', {query:{limit:20}, timeout:20000});
+        notifications = payload.items;
+        unreadFromServer = payload.unread;
+        loaded = true;
+      } catch (error) {
         notifications = [];
         loaded = false;
-        render();
-        if (notifyList) notifyList.innerHTML = '<div class="notify-empty"><i data-lucide="bell-off"></i><span>' + escHtml(tr('通知接口未配置')) + '</span><small>' + escHtml(tr('连接数据服务后将显示通知')) + '</small></div>';
-        if (notifyDot) notifyDot.hidden = true;
-        if (notifyMarkAll) notifyMarkAll.disabled = true;
-        refreshIcons();
-        return Promise.resolve(null);
+        unreadFromServer = null;
       }
-      return api.configured('notifications.list', { query: { limit: 20 } }).then(function (payload) {
-        apply(payload);
-        return payload;
-      }).catch(function () {
-        notifications = [];
-        render();
-        return null;
-      });
+      render();
     }
 
+    // Match the DOM string to the original numeric ID expected by Go.
     function markRead(id) {
-      var target = notifications.filter(function (item) { return item.id === id; })[0];
-      if (target) target.read = true;
+      const target = notifications.find(item => String(item.id) === id);
+      if (!target) return;
+      target.read = true;
       unreadFromServer = null;
       render();
-      return postRead({ ids: [id] });
+      return postRead({ids:[target.id]});
     }
 
     function markAllRead() {
@@ -186,10 +204,7 @@
     }
 
     function postRead(body) {
-      if (!api || typeof api.isConfigured !== 'function' || !api.isConfigured('notifications.markRead')) {
-        return Promise.resolve(null);
-      }
-      return api.configured('notifications.markRead', { method: 'POST', body: body }).then(function (result) {
+      return api.configured('notifications.markRead', {body, timeout:20000}).then(function (result) {
         // 服务端返回的未读数才是权威值：别让本地乐观更新和它长期不一致。
         if (result && result.unread != null) {
           unreadFromServer = Number(result.unread);
@@ -224,16 +239,7 @@
       });
     }
 
-    return Object.freeze({
-      load: load,
-      refresh: load,
-      apply: apply,
-      render: render,
-      markRead: markRead,
-      markAllRead: markAllRead,
-      unreadCount: unreadCount,
-      records: function () { return notifications.slice(); }
-    });
+    return {load};
   }
 
   global.ScrcpyGateMirrorNotifications = Object.freeze({ create: create });

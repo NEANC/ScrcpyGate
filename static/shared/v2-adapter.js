@@ -166,7 +166,7 @@
   }
   /* ---------------- 基础工具 ---------------- */
 
-  const {pad2, timestampDate, fmtTs, dateStr} = window.ScrcpyGateSession;
+  const {timestampDate, fmtTs, dateStr} = window.ScrcpyGateSession;
   function toEpoch(value) {
     if (value === null || value === undefined || value === '') return null;
     if (typeof value === 'number' || /^[+-]?\d+(?:\.\d+)?$/.test(String(value).trim())) {
@@ -1208,168 +1208,6 @@
     });
   }
 
-  /* 工作台通知中心：读当前用户的收件箱（/api/notifications），
-     服务端只存 kind + data，文案在这里按语言生成。 */
-  var NOTIFICATION_TITLES = {
-    account_expiring: ['账户即将到期', 'Account expiring soon'],
-    account_expired: ['账户已到期', 'Account expired'],
-    alas_guard_failed: ['ALAS 实例恢复失败', 'ALAS instance recovery failed'],
-    login_environment_changed: ['登录环境发生变化', 'Sign-in environment changed'],
-    account_updated: ['账户信息已更新', 'Account updated'],
-    permission_changed: ['权限已变更', 'Permissions changed'],
-    session_disconnected: ['投屏会话已断开', 'Casting session ended'],
-    device_unavailable: ['设备已不可用', 'Device unavailable']
-  };
-  var NOTIFICATION_SEVERITY_TONE = {
-    error: 'error',
-    warning: 'warn',
-    warn: 'warn',
-    success: 'success',
-    info: 'info'
-  };
-  var ACCOUNT_FIELD_LABELS = {
-    created: ['新建', 'created'],
-    enabled: ['启用状态', 'enabled'],
-    role: ['角色', 'role'],
-    expires_at: ['到期时间', 'expiry'],
-    password: ['密码', 'password']
-  };
-
-  function notificationDate(epochSeconds) {
-    var numeric = Number(epochSeconds);
-    if (!isFinite(numeric) || numeric <= 0) return '';
-    var date = new Date(numeric * 1000);
-    if (isNaN(date.getTime())) return '';
-    return date.getFullYear() + '-' + pad2(date.getMonth() + 1) + '-' + pad2(date.getDate());
-  }
-
-  function notificationMessage(kind, data) {
-    data = data || {};
-    var en = window.ScrcpyGateDashboard.isEnglish();
-    var days = Number(data.days);
-    var expires = notificationDate(data.expires_at);
-    var device = String(data.device || '').trim();
-    var actor = String(data.actor || '').trim();
-    if (kind === 'alas_guard_failed') {
-      var config = String(data.config || '').trim();
-      return (en ? 'Could not recover ALAS instance' : '无法恢复 ALAS 实例') + (config ? ' ' + config : '');
-    }
-    if (kind === 'account_expiring') {
-      if (en) {
-        return (expires ? 'Expires on ' + expires : 'Expiring soon')
-          + (isFinite(days) && days > 0 ? ' · ' + days + ' days left' : '')
-          + ' — ask an administrator to renew';
-      }
-      return (expires ? '将于 ' + expires + ' 到期' : '即将到期')
-        + (isFinite(days) && days > 0 ? '，还剩 ' + days + ' 天' : '')
-        + '，请联系管理员续期';
-    }
-    if (kind === 'account_expired') {
-      if (en) {
-        return (expires ? 'Expired on ' + expires : 'Expired') + ' — device and ALAS access has stopped';
-      }
-      return (expires ? '已于 ' + expires + ' 到期' : '已到期') + '，设备投屏与 ALAS 权限已失效';
-    }
-    if (kind === 'login_environment_changed') {
-      var change = data.device ? (en ? 'Different browser' : '浏览器标识发生变化') : (en ? 'Different IP address' : '登录 IP 发生变化');
-      return change + (en ? '. If unexpected, change your password and sign out other devices.' : '。如非本人操作，请修改密码并退出其他设备。');
-    }
-    if (kind === 'account_updated') {
-      var changed = (data.changed || []).map(function (key) {
-        var labels = ACCOUNT_FIELD_LABELS[key];
-        return labels ? labels[en ? 1 : 0] : String(key || '');
-      }).filter(Boolean);
-      var list = changed.join(en ? ', ' : '、');
-      if (en) {
-        return 'An administrator' + (actor ? ' ' + actor : '') + ' updated your account'
-          + (list ? ' (' + list + ')' : '');
-      }
-      return '管理员' + (actor ? ' ' + actor + ' ' : '') + '更新了你的账户' + (list ? '（' + list + '）' : '');
-    }
-    if (kind === 'permission_changed') {
-      var scope = String(data.scope || '').toLowerCase();
-      var detail = String(data.detail || '').trim();
-      if (en) {
-        var what = scope === 'alas' ? 'ALAS config' : (scope === 'device' ? 'Device' : 'Permission');
-        return what + ' access ' + (data.revoked ? 'was revoked' : 'was updated')
-          + (detail ? ': ' + detail : '')
-          + (actor ? ' (by ' + actor + ')' : '');
-      }
-      var label = scope === 'alas' ? 'ALAS 配置' : (scope === 'device' ? '设备' : '权限');
-      return label + '权限' + (data.revoked ? '已被收回' : '已更新')
-        + (detail ? '：' + detail : '')
-        + (actor ? '（管理员 ' + actor + '）' : '');
-    }
-    if (kind === 'session_disconnected') {
-      if (en) {
-        return 'An administrator' + (actor ? ' ' + actor : '') + ' ended '
-          + (device ? 'the "' + device + '"' : 'your') + ' casting session';
-      }
-      return '管理员' + (actor ? ' ' + actor + ' ' : '') + '结束了'
-        + (device ? '「' + device + '」' : '你的') + '投屏会话';
-    }
-    if (kind === 'device_unavailable') {
-      if (en) return (device ? 'Device "' + device + '"' : 'A device you used') + ' was disabled or removed';
-      return (device ? '设备「' + device + '」' : '你使用的设备') + '已被停用或删除';
-    }
-    return '';
-  }
-
-  function adaptNotification(item) {
-    var raw = item && typeof item === 'object' ? item : {};
-    var kind = String(raw.kind || '').trim();
-    var data = raw.data && typeof raw.data === 'object' ? raw.data : {};
-    var titlePair = NOTIFICATION_TITLES[kind] || ['通知', 'Notice'];
-    var title = titlePair[window.ScrcpyGateDashboard.isEnglish() ? 1 : 0];
-    var message = notificationMessage(kind, data);
-    var severity = String(raw.severity || 'info').toLowerCase();
-    return {
-      id: String(raw.id == null ? '' : raw.id),
-      kind: kind,
-      title: title,
-      message: message,
-      href: String(raw.href || ''),
-      severity: severity,
-      result: severity === 'error' ? 'failure' : (severity === 'warning' ? 'denied' : 'success'),
-      type: NOTIFICATION_SEVERITY_TONE[severity] || 'info',
-      createdAt: Number(raw.created_at) || 0,
-      time: Number(raw.created_at) || 0,
-      read: raw.read === true
-    };
-  }
-
-  function handlerNotificationsList(opts) {
-    var query = (opts && opts.query) || {};
-    var serverQuery = {};
-    var limit = Number(query.limit);
-    if (isFinite(limit) && limit > 0) serverQuery.limit = Math.min(100, Math.round(limit));
-    return apiGet('/api/notifications', serverQuery).then(function (payload) {
-      payload = payload && typeof payload === 'object' ? payload : {};
-      var source = Array.isArray(payload.items) ? payload.items : [];
-      var items = source.map(adaptNotification).filter(function (item) { return !!item.id; });
-      return {
-        items: items,
-        notifications: items,
-        total: Number(payload.total != null ? payload.total : items.length),
-        unread: Number(payload.unread != null ? payload.unread : items.filter(function (item) { return !item.read; }).length)
-      };
-    });
-  }
-
-  function handlerNotificationsMarkRead(opts) {
-    var body = (opts && opts.body) || {};
-    var request = {};
-    if (body.all === true || body.mark_all === true) request.all = true;
-    else if (Array.isArray(body.ids)) request.ids = body.ids.map(Number).filter(function (value) { return isFinite(value); });
-    if (!request.all && !(request.ids && request.ids.length)) {
-      return Promise.resolve({ ok: true, marked: 0 });
-    }
-    return apiPost('/api/notifications/read', request).then(function (payload) {
-      var result = payload && typeof payload === 'object' ? payload : {};
-      return { ok: true, marked: Number(result.marked) || 0, unread: Number(result.unread) || 0 };
-    });
-  }
-
   /* 账户到期提醒只读写 /api/admin/settings 的对应字段。 */
   function accountPolicyPayload(payload) {
     var settings = (payload && payload.settings) || payload || {};
@@ -1437,9 +1275,7 @@
     'devices.check': handlerDevicesCheck,
     'devices.create': handlerDevicesCreate,
     'devices.update': handlerDevicesUpdate,
-    'devices.delete': handlerDevicesDelete,
-    'notifications.list': handlerNotificationsList,
-    'notifications.markRead': handlerNotificationsMarkRead
+    'devices.delete': handlerDevicesDelete
   });
 
   window.ScrcpyGateV2 = {

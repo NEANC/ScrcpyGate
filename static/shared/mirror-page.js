@@ -341,10 +341,7 @@ document.addEventListener('DOMContentLoaded',function(){
       var mirrorNotifications = window.ScrcpyGateMirrorNotifications && window.ScrcpyGateMirrorNotifications.create
         ? window.ScrcpyGateMirrorNotifications.create({
           tr: tr,
-          escHtml: function(value){ return String(value == null ? '' : value).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); },
-          api: window.ScrcpyGateApi,
-          closeFixedPops: closeFixedPops,
-          refreshIcons: function(){ if(window.lucide) lucide.createIcons(); }
+          closeFixedPops: closeFixedPops
         })
         : null;
       function loadNotifications(){ return mirrorNotifications ? mirrorNotifications.load() : Promise.resolve(null); }
