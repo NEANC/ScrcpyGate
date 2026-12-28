@@ -96,9 +96,14 @@ export async function request<T>(path: string, options: Options = {}): Promise<T
 export async function download(path: string, options: Options = {}) {
   const response = await send(path, options, true) as Response
   const disposition = response.headers.get('content-disposition') ?? ''
+  saveFile(await response.blob(),disposition.match(/filename="?([^";]+)"?/i)?.[1] || 'scrcpygate-export')
+}
+
+// Revoke both locally generated and downloaded blobs after navigation begins.
+export function saveFile(blob:Blob,name:string) {
   const anchor = document.createElement('a')
-  anchor.download = disposition.match(/filename="?([^";]+)"?/i)?.[1] || 'scrcpygate-export'
-  anchor.href = URL.createObjectURL(await response.blob())
+  anchor.download = name
+  anchor.href = URL.createObjectURL(blob)
   anchor.click()
   setTimeout(() => URL.revokeObjectURL(anchor.href), 1000)
 }
