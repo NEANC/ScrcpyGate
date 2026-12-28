@@ -1,28 +1,62 @@
 <script setup lang="ts">
-import { Check, Circle, MonitorSmartphone } from '@lucide/vue'
-import type { MirrorDevice } from './model'
-import { t } from '../app'
+import { computed } from 'vue'
+import { Bot, Columns2, MonitorSmartphone, Plus, X } from '@lucide/vue'
+import { session,t } from '../app'
+import Brand from '../components/Brand.vue'
+import OrderList from './OrderList.vue'
+import { deviceStatus,type MirrorDevice,type Instance,type Layout } from './model'
 
-defineProps<{devices:MirrorDevice[];selected:string;gridIds:string[];grid:boolean;loading:boolean;error:string}>()
-const emit=defineEmits<{select:[id:string];toggle:[id:string]}>()
-
-/** Emits an explicit single-device selection. */
-function choose(id:string){emit('select',id)}
-
-/** Adds or removes a device from the multi-view set. */
-function toggle(id:string){emit('toggle',id)}
+const props=defineProps<{devices:MirrorDevice[];selected:string;linked:string[];instances:Instance[];
+  current:string;mode:Layout;alas:boolean;loading:boolean}>()
+defineEmits<{select:[id:string];instance:[item:Instance];split:[];close:[]}>()
+const rows=computed(()=>Object.fromEntries(props.devices.map(d=>[d.id,d])))
+const configs=computed(()=>Object.fromEntries(props.instances.map(c=>[c.config_name,c])))
 </script>
 <template>
-  <aside class="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950 max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-30 max-md:w-[min(82vw,320px)]">
-    <div class="flex items-center gap-3 border-b border-slate-200 p-4 dark:border-slate-800"><MonitorSmartphone class="text-blue-600"/><div class="min-w-0 flex-1"><h2 class="font-semibold">{{t('设备','Devices')}}</h2><p class="text-xs text-slate-500">{{devices.length}} {{t('台设备','devices')}}</p></div></div>
-    <div class="min-h-0 flex-1 space-y-2 overflow-y-auto p-3" aria-label="设备列表">
-      <p v-if="loading" class="rounded-xl bg-slate-50 p-4 text-sm text-slate-500 dark:bg-slate-900">{{t('正在读取设备…','Loading devices…')}}</p>
-      <div v-else-if="error" class="rounded-xl border border-red-200 p-4 text-sm text-red-700 dark:border-red-900 dark:text-red-300" role="alert">{{error}}</div>
-      <p v-else-if="!devices.length" class="rounded-xl bg-slate-50 p-4 text-sm text-slate-500 dark:bg-slate-900">{{t('暂无可访问设备','No accessible devices')}}</p>
-      <article v-for="device in devices" :key="device.id" class="rounded-xl border p-2 transition" :class="selected===device.id&&!grid?'border-blue-500 bg-blue-50 dark:bg-blue-950/40':gridIds.includes(device.id)?'border-blue-300 bg-blue-50/60 dark:border-blue-800 dark:bg-blue-950/20':'border-slate-200 dark:border-slate-800'">
-        <button class="flex w-full items-center gap-3 rounded-lg p-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-blue-500" :aria-pressed="selected===device.id&&!grid" @click="choose(device.id)"><span class="h-2.5 w-2.5 shrink-0 rounded-full" :class="device.online?'bg-emerald-500':'bg-slate-300'"/><span class="min-w-0 flex-1"><strong class="block truncate text-sm">{{device.name}}</strong><small class="block truncate text-slate-500">{{device.model}} · {{device.online?t('在线','Online'):t('离线','Offline')}}</small><small class="block text-slate-500">{{device.canControl?t('可申请控制','Control available'):t('仅观看','View only')}}</small></span></button>
-        <button v-if="grid" class="ml-7 inline-flex items-center gap-2 rounded-lg px-2 py-1 text-xs text-blue-700 hover:bg-blue-100 dark:text-blue-300 dark:hover:bg-blue-950" :aria-pressed="gridIds.includes(device.id)" @click="toggle(device.id)"><Check v-if="gridIds.includes(device.id)" class="size-3.5"/><Circle v-else class="size-3.5"/>{{gridIds.includes(device.id)?t('已加入总控台','Added to console'):t('加入总控台','Add to console')}}</button>
-      </article>
+  <aside class="flex shrink-0 flex-col bg-panel" :aria-label="t('设备与实例','Devices and instances')">
+    <header class="flex items-center justify-between gap-2 p-5">
+      <Brand/><button class="close-side" :aria-label="t('关闭侧栏','Close sidebar')" @click="$emit('close')"><X/></button>
+    </header>
+    <div class="min-h-0 grow overflow-y-auto px-3 pb-5">
+      <h2><MonitorSmartphone/>{{t('设备','Devices')}} <span>{{devices.length}}</span>
+        <a v-if="session.is_admin" class="ml-auto" href="/devices" :aria-label="t('添加设备','Add device')"><Plus/></a>
+      </h2>
+      <p v-if="!devices.length" class="muted p-3">{{loading?t('加载中…','Loading…'):t('暂无可访问设备','No accessible devices')}}</p>
+      <OrderList :ids="devices.map(d=>d.id)" :scope="['devices']" v-slot="{id}">
+        <button class="row" :data-device="id" :aria-pressed="mode==='single'?selected===id:mode==='split'&&linked.includes(id)"
+          @click="$emit('select',id)">
+          <i :class="{online:rows[id].online}"/>
+          <span><strong>{{rows[id].name}}</strong><small>{{deviceStatus(rows[id])}} · {{rows[id].controller||(!rows[id].canControl?t('仅观看','View only'):t('可申请控制','Control available'))}}</small></span>
+        </button>
+      </OrderList>
+      <template v-if="alas">
+        <h2><Bot/>{{t('ALAS 实例','ALAS instances')}}
+          <button class="link ml-auto" data-layout="split" :aria-pressed="mode==='split'" @click="$emit('split')">
+            <Columns2/>{{mode==='split'?t('退出联动','Exit split'):t('联动模式','Split')}}
+          </button>
+        </h2>
+        <p v-if="!instances.length" class="muted p-3">{{t('暂无绑定配置','No bound configurations')}}</p>
+        <OrderList :ids="instances.map(c=>c.config_name)" :scope="['alas',session.is_admin?'':selected]" v-slot="{id}">
+          <button class="row" :data-config="id" :aria-pressed="current===id" @click="$emit('instance',configs[id])">
+            <Bot/><span><strong>{{id}}</strong><small v-if="configs[id].device_name">{{configs[id].device_name}}</small></span>
+          </button>
+        </OrderList>
+      </template>
     </div>
+    <a v-if="session.is_admin" href="/admin" class="admin">{{t('后台管理','Administration')}} <span>↗</span></a>
   </aside>
 </template>
+<style scoped>
+h2{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);padding:15px 8px 11px}
+ul+h2{margin-top:18px;border-top:1px solid var(--border)}
+.link{display:flex;align-items:center;gap:3px;font-size:12px;color:var(--primary);padding:6px}
+.link[aria-pressed=true]{background:var(--soft);border-radius:7px}
+.row{display:flex;flex:1;min-width:0;align-items:center;gap:12px;border-radius:10px;text-align:left;padding:11px}
+.row[aria-pressed=true]{color:var(--primary);background:var(--soft)}
+.row span{display:grid;gap:2px;min-width:0}.row strong,small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.row i{background:var(--muted);width:8px;height:8px;border-radius:50%;flex:none}
+.row i.online{background:#12b981;box-shadow:0 0 0 3px #12b9811f}
+small{color:var(--muted)}
+.close-side{display:none}.admin{padding:17px 22px;border-top:1px solid var(--border);display:flex;justify-content:space-between;font-weight:600}
+@media(max-width:900px){.close-side{display:block;padding:8px}}
+</style>

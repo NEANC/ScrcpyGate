@@ -28,6 +28,7 @@ export interface Viewer {
   key(code: number): void;
   text(value: string): void;
   keyboard?():void;
+  cancelInput?():void;
   readonly owned: boolean;
   readonly protocol: string;
   readonly clientId?:string;
@@ -634,6 +635,17 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       const up=packet.slice(0);
       new DataView(up).setUint8(1,1);
       viewer.send(up);
+    },
+    cancelInput() {
+      if(!owned||clearing)return;
+      clearing=true;
+      keyboard?.cleanup();
+      keyboard=attachKeyboard(video,viewer);
+      for (const [id,point] of pointers)sendTouch(1,point.x,point.y,id);
+      pointers.clear();
+      if(rightButton)sendScreen(1);
+      rightButton=false;
+      clearing=false;
     },
     keyboard() {keyboard?.open()},
     text(value) {

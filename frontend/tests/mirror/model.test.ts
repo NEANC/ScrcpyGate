@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canControlDevice, normalizeDevice, selectVisibleDevices } from '../../src/mirror/model'
+import { gridColumns,canControlDevice, normalizeDevice, selectVisibleDevices } from '../../src/mirror/model'
 
 describe('mirror device model', () => {
   it('normalizes device presence and keeps view and control permissions separate', () => {
@@ -8,6 +8,19 @@ describe('mirror device model', () => {
     })
     expect(normalizeDevice({ id: 'b', status: 'offline', can_view: true })).toMatchObject({ online: false })
     expect(normalizeDevice({ id: 'c', status: 'disabled' })).toMatchObject({ online: false })
+  })
+
+  it('reads actual grant, online and owner fields from a gateway device row',()=>{
+    const d=normalizeDevice({id:'dev_a',adb_ok:true,state:'device',can_view:true,can_control:true,session:{viewer_count:2,control_lock:{username:'User'}}})
+    expect(d).toMatchObject({id:'dev_a',online:true,viewers:2,controller:'User'})
+    expect(normalizeDevice({id:'b',adb_ok:false,state:'unauthorized'}).online).toBe(false)
+  })
+
+  it('fits portrait and landscape tiles without discarding a narrow display',()=>{
+    expect(gridColumns(302,450,Array(6).fill(9/16),0)).toBe(1)
+    expect(gridColumns(374,720,Array(6).fill(9/16),0)).toBe(2)
+    expect(gridColumns(1000,780,Array(4).fill(16/9),0)).toBe(2)
+    expect(gridColumns(1100,640,Array(4).fill(16/9),450)).toBe(2)
   })
 
   it('limits selected devices to visible IDs while retaining order', () => {

@@ -1,45 +1,70 @@
+import {t} from '../app'
+
 export interface MirrorDevice {
-  id: string
-  name: string
-  model: string
-  online: boolean | null
-  permission: boolean
-  canControl: boolean
-  viewers: number
-  controller: string
-  alas: string
+  id:string
+  name:string
+  state:string
+  online:boolean
+  permission:boolean
+  canControl:boolean
+  viewers:number
+  controller:string
 }
 
-/** Normalizes the device list fields used by the workbench. */
-export function normalizeDevice(value: Record<string, unknown>): MirrorDevice {
-  const raw = String(value.status ?? value.state ?? value.health ?? '').toLowerCase()
-  const online = typeof value.online === 'boolean'
-    ? value.online
-    : ['online', 'healthy', 'connected', 'running', 'ready', 'ok'].includes(raw)
-      ? true
-      : ['offline', 'disconnected', 'unreachable', 'error', 'failed', 'disabled'].includes(raw)
-        ? false
-        : null
+export interface Instance {
+  config_name:string
+  device_id:string
+  device_name?:string
+  is_default?:boolean
+}
+
+export type Layout='single'|'grid'|'split'
+
+// Read only public device IDs, including on administrator accounts.
+export function normalizeDevice(value:Record<string,unknown>):MirrorDevice {
+  const raw=String(value.adb_state??value.state??value.status??'')
+  const live=value.session as {viewer_count:number;control_lock?:{username:string}}|null
+  const online=value.adb_ok??value.online??['device','ready','connected','online'].includes(raw)
   return {
-    id: String(value.id ?? ''),
-    name: String(value.name ?? value.displayName ?? value.serial ?? value.id ?? '未知设备'),
-    model: String(value.model ?? value.product ?? '未知型号'),
-    online: value.enabled === false ? false : online,
-    permission: value.can_view !== false && value.canView !== false && value.permission !== false && value.noPermission !== true,
-    canControl: value.can_control !== false && value.canControl !== false,
-    viewers: Number(value.viewerCount ?? value.viewers ?? 0),
-    controller: String(value.controllerName ?? value.controller ?? ''),
-    alas: String(value.alasStatus ?? (typeof value.alas === 'object' && value.alas ? (value.alas as Record<string, unknown>).status : '') ?? '未加载'),
+    id:String(value.id??''), name:String(value.name||value.display_name||value.id),
+    state:value.enabled===false?'disabled':raw, online:value.enabled!==false&&online===true,
+    permission:value.can_view!==false,canControl:value.can_control!==false,
+    viewers:Number(live?.viewer_count??0),controller:live?.control_lock?.username??'',
   }
 }
 
-/** Keeps requested device IDs that still exist, preserving their visible order. */
-export function selectVisibleDevices(selected: string[], visible: string[]): string[] {
-  const allowed = new Set(visible)
-  return [...new Set(selected)].filter((id) => allowed.has(id))
+// Explain ADB authorization separately from a failed network connection.
+export function deviceStatus(device:MirrorDevice) {
+  if(device.online) return t('在线','Online')
+  const labels:Record<string,string>={
+    unauthorized:t('等待设备授权','Authorization required'),network_unreachable:t('网络不可达','Network unreachable'),
+    disabled:t('已停用','Disabled'),connecting:t('正在连接','Connecting'),unknown:t('正在检测','Checking'),
+  }
+  return labels[device.state]||t('离线','Offline')
 }
 
-/** Returns whether this device is eligible to request control. */
-export function canControlDevice(device: MirrorDevice): boolean {
-  return device.online === true && device.permission && device.canControl
+// Keep requested devices that remain in the authorized snapshot.
+export function selectVisibleDevices(selected:string[],visible:string[]) {
+  const allowed=new Set(visible)
+  return [...new Set(selected)].filter(id=>allowed.has(id))
+}
+
+// Control always needs the viewing grant too.
+export function canControlDevice(device:MirrorDevice) {
+  return device.online&&device.permission&&device.canControl
+}
+
+// Choose the column count with the largest visible screen area after fitting each source.
+export function gridColumns(width:number,height:number,ratios:number[],zoom:number) {
+  if(!ratios.length) return 1
+  if(zoom) return Math.max(1,Math.min(ratios.length,Math.floor((width+12)/(zoom+12))))
+  let columns=1,best=0
+  const max=Math.min(ratios.length,Math.max(1,Math.floor((width+12)/178)))
+  for(let count=1;count<=max;count++) {
+    const w=(width+12)/count-12
+    const h=Math.max(128,(height+12)/Math.ceil(ratios.length/count)-110)
+    const area=ratios.reduce((sum,r)=>sum+Math.min(w*w/r,h*h*r),0)
+    if(area>best) {columns=count;best=area}
+  }
+  return columns
 }

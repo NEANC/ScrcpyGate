@@ -6,14 +6,40 @@ import Dialog from '../components/Dialog.vue'
 
 interface Preset{id:string;name:string;max_size:number;max_fps:number;video_bit_rate:number;projection_allowed?:boolean}
 interface Quality{preset_catalog?:Preset[];enabled_presets?:string[];selected_preset_id?:string;stream_mode?:string;enabled_stream_modes?:string[]}
+interface ApplyResult{ok?:boolean;error?:string}
+const props=defineProps<{deviceId?:string;clientId?:string}>()
 const emit=defineEmits<{close:[];saved:[]}>()
 const presets=ref<Preset[]>([]),selected=ref(''),mode=ref('raw'),modes=ref<string[]>(['raw']),loading=ref(true),busy=ref(false),error=ref('')
 
-/** Loads only presets the current account may select for projection. */
-async function load(){loading.value=true;try{const data=await request<Quality>('/api/video/preferences');const enabled=new Set(data.enabled_presets??[]);presets.value=(data.preset_catalog??[]).filter(p=>p.projection_allowed!==false&&(!enabled.size||enabled.has(p.id)));selected.value=data.selected_preset_id??presets.value[0]?.id??'';modes.value=data.enabled_stream_modes??['raw'];mode.value=data.stream_mode??modes.value[0]??'raw'}catch(e){error.value=errorText(e)}finally{loading.value=false}}
+/** Loads the projection-safe presets available to the current account. */
+async function load(){
+  loading.value=true;error.value=''
+  try{
+    const data=await request<Quality>('/api/video/preferences')
+    const enabled=new Set(data.enabled_presets??[])
+    presets.value=(data.preset_catalog??[]).filter(preset=>preset.projection_allowed===true&&enabled.has(preset.id))
+    selected.value=data.selected_preset_id??presets.value[0]?.id??''
+    modes.value=data.enabled_stream_modes??['raw']
+    mode.value=data.stream_mode??modes.value[0]??'raw'
+  }catch(cause){error.value=errorText(cause)}
+  finally{loading.value=false}
+}
 
-/** Saves the selected server catalog entry and stream protocol. */
-async function save(){if(busy.value||!selected.value)return;busy.value=true;error.value='';try{await request<Quality>('/api/video/preferences',{method:'PUT',body:{profile:selected.value,stream_mode:mode.value}});toast(t('画质已保存','Video quality saved'),'success');emit('saved');emit('close')}catch(e){error.value=errorText(e)}finally{busy.value=false}}
+/** Saves defaults while idle, or applies the selected preset to this active viewer. */
+async function save(){
+  if(busy.value||!selected.value)return
+  busy.value=true;error.value=''
+  const active=Boolean(props.deviceId)
+  const path=active?`/api/devices/${encodeURIComponent(props.deviceId!)}/mirror/settings`:'/api/video/preferences'
+  const body=active?{profile:selected.value,scrcpy_stream_mode:mode.value,client_id:props.clientId??''}:{profile:selected.value,stream_mode:mode.value}
+  try{
+    const result=await request<ApplyResult>(path,{method:'PUT',body})
+    if(result.ok===false)throw new Error(result.error||t('画质应用失败','Could not apply video quality'))
+    toast(t(active?'画质已应用到当前投屏':'画质偏好已保存',active?'Video quality applied to this stream':'Video preference saved'),'success')
+    emit('saved');emit('close')
+  }catch(cause){error.value=errorText(cause)}
+  finally{busy.value=false}
+}
 
 onMounted(()=>void load())
 </script>
@@ -23,14 +49,13 @@ onMounted(()=>void load())
       <p v-if="loading" class="muted">{{t('正在读取画质选项…','Loading video options…')}}</p>
       <p v-else-if="error" class="error" role="alert">{{error}} <button class="btn" @click="load">{{t('重试','Retry')}}</button></p>
       <template v-else>
-        <p class="muted">{{t('视频流会按选定预设重新连接。','Changing the preset restarts the video stream.')}}</p>
+        <p class="muted">{{props.deviceId?t('修改会立即应用到当前投屏。','Changes apply to the active stream.'):t('保存为下次投屏使用的账户偏好。','Save this as the account preference for the next stream.')}}</p>
         <fieldset :disabled="busy" class="presets"><legend>{{t('视频预设','Video preset')}}</legend>
           <label v-for="preset in presets" :key="preset.id" class="preset" :class="{'chosen':selected===preset.id}"><input v-model="selected" type="radio" name="quality" :value="preset.id"/><span><strong>{{preset.name}}</strong><small>{{preset.max_size}} px · {{preset.max_fps}} fps · {{(preset.video_bit_rate/1000000).toFixed(1)}} Mbps</small></span></label>
         </fieldset>
         <label class="field">{{t('传输模式','Stream mode')}}<select v-model="mode"><option v-for="item in modes" :key="item" :value="item">{{item.toUpperCase()}}</option></select></label>
       </template>
-      <p v-if="error&& !loading" class="error" role="alert">{{error}}</p>
-      <div class="actions"><button class="btn" :disabled="busy" @click="emit('close')">{{t('取消','Cancel')}}</button><button class="btn primary" :disabled="busy||loading||!presets.length" @click="save">{{busy?t('正在保存…','Saving…'):t('保存并应用','Save and apply')}}</button></div>
+      <div class="actions"><button class="btn" :disabled="busy" @click="emit('close')">{{t('取消','Cancel')}}</button><button class="btn primary" :disabled="busy||loading||Boolean(error)||!presets.length" @click="save">{{busy?t('正在保存…','Saving…'):t('保存并应用','Save and apply')}}</button></div>
     </div>
   </Dialog>
 </template>
