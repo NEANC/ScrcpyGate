@@ -1948,21 +1948,6 @@
     'logs.cleanup': function (opts) {
       return Api.request('/api/admin/logs/cleanup', { method: 'POST', body: opts.body });
     },
-    'logs.export.full': function (opts) {
-      var runtimeOnly = !!(opts && opts.query && opts.query.runtime_only);
-      return Api.request('/api/admin/logs/export-full' + (runtimeOnly ? '?runtime_only=true' : ''), { method: 'POST', body: {}, timeout: 180000 })
-        .then(function (payload) {
-          if (!payload || payload.encoding !== 'base64' || typeof payload.content !== 'string') throw new Error('Invalid log archive response');
-          var parts = [];
-          for (var offset = 0; offset < payload.content.length; offset += 65536) {
-            var binary = window.atob(payload.content.slice(offset, offset + 65536));
-            var bytes = new Uint8Array(binary.length);
-            for (var index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
-            parts.push(bytes);
-          }
-          return { blob: new Blob(parts, { type: 'application/octet-stream' }), filename: runtimeOnly ? 'scrcpygate-logs-runtime.zip' : 'scrcpygate-logs-full.zip' };
-        });
-    },
     'logs.integrity': handlerLogsIntegrity,
     'notifications.list': handlerNotificationsList,
     'notifications.markRead': handlerNotificationsMarkRead

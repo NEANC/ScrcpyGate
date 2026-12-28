@@ -300,3 +300,26 @@ test('dashboard pages use only the shared labels and state model', async () => {
   const dashboard = await api.configured('dashboard.overview');
   assert.deepEqual(Array.from(dashboard.items,d=>d.alasStatusCode),['disabled','unreachable']);
 });
+
+// ZIP downloads use the same authenticated POST and error path as other admin operations.
+test('log archives download as bytes with CSRF and retain structured errors', async () => {
+  const window = {ScrcpyGateConfig:{endpoints},location:{origin:'https://gateway.test'}};
+  const document = {addEventListener(){},querySelector:()=>({content:'example'})};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/api.js'),'utf8'),
+    {window,document,URL,Headers,Blob,FormData});
+  const bytes = Uint8Array.of(80,75,3,4,255,0);
+  const download = () => window.ScrcpyGateApi.configured('logs.export.full',
+    {query:{runtime_only:true},body:{},accept:'application/zip'});
+  window.fetch = async (url,opts) => {
+    assert.equal(url,'https://gateway.test/api/admin/logs/export-full?runtime_only=true');
+    assert.equal(opts.method,'POST');
+    assert.equal(opts.headers.get('X-CSRF-Token'),'example');
+    assert.equal(opts.headers.get('Accept'),'application/zip');
+    return new Response(bytes,{headers:{'Content-Type':'application/zip'}});
+  };
+  assert.deepEqual(new Uint8Array(await (await download()).arrayBuffer()),bytes);
+  window.fetch = async () => Response.json({detail:'export_too_large'},{status:413});
+  await assert.rejects(download, e=>e.detail.status===413 && e.detail.payload.detail==='export_too_large');
+  window.fetch = async () => new Response('<html>oops</html>',{headers:{'Content-Type':'text/html'}});
+  await assert.rejects(download, {code:'EDGE_CHALLENGE'});
+});

@@ -73,3 +73,7 @@ The gateway enables recovery when it observes an instance running. The proxied n
 Recovery requires a confirmed failure and valid run permissions. Idle, authentication errors, disconnections and unknown status never trigger recovery. After the first attempt the next two attempts must wait at least 30 seconds and 2 minutes respectively. After three attempts the administrator must re-enable recovery. Failed requests are audited and an administrator is notified.
 
 Account expiry revokes access and leaves ALAS running.
+
+## Downloading logs
+
+The admin log page downloads ZIP files directly. Clients calling `POST /api/admin/logs/export-full` must save the successful `application/zip` response as binary data. Remove the old JSON and Base64 decoding step. Add `?runtime_only=true` for runtime logs alone. Errors still return JSON.

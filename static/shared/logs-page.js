@@ -888,6 +888,7 @@
     });
   }
 
+  // Keep ZIP data binary and use a fixed filename for each export scope.
   async function exportFullLogs(event) {
     var button = event.currentTarget;
     var runtimeOnly = button.id === 'export-runtime-btn';
@@ -897,8 +898,11 @@
     button.querySelector('span').textContent = tr('正在导出…');
     showToast(runtimeOnly ? '正在整理运行日志，请稍候' : '正在整理全部保留的日志，请稍候', 'info');
     try {
-      var payload = await window.ScrcpyGateApi.configured('logs.export.full', { method: 'POST', query: { runtime_only: runtimeOnly } });
-      if (triggerDownload(payload, 'zip') !== true) throw new Error('export_content_unavailable');
+      const blob = await window.ScrcpyGateApi.configured('logs.export.full', {
+        query: {runtime_only: runtimeOnly}, body: {}, accept: 'application/zip', timeout: 180000
+      });
+      if (!(blob instanceof Blob)) throw new Error('export_content_unavailable');
+      window.ScrcpyGateApi.saveBlob(blob, runtimeOnly ? 'scrcpygate-logs-runtime.zip' : 'scrcpygate-logs-full.zip');
       showToast(runtimeOnly ? '运行日志已生成，开始下载 ZIP' : '完整日志已生成，开始下载 ZIP', 'success');
     } catch (error) {
       var status = error && error.detail && error.detail.status;

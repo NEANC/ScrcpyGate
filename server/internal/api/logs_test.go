@@ -3,12 +3,12 @@ package api
 import (
 	"archive/zip"
 	"bytes"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -16,6 +16,7 @@ import (
 // TestLogAdministration covers rotation, stale cleanup confirmations, bounded reads and ZIP scope.
 func TestLogAdministration(t *testing.T) {
 	t.Setenv("LOG_MAX_BYTES", "262144")
+	t.Setenv("LOG_EXPORT_MAX_BYTES", "1048576")
 	s, db := fixture(t)
 	sid, k := adminSession(t, s)
 	op := func(method, path, data string, status int) M {
@@ -51,11 +52,23 @@ func TestLogAdministration(t *testing.T) {
 	if info["rotated_count"] != float64(1) || info["active_bytes"] == float64(0) {
 		t.Fatal(info)
 	}
-	for _, scope := range []string{"", "?runtime_only=true"} {
-		out = op("POST", "logs/export-full"+scope, "{}", 200)
-		raw, e := base64.StdEncoding.DecodeString(out["content"].(string))
-		if e != nil {
-			t.Fatal(e)
+	for _, tc := range []struct {
+		sid, token string
+		code       int
+	}{{"", "", 401}, {sid, "", 400}} {
+		w := call(s, "POST", "/api/admin/logs/export-full", "{}", tc.sid, tc.token)
+		if w.Code != tc.code || w.Header().Get("Content-Disposition") != "" {
+			t.Fatalf("unexpected download response %d", w.Code)
+		}
+	}
+	for scope, name := range map[string]string{"": "full", "?runtime_only=true": "runtime"} {
+		w := call(s, "POST", "/api/admin/logs/export-full"+scope, "{}", sid, k)
+		raw := w.Body.Bytes()
+		if w.Code != 200 || w.Header().Get("Content-Type") != "application/zip" ||
+			w.Header().Get("Content-Disposition") != `attachment; filename="scrcpygate-logs-`+name+`.zip"` ||
+			w.Header().Get("Content-Length") != strconv.Itoa(len(raw)) ||
+			w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("X-Audit-Consistent") != "true" {
+			t.Fatalf("invalid ZIP response: %d %v", w.Code, w.Header())
 		}
 		z, e := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 		if e != nil {
@@ -89,6 +102,13 @@ func TestLogAdministration(t *testing.T) {
 	}
 	if _, e := os.Stat(path); e != nil {
 		t.Fatal(e)
+	}
+	if err := os.WriteFile(path+".3", bytes.Repeat([]byte("x"), 1<<20), 0600); err != nil {
+		t.Fatal(err)
+	}
+	op("POST", "logs/export-full", "{}", 413)
+	if err := os.Remove(path + ".3"); err != nil {
+		t.Fatal(err)
 	}
 	if os.Link(path, path+".3") == nil {
 		op("POST", "logs/export-full", "{}", 503)
