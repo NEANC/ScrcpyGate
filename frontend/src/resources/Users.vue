@@ -3,14 +3,16 @@ import { computed, onMounted, ref } from 'vue'
 import { KeyRound, Pencil, Plus, RefreshCw, Search, Shield, Trash2, UserRound, UsersRound } from '@lucide/vue'
 import { request } from '../api'
 import { dateTime, errorText, t, toast } from '../app'
+import Dialog from '../components/Dialog.vue'
 
-interface User { username:string; role:'admin'|'user'; enabled:boolean; expires_at:number|null; alas_visible:boolean; must_change_password:boolean; password_reminder_pending:boolean; qq?:string; is_active?:boolean; last_login_at?:number; last_login_ip?:string }
+interface User { username:string; role:'admin'|'user'; enabled:boolean; expires_at:number|null; alas_visible:boolean; must_change_password:boolean|number; password_reminder_pending:boolean|number; qq?:string; is_active?:boolean; last_login_at?:number; last_login_ip?:string }
 interface DeviceGrant { username:string; device_id:string; public_device_id?:string; assigned:boolean; can_view:boolean; can_control:boolean; device_enabled:boolean; effective:boolean }
-interface Binding { username:string; config_name:string; device_id:string; can_run:boolean; can_edit:boolean; is_default:boolean; updated_at?:number }
+interface Binding { username:string; config_name:string; device_id:string; can_run:boolean; can_edit:boolean; is_default:boolean; grant_view?:boolean; updated_at?:number }
 const users = ref<User[]>([])
 const devices = ref<Array<{device_id:string;name:string;enabled:boolean}>>([])
 const grants = ref<DeviceGrant[]>([])
 const bindings = ref<Binding[]>([])
+const configCatalog = ref<string[]>([])
 const loading = ref(false)
 const busy = ref(false)
 const error = ref('')
@@ -18,49 +20,74 @@ const search = ref('')
 const editor = ref(false)
 const permissionsOpen = ref(false)
 const selectedUser = ref('')
+const editingUsername = ref<string>()
 const currentPassword = ref('')
+const permissionDraft = ref<{grants:DeviceGrant[];bindings:Binding[]}>()
+const deletingUser = ref<User>()
+const deletePassword = ref('')
 const form = ref({username:'',role:'user' as 'admin'|'user',password:'',qq:'',enabled:true,must_change_password:false,alas_visible:true,expires_at:''})
 const visibleUsers = computed(() => users.value.filter(user => user.username.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())))
 const selected = computed(() => users.value.find(user => user.username === selectedUser.value))
-const selectedGrants = computed(() => grants.value.filter(grant => grant.username === selectedUser.value))
-const selectedBindings = computed(() => bindings.value.filter(binding => binding.username === selectedUser.value))
+const selectedGrants = computed(() => permissionDraft.value?.grants ?? [])
+const selectedBindings = computed(() => permissionDraft.value?.bindings ?? [])
+const configNames = computed(() => [...new Set([...configCatalog.value,...bindings.value.map(binding => binding.config_name)])])
 
 // Load accounts and their complete permission catalogs in one refresh sequence.
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [accounts, permissions, alas] = await Promise.all([
+    const [accounts, permissions] = await Promise.all([
       request<{users:User[]}>('/api/admin/users'),
       request<{users:User[];devices:Array<{device_id:string;name:string;enabled:boolean}>;permissions:DeviceGrant[]}>('/api/admin/permissions'),
-      request<{assignments:Binding[]}>('/api/admin/alas/permissions'),
     ])
-    users.value = accounts.users ?? []
+    const [alasResult, catalogResult] = await Promise.allSettled([
+      request<{assignments:Binding[]}>('/api/admin/alas/permissions'),
+      request<{configs:string[]}>('/api/admin/alas/configs'),
+    ])
+    users.value = (accounts.users ?? []).map(user => ({...user,
+      must_change_password:Boolean(user.must_change_password),
+      password_reminder_pending:Boolean(user.password_reminder_pending),
+    }))
     devices.value = permissions.devices ?? []
     grants.value = permissions.permissions ?? []
-    bindings.value = alas.assignments ?? []
+    bindings.value = alasResult.status === 'fulfilled' ? alasResult.value.assignments ?? [] : []
+    configCatalog.value = catalogResult.status === 'fulfilled' ? catalogResult.value.configs ?? [] : []
   } catch (reason) { error.value = errorText(reason) }
   finally { loading.value = false }
 }
 
 // Initialize the account form without carrying values from a prior edit.
 function editUser(user?:User) {
+  editingUsername.value = user?.username
   form.value = user ? {
     username:user.username,role:user.role,password:'',qq:user.qq ?? '',enabled:user.enabled,
-    must_change_password:user.must_change_password,alas_visible:user.alas_visible,
-    expires_at:user.expires_at == null ? '' : String(user.expires_at),
+    must_change_password:Boolean(user.must_change_password),alas_visible:user.alas_visible,
+    expires_at:user.expires_at == null ? '' : localExpiry(user.expires_at),
   } : {username:'',role:'user',password:'',qq:'',enabled:true,must_change_password:false,alas_visible:true,expires_at:''}
   currentPassword.value = ''
   editor.value = true
 }
 
+// Format Unix seconds for the browser's local datetime input.
+function localExpiry(seconds:number) {
+  const value = new Date(seconds * 1000)
+  value.setMinutes(value.getMinutes() - value.getTimezoneOffset())
+  return value.toISOString().slice(0,16)
+}
+
 // Save account fields using Go's Unix-second expiration contract.
 async function saveUser() {
+  const username = form.value.username.trim()
+  if (!editingUsername.value && users.value.some(user => user.username.toLocaleLowerCase() === username.toLocaleLowerCase())) {
+    error.value = t('该用户名已存在，请选择其他名称。','That username already exists. Choose another name.')
+    return
+  }
   busy.value = true
   const body:Record<string,unknown> = {
-    username:form.value.username.trim(),role:form.value.role,enabled:form.value.enabled,
+    username,role:form.value.role,enabled:form.value.enabled,
     must_change_password:form.value.must_change_password,alas_visible:form.value.alas_visible,
-    expires_at:form.value.expires_at === '' ? null : Number(form.value.expires_at),qq:form.value.qq.trim(),
+    expires_at:form.value.expires_at === '' ? null : Math.floor(new Date(form.value.expires_at).valueOf() / 1000),qq:form.value.qq.trim(),
   }
   if (form.value.password) body.password = form.value.password
   if (currentPassword.value) body.current_password = currentPassword.value
@@ -75,11 +102,16 @@ async function saveUser() {
 
 // Remove an account only after the administrator supplies their current password.
 async function removeUser(user:User) {
-  if (!window.confirm(t(`确定删除账户「${user.username}」？此操作不可撤销。`,'Delete this account? This cannot be undone.'))) return
-  const password = window.prompt(t('请输入当前管理员密码以确认删除','Enter your current administrator password to confirm'))
-  if (password === null) return
+  deletingUser.value = user
+  deletePassword.value = ''
+}
+
+// Confirm account deletion with the current administrator password required by Go.
+async function confirmRemoveUser() {
+  if (!deletingUser.value) return
   try {
-    await request(`/api/admin/users/${encodeURIComponent(user.username)}`,{method:'DELETE',body:{current_password:password}})
+    await request(`/api/admin/users/${encodeURIComponent(deletingUser.value.username)}`,{method:'DELETE',body:{current_password:deletePassword.value}})
+    deletingUser.value = undefined
     await load()
     toast(t('账户已删除','Account deleted'),'success')
   } catch (reason) { error.value = errorText(reason) }
@@ -97,7 +129,17 @@ async function remind(user:User) {
 // Open a fresh permission snapshot for the selected non-administrator account.
 function openPermissions(user:User) {
   selectedUser.value = user.username
+  permissionDraft.value = {
+    grants:grants.value.filter(grant => grant.username === user.username).map(grant => ({...grant})),
+    bindings:bindings.value.filter(binding => binding.username === user.username).map(binding => ({...binding})),
+  }
   permissionsOpen.value = true
+}
+
+// Discard unsaved permission edits when the dialog is dismissed.
+function cancelPermissions() {
+  permissionDraft.value = undefined
+  permissionsOpen.value = false
 }
 
 // Replace the selected account's device and ALAS grants as one server transaction.
@@ -107,9 +149,10 @@ async function savePermissions() {
   try {
     await request(`/api/admin/users/${encodeURIComponent(selected.value.username)}/permissions`,{method:'PUT',body:{
       device_permissions:selectedGrants.value.filter(grant => grant.can_view).map(grant => ({device_id:grant.public_device_id || grant.device_id,can_view:true,can_control:grant.can_control})),
-      alas_assignments:selectedBindings.value.map(binding => ({config_name:binding.config_name,device_id:binding.device_id || null,can_run:binding.can_run,can_edit:binding.can_edit,is_default:binding.is_default})),
+      alas_assignments:selectedBindings.value.map(binding => ({config_name:binding.config_name,device_id:binding.device_id || null,can_run:binding.can_run,can_edit:binding.can_edit,is_default:binding.is_default,grant_view:binding.grant_view === true})),
     }})
     permissionsOpen.value = false
+    permissionDraft.value = undefined
     await load()
     toast(t('访问权限已保存','Access grants saved'),'success')
   } catch (reason) { error.value = errorText(reason) }
@@ -118,12 +161,13 @@ async function savePermissions() {
 
 // Add or remove an ALAS assignment in the local snapshot before the full save.
 function toggleBinding(name:string, enabled:boolean) {
-  const index = bindings.value.findIndex(binding => binding.username === selectedUser.value && binding.config_name === name)
+  if (!permissionDraft.value) return
+  const index = permissionDraft.value.bindings.findIndex(binding => binding.config_name === name)
   if (!enabled) {
-    if (index >= 0) bindings.value.splice(index,1)
+    if (index >= 0) permissionDraft.value.bindings.splice(index,1)
     return
   }
-  if (index < 0) bindings.value.push({username:selectedUser.value,config_name:name,device_id:'',can_run:true,can_edit:true,is_default:selectedBindings.value.length === 0})
+  if (index < 0) permissionDraft.value.bindings.push({username:selectedUser.value,config_name:name,device_id:'',can_run:true,can_edit:true,is_default:selectedBindings.value.length === 0,grant_view:false})
 }
 
 onMounted(load)
@@ -137,11 +181,15 @@ onMounted(load)
     <div v-if="loading && !users.length" class="empty">{{ t('正在加载账户…','Loading accounts…') }}</div>
     <div v-else-if="!visibleUsers.length" class="empty"><UsersRound/><strong>{{ users.length ? t('没有匹配的账户','No matching accounts') : t('暂无用户账户','No user accounts') }}</strong></div>
     <section v-else class="user-grid" aria-label="用户账户列表"><article v-for="user in visibleUsers" :key="user.username" class="user-card"><div class="identity"><span class="avatar"><UserRound/></span><div><h2>{{ user.username }}</h2><p>{{ user.role === 'admin' ? t('管理员','Administrator') : t('普通用户','User') }} · {{ user.is_active === false || !user.enabled ? t('已停用','Disabled') : t('有效','Active') }}</p></div><span :class="['status',user.enabled && user.is_active !== false ? 'active' : 'inactive']">{{ user.enabled && user.is_active !== false ? t('启用','Enabled') : t('停用','Disabled') }}</span></div><dl><div><dt>{{ t('有效期','Expires') }}</dt><dd>{{ user.expires_at ? dateTime(user.expires_at) : t('永久','Never') }}</dd></div><div><dt>{{ t('最近登录','Last login') }}</dt><dd>{{ user.last_login_at ? dateTime(user.last_login_at) : '—' }}</dd></div></dl><div v-if="user.must_change_password || user.password_reminder_pending" class="notice">{{ user.must_change_password ? t('下次登录必须修改密码','Password change required') : t('改密提醒待处理','Password reminder pending') }}</div><footer><button class="btn" type="button" data-action="edit" @click="editUser(user)"><Pencil/>{{ t('编辑','Edit') }}</button><button v-if="user.role !== 'admin'" class="btn" type="button" @click="openPermissions(user)"><Shield/>{{ t('权限','Access') }}</button><button class="btn" type="button" @click="remind(user)"><KeyRound/>{{ t('提醒改密','Remind') }}</button><button class="btn danger" type="button" @click="removeUser(user)"><Trash2/>{{ t('删除','Delete') }}</button></footer></article></section>
-    <dialog :open="editor" class="form-dialog" @click.self="editor=false"><form @submit.prevent="saveUser"><h2>{{ form.username ? t('编辑账户','Edit account') : t('添加账户','Add account') }}</h2><label>{{ t('用户名','Username') }}<input v-model="form.username" required maxlength="64" autocomplete="username" :disabled="users.some(user => user.username === form.username)"></label><label>{{ t('角色','Role') }}<select v-model="form.role" name="role"><option value="user">{{ t('普通用户','User') }}</option><option value="admin">{{ t('管理员','Administrator') }}</option></select></label><label>{{ t('新密码','Password') }}<input v-model="form.password" :required="!users.some(user => user.username === form.username)" type="password" autocomplete="new-password"></label><label v-if="users.some(user => user.username === form.username) && form.password">{{ t('当前管理员密码','Current administrator password') }}<input v-model="currentPassword" type="password" autocomplete="current-password"></label><label>{{ t('QQ 号码（可选）','QQ number (optional)') }}<input v-model="form.qq" inputmode="numeric"></label><label>{{ t('有效期 Unix 秒数，留空表示永久','Expiry Unix seconds, blank means never') }}<input v-model="form.expires_at" inputmode="numeric" placeholder="1735689600"></label><label class="check"><input v-model="form.enabled" type="checkbox">{{ t('启用账户','Enable account') }}</label><label class="check"><input v-model="form.must_change_password" type="checkbox">{{ t('要求下次登录修改密码','Require password change at next login') }}</label><label class="check"><input v-model="form.alas_visible" type="checkbox">{{ t('在工作台显示 ALAS','Show ALAS in workbench') }}</label><footer><button class="btn" type="button" @click="editor=false">{{ t('取消','Cancel') }}</button><button class="btn primary" type="submit" :disabled="busy">{{ t('保存','Save') }}</button></footer></form></dialog>
-    <dialog :open="permissionsOpen" class="form-dialog wide"><h2>{{ t('访问权限','Access grants') }} · {{ selectedUser }}</h2><section v-if="selected"><h3>{{ t('设备','Devices') }}</h3><div v-for="device in devices" :key="device.device_id" class="grant-row"><strong>{{ device.name }}</strong><label><input :checked="selectedGrants.find(grant => grant.device_id === device.device_id || grant.public_device_id === device.device_id)?.can_view ?? false" type="checkbox" @change="(event) => { const row = selectedGrants.find(grant => grant.device_id === device.device_id || grant.public_device_id === device.device_id); if (row) row.can_view=(event.target as HTMLInputElement).checked; else grants.push({username:selectedUser,device_id:device.device_id,public_device_id:device.device_id,assigned:(event.target as HTMLInputElement).checked,can_view:(event.target as HTMLInputElement).checked,can_control:false,device_enabled:device.enabled,effective:(event.target as HTMLInputElement).checked}) }">{{ t('可观看','Can view') }}</label><label><input v-if="selectedGrants.find(grant => grant.device_id === device.device_id || grant.public_device_id === device.device_id)" v-model="selectedGrants.find(grant => grant.device_id === device.device_id || grant.public_device_id === device.device_id)!.can_control" type="checkbox" :disabled="!selectedGrants.find(grant => grant.device_id === device.device_id || grant.public_device_id === device.device_id)?.can_view">{{ t('可控制','Can control') }}</label></div><h3>{{ t('ALAS 配置','ALAS configs') }}</h3><div v-for="name in [...new Set(bindings.map(binding => binding.config_name))]" :key="name" class="grant-row"><label><input type="checkbox" :checked="selectedBindings.some(binding => binding.config_name === name)" @change="toggleBinding(name,($event.target as HTMLInputElement).checked)">{{ name }}</label><span v-if="selectedBindings.some(binding => binding.config_name === name)" class="binding-options"><label><input v-model="selectedBindings.find(binding => binding.config_name === name)!.can_run" type="checkbox">{{ t('可运行','Run') }}</label><label><input v-model="selectedBindings.find(binding => binding.config_name === name)!.can_edit" type="checkbox">{{ t('可编辑','Edit') }}</label><label><input v-model="selectedBindings.find(binding => binding.config_name === name)!.is_default" type="checkbox">{{ t('默认','Default') }}</label></span></div></section><footer><button class="btn" type="button" @click="permissionsOpen=false">{{ t('取消','Cancel') }}</button><button class="btn primary" :disabled="busy" @click="savePermissions">{{ t('保存权限','Save access') }}</button></footer></dialog>
+    <Dialog v-if="editor" :title="editingUsername ? t('编辑账户','Edit account') : t('添加账户','Add account')" @close="editor=false">
+      <form id="user-form" class="account-form" @submit.prevent="saveUser"><label>{{ t('用户名','Username') }}<input v-model="form.username" required maxlength="64" autocomplete="username" :disabled="!!editingUsername"></label><label>{{ t('角色','Role') }}<select v-model="form.role" name="role"><option value="user">{{ t('普通用户','User') }}</option><option value="admin">{{ t('管理员','Administrator') }}</option></select></label><label>{{ t('新密码','Password') }}<input v-model="form.password" :required="!editingUsername" type="password" autocomplete="new-password"></label><label v-if="editingUsername && form.password">{{ t('当前管理员密码','Current administrator password') }}<input v-model="currentPassword" type="password" autocomplete="current-password"></label><label>{{ t('QQ 号码（可选）','QQ number (optional)') }}<input v-model="form.qq" inputmode="numeric"></label><label>{{ t('账户到期时间，留空表示永久','Account expiry, blank means never') }}<input v-model="form.expires_at" type="datetime-local"></label><label class="check"><input v-model="form.enabled" type="checkbox">{{ t('启用账户','Enable account') }}</label><label class="check"><input v-model="form.must_change_password" type="checkbox">{{ t('要求下次登录修改密码','Require password change at next login') }}</label><label class="check"><input v-model="form.alas_visible" type="checkbox">{{ t('在工作台显示 ALAS','Show ALAS in workbench') }}</label></form>
+      <template #footer><button class="btn" type="button" @click="editor=false">{{ t('取消','Cancel') }}</button><button class="btn primary" type="submit" form="user-form" :disabled="busy">{{ t('保存','Save') }}</button></template>
+    </Dialog>
+    <Dialog v-if="permissionsOpen" :title="`${t('访问权限','Access grants')} · ${selectedUser}`" wide @close="cancelPermissions"><section v-if="selected"><h3>{{ t('设备','Devices') }}</h3><div v-for="device in devices" :key="device.device_id" class="grant-row"><strong>{{ device.name }}</strong><label><input :checked="selectedGrants.find(grant => grant.device_id === device.device_id || grant.public_device_id === device.device_id)?.can_view ?? false" type="checkbox" @change="(event) => { const row = selectedGrants.find(grant => grant.device_id === device.device_id || grant.public_device_id === device.device_id); if (row) row.can_view=(event.target as HTMLInputElement).checked; else permissionDraft?.grants.push({username:selectedUser,device_id:device.device_id,public_device_id:device.device_id,assigned:(event.target as HTMLInputElement).checked,can_view:(event.target as HTMLInputElement).checked,can_control:false,device_enabled:device.enabled,effective:(event.target as HTMLInputElement).checked}) }">{{ t('可观看','Can view') }}</label><label><input v-if="selectedGrants.find(grant => grant.device_id === device.device_id || grant.public_device_id === device.device_id)" v-model="selectedGrants.find(grant => grant.device_id === device.device_id || grant.public_device_id === device.device_id)!.can_control" type="checkbox" :disabled="!selectedGrants.find(grant => grant.device_id === device.device_id || grant.public_device_id === device.device_id)?.can_view">{{ t('可控制','Can control') }}</label></div><h3>{{ t('ALAS 配置','ALAS configs') }}</h3><div v-for="name in configNames" :key="name" class="grant-row"><label><input type="checkbox" :checked="selectedBindings.some(binding => binding.config_name === name)" @change="toggleBinding(name,($event.target as HTMLInputElement).checked)">{{ name }}</label><span v-if="selectedBindings.some(binding => binding.config_name === name)" class="binding-options"><label>{{ t('绑定设备','Device') }}<select v-model="selectedBindings.find(binding => binding.config_name === name)!.device_id"><option value="">—</option><option v-for="device in devices" :key="device.device_id" :value="device.device_id">{{ device.name }}</option></select></label><label><input v-model="selectedBindings.find(binding => binding.config_name === name)!.grant_view" type="checkbox">{{ t('授予观看','Grant view') }}</label><label><input v-model="selectedBindings.find(binding => binding.config_name === name)!.can_run" type="checkbox">{{ t('可运行','Run') }}</label><label><input v-model="selectedBindings.find(binding => binding.config_name === name)!.can_edit" type="checkbox">{{ t('可编辑','Edit') }}</label><label><input v-model="selectedBindings.find(binding => binding.config_name === name)!.is_default" type="checkbox">{{ t('默认','Default') }}</label></span></div></section><template #footer><button class="btn" type="button" @click="cancelPermissions">{{ t('取消','Cancel') }}</button><button class="btn primary" :disabled="busy" @click="savePermissions">{{ t('保存权限','Save access') }}</button></template></Dialog>
+    <Dialog v-if="deletingUser" :title="t('确认删除账户','Confirm account deletion')" @close="deletingUser=undefined"><p>{{ t(`确定删除账户「${deletingUser.username}」？此操作不可撤销。`,'This account will be deleted permanently.') }}</p><label class="delete-password">{{ t('当前管理员密码','Current administrator password') }}<input v-model="deletePassword" type="password" autocomplete="current-password"></label><template #footer><button class="btn" type="button" @click="deletingUser=undefined">{{ t('取消','Cancel') }}</button><button class="btn danger" type="button" :disabled="!deletePassword" @click="confirmRemoveUser">{{ t('确认删除','Delete account') }}</button></template></Dialog>
   </main>
 </template>
 
 <style scoped>
-.resource-page{display:grid;gap:16px;min-width:0;color:var(--text)}.page-head,.page-head>div,.actions,.identity,.user-card footer,.grant-row,.binding-options{display:flex;align-items:center}.page-head{justify-content:space-between;gap:14px}.page-head h1{margin:0;font-size:22px}.page-head p{margin:5px 0 0;color:var(--muted)}.actions{gap:8px;flex-wrap:wrap}.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:6px 10px;border:1px solid var(--border);border-radius:9px;background:var(--panel);color:var(--text);font:inherit;cursor:pointer}.btn svg{width:15px;height:15px}.btn.primary{background:var(--brand);border-color:var(--brand);color:white}.btn.danger{color:var(--danger,#bd3333)}.search{display:flex;align-items:center;gap:8px;max-width:460px;padding:0 11px;border:1px solid var(--border);border-radius:10px;background:var(--panel)}.search input{width:100%;height:40px;border:0;outline:0;background:transparent;color:var(--text);font:inherit}.user-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));gap:12px}.user-card{display:grid;gap:14px;padding:16px;border:1px solid var(--border);border-radius:14px;background:var(--panel)}.identity{gap:10px;min-width:0}.identity>div{min-width:0;flex:1}.identity h2{margin:0;overflow-wrap:anywhere;font-size:15px}.identity p{margin:4px 0 0;color:var(--muted);font-size:12px}.avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:12px;background:var(--soft,var(--hover));color:var(--brand)}.avatar svg{width:18px}.status{border-radius:99px;padding:5px 8px;font-size:11px}.status.active{color:#14734a;background:#e7f7ee}.status.inactive{color:var(--muted);background:var(--hover)}dl{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0}dl div{display:grid;gap:4px}dt{color:var(--muted);font-size:11px}dd{margin:0;font-size:12px;overflow-wrap:anywhere}.notice{padding:8px 10px;border-radius:8px;background:#fff6df;color:#806116;font-size:12px}.user-card footer{gap:6px;flex-wrap:wrap}.empty{display:grid;place-items:center;gap:8px;min-height:180px;color:var(--muted)}.error{color:var(--danger,#bd3333)}.form-dialog{position:fixed;inset:0 auto auto 50%;transform:translateX(-50%);width:min(500px,calc(100vw - 26px));max-width:none;max-height:86dvh;overflow:auto;margin:7vh 0 0;padding:22px;border:1px solid var(--border);border-radius:16px;background:var(--panel);color:var(--text);box-shadow:0 24px 80px #12203c38;z-index:20}.form-dialog::backdrop{background:#0b173038}.form-dialog form{display:grid;gap:12px}.form-dialog h2{margin:0}.form-dialog h3{margin:18px 0 8px;font-size:14px}.form-dialog form>label{display:grid;gap:6px}.form-dialog input:not([type=checkbox]),.form-dialog select{min-height:38px;padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:var(--panel);color:var(--text);font:inherit}.form-dialog label.check,.grant-row label{display:flex;align-items:center;gap:7px}.form-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.form-dialog.wide{width:min(760px,calc(100vw - 26px))}.grant-row{gap:12px;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--border)}.grant-row>strong{flex:1}.binding-options{gap:10px;flex-wrap:wrap}.empty svg{width:24px}.muted{color:var(--muted)}@media(max-width:680px){.page-head{align-items:flex-start;flex-direction:column}.actions{width:100%}.user-card footer .btn{flex:1}}
+.resource-page{display:grid;gap:16px;min-width:0;color:var(--text)}.page-head,.page-head>div,.actions,.identity,.user-card footer,.grant-row,.binding-options{display:flex;align-items:center}.page-head{justify-content:space-between;gap:14px}.page-head h1{margin:0;font-size:22px}.page-head p{margin:5px 0 0;color:var(--muted)}.actions{gap:8px;flex-wrap:wrap}.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:6px 10px;border:1px solid var(--border);border-radius:9px;background:var(--panel);color:var(--text);font:inherit;cursor:pointer}.btn svg{width:15px;height:15px}.btn.primary{background:var(--brand);border-color:var(--brand);color:white}.btn.danger{color:var(--danger,#bd3333)}.search{display:flex;align-items:center;gap:8px;max-width:460px;padding:0 11px;border:1px solid var(--border);border-radius:10px;background:var(--panel)}.search input{width:100%;height:40px;border:0;outline:0;background:transparent;color:var(--text);font:inherit}.user-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));gap:12px}.user-card{display:grid;gap:14px;padding:16px;border:1px solid var(--border);border-radius:14px;background:var(--panel)}.identity{gap:10px;min-width:0}.identity>div{min-width:0;flex:1}.identity h2{margin:0;overflow-wrap:anywhere;font-size:15px}.identity p{margin:4px 0 0;color:var(--muted);font-size:12px}.avatar{display:grid;place-items:center;width:36px;height:36px;border-radius:12px;background:var(--soft,var(--hover));color:var(--brand)}.avatar svg{width:18px}.status{border-radius:99px;padding:5px 8px;font-size:11px}.status.active{color:#14734a;background:#e7f7ee}.status.inactive{color:var(--muted);background:var(--hover)}dl{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0}dl div{display:grid;gap:4px}dt{color:var(--muted);font-size:11px}dd{margin:0;font-size:12px;overflow-wrap:anywhere}.notice{padding:8px 10px;border-radius:8px;background:#fff6df;color:#806116;font-size:12px}.user-card footer{gap:6px;flex-wrap:wrap}.empty{display:grid;place-items:center;gap:8px;min-height:180px;color:var(--muted)}.error{color:var(--danger,#bd3333)}.form-dialog{position:fixed;inset:0 auto auto 50%;transform:translateX(-50%);width:min(500px,calc(100vw - 26px));max-width:none;max-height:86dvh;overflow:auto;margin:7vh 0 0;padding:22px;border:1px solid var(--border);border-radius:16px;background:var(--panel);color:var(--text);box-shadow:0 24px 80px #12203c38;z-index:20}.form-dialog::backdrop{background:#0b173038}.form-dialog form{display:grid;gap:12px}.form-dialog h2{margin:0}.form-dialog h3{margin:18px 0 8px;font-size:14px}.form-dialog form>label{display:grid;gap:6px}.form-dialog input:not([type=checkbox]),.form-dialog select{min-height:38px;padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:var(--panel);color:var(--text);font:inherit}.form-dialog label.check,.grant-row label{display:flex;align-items:center;gap:7px}.form-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.form-dialog.wide{width:min(760px,calc(100vw - 26px))}.grant-row{gap:12px;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--border)}.grant-row>strong{flex:1}.binding-options{gap:10px;flex-wrap:wrap}.empty svg{width:24px}.muted{color:var(--muted)}.account-form{display:grid;gap:12px}.account-form>label{display:grid;gap:6px}.account-form input:not([type=checkbox]),.account-form select,.delete-password input{min-height:38px;padding:8px 10px;border:1px solid var(--border);border-radius:9px;background:var(--panel);color:var(--text);font:inherit}.account-form .check{display:flex;align-items:center;gap:8px}.delete-password{display:grid;gap:7px}@media(max-width:680px){.page-head{align-items:flex-start;flex-direction:column}.actions{width:100%}.user-card footer .btn{flex:1}}
 </style>
