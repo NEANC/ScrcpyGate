@@ -323,3 +323,16 @@ test('log archives download as bytes with CSRF and retain structured errors', as
   window.fetch = async () => new Response('<html>oops</html>',{headers:{'Content-Type':'text/html'}});
   await assert.rejects(download, {code:'EDGE_CHALLENGE'});
 });
+
+// Keep shared defaults ahead of the page-specific overrides on every admin route.
+test('admin pages share one stylesheet for navigation and theme tokens', () => {
+  for (const [page,assets] of Object.entries(scripts)) {
+    const css = assets.filter(a => a.includes('.css'));
+    const shell = css.filter(a => a.includes('/admin-shell.css'));
+    const admin = page !== 'login.html' && page !== 'mirror.html';
+    assert.equal(shell.length, Number(admin), page);
+    if (!admin) continue;
+    const local = css.find(a => a.includes('/'+page.replace('.html','-page.css')));
+    if (local) assert.ok(css.indexOf(shell[0]) < css.indexOf(local), page);
+  }
+});
