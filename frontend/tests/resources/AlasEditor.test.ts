@@ -45,6 +45,7 @@ describe('AlasEditor', () => {
     const wrapper = mount(AlasEditor,{props:{config:'alpha'}})
     await flushPromises()
     await wrapper.get('input').setValue('After')
+    expect((wrapper.get('input').element as HTMLInputElement).value).toBe('After')
     await wrapper.get('button.save-field').trigger('click')
     await flushPromises()
     expect(request).toHaveBeenLastCalledWith('/api/alas/config-fields', expect.objectContaining({

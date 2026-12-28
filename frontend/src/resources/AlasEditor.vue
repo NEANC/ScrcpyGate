@@ -27,7 +27,7 @@ async function load(change?:{revision:string;changes:Record<string,unknown>}) {
   loading.value = true
   saving.value = !!change
   failure.value = ''
-  notice.value = t(change ? '保存中…' : '加载中…','Saving…')
+  notice.value = change ? t('保存中…','Saving…') : t('加载中…','Loading…')
   try {
     const response = await request<Page>('/api/alas/config-fields', {
       method:change ? 'PUT' : 'GET', query:{...query.value,...(task.value ? {task:task.value} : {})},
@@ -63,6 +63,8 @@ function updateField(field:Field, event:Event) {
   let value:unknown = target.value
   if (field.type === 'checkbox') value = (target as HTMLInputElement).checked
   if (field.type === 'select') value = field.options?.[Number(target.value)]?.value
+  // Keep the rendered value in sync with the unsaved change across reactive updates.
+  field.value = value
   draft.value = {name:field.name,value}
 }
 
@@ -105,7 +107,7 @@ onBeforeUnmount(() => { sequence++ })
         <select v-if="field.type === 'select'" :id="`alas-field-${field.name}`" :value="field.options?.findIndex(option => Object.is(option.value,field.value))" :disabled="field.disabled || (!!draft && draft.name !== field.name)" @change="updateField(field,$event)">
           <option v-for="(option,index) in field.options ?? []" :key="index" :value="index">{{ option.label }}</option>
         </select>
-        <textarea v-else-if="field.type === 'textarea'" :id="`alas-field-${field.name}`" :value="String(field.value ?? '')" :disabled="!!draft && draft.name !== field.name" @input="updateField(field,$event)" />
+        <textarea v-else-if="field.type === 'textarea'" :id="`alas-field-${field.name}`" :value="String(field.value ?? '')" :disabled="field.disabled || (!!draft && draft.name !== field.name)" @input="updateField(field,$event)" />
         <input v-else :id="`alas-field-${field.name}`" :type="field.type === 'checkbox' ? 'checkbox' : 'text'" :checked="field.type === 'checkbox' ? !!field.value : undefined" :value="field.type === 'checkbox' ? undefined : String(field.value ?? '')" :disabled="field.disabled || (!!draft && draft.name !== field.name)" @input="updateField(field,$event)" />
         <button v-if="draft?.name === field.name" class="btn save-field" type="button" :disabled="loading || saving" @click="saveField"><Save/>{{ t('保存','Save') }}</button>
       </div>
