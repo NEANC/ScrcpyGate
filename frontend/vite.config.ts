@@ -7,7 +7,9 @@ export default defineConfig({
   plugins: [vue(), tailwindcss()],
   base: '/static/',
   build: {
-    manifest: true,
+    outDir: '../server/internal/web/dist',
+    emptyOutDir: true,
+    manifest: 'manifest.json',
     rollupOptions: { input: 'src/main.ts' },
     license: { fileName: 'licenses.txt' },
   },

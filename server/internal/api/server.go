@@ -22,8 +22,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -91,7 +89,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	for _, path := range []string{"/healthz", "/api/access-status"} {
 		s.Get(path, func(w http.ResponseWriter, r *http.Request) { reply(w, 200, M{"ok": true}) })
 	}
-	for path := range pages.Routes {
+	for _, path := range web.Routes {
 		s.Get(path, func(w http.ResponseWriter, r *http.Request) {
 			u := current(r)
 			pages.Serve(w, r, u.Role, u.CSRF, u.MustChange)
@@ -100,12 +98,10 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s.Get("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/svg+xml")
 		w.Header().Set("Cache-Control", "public, max-age=86400")
-		io.WriteString(w, pages.Favicon)
+		io.WriteString(w, web.Favicon)
 	})
-	for _, prefix := range []string{"/static/", "/shared/", "/css/", "/vendor/"} {
-		s.Get(prefix+"*", s.asset)
-		s.Head(prefix+"*", s.asset)
-	}
+	s.Get("/static/assets/*", web.Asset)
+	s.Head("/static/assets/*", web.Asset)
 	s.Get("/api/auth/challenge", s.challenge)
 	s.Post("/api/auth/login", s.login)
 	s.Get(webUIPath+"socket", s.webUISocket)
@@ -193,27 +189,6 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Post("/api/admin/login-guard/unlock", s.policy)
 	})
 	return s, nil
-}
-
-// asset never serves a directory listing or a raw page outside its authenticated handler.
-func (s *Server) asset(w http.ResponseWriter, r *http.Request) {
-	name := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/static"), "/")
-	if !filepath.IsLocal(name) || strings.ContainsAny(name, "\\:") || strings.HasPrefix(name, "pages/") || strings.HasPrefix(name, "pow-extension/") {
-		http.NotFound(w, r)
-		return
-	}
-	path := filepath.Join(s.root, "static", filepath.FromSlash(name))
-	info, e := os.Stat(path)
-	if e != nil || !info.Mode().IsRegular() {
-		http.NotFound(w, r)
-		return
-	}
-	if r.URL.Query().Get("v") != "" {
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	} else {
-		w.Header().Set("Cache-Control", "no-cache")
-	}
-	http.ServeFile(w, r, path)
 }
 
 // current retrieves identity checked once per HTTP request.
@@ -344,7 +319,7 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 			fail(w, 403, "ip_banned")
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/static/") || strings.HasPrefix(r.URL.Path, "/shared/") || strings.HasPrefix(r.URL.Path, "/css/") || strings.HasPrefix(r.URL.Path, "/vendor/") {
+		if strings.HasPrefix(r.URL.Path, "/static/assets/") {
 			next.ServeHTTP(w, r)
 			return
 		}

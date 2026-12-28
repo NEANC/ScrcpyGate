@@ -1,4 +1,4 @@
-import { check, puzzle, type Challenge } from './challenge'
+import { check, puzzle, type Challenge } from './challenge.ts'
 
 // Use two workers as in the existing login protocol, cancelling both on navigation.
 async function runWorkers(challenge: Challenge, signal: AbortSignal, deadline: number) {

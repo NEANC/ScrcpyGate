@@ -1,4 +1,12 @@
 ARG PYTHON_IMAGE=python:3.12-alpine
+FROM --platform=$BUILDPLATFORM node:24-alpine AS web-build
+WORKDIR /src/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/tsconfig.json frontend/vite.config.ts ./
+COPY frontend/src/ src/
+RUN npm run build
+
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS rtc-build
 ARG TARGETARCH
 WORKDIR /src/rtc
@@ -24,6 +32,7 @@ COPY server/go.mod server/go.sum ./
 RUN go mod download && go mod verify
 COPY server/cmd/scrcpygate/ cmd/scrcpygate/
 COPY server/internal/ internal/
+COPY --from=web-build /src/server/internal/web/dist/ internal/web/dist/
 RUN set -eu; \
     export CGO_ENABLED=0 GOOS=linux GOARCH="$TARGETARCH"; \
     go build -mod=readonly -trimpath -ldflags="-s -w" -o /src/scrcpygate ./cmd/scrcpygate; \
@@ -54,7 +63,7 @@ COPY --from=rtc-build /licenses/ /app/licenses/rtc/
 COPY app/version.py app/__init__.py app/
 COPY app/codec/codec-probe.jar app/codec/
 COPY workers/onepush/ workers/onepush/
-COPY static/ static/
+COPY --from=web-build /src/server/internal/web/dist/licenses.txt /app/licenses/frontend.txt
 COPY LICENSE THIRD_PARTY.md VERSION scrcpy-server scrcpy-server-auto-5.1 ./
 ARG SCRCPYGATE_VERSION
 RUN python -c 'import os; from pathlib import Path; from app.version import validate_version; p = Path("VERSION"); p.write_text(validate_version(os.environ.get("SCRCPYGATE_VERSION") or p.read_text().strip()) + "\n")'

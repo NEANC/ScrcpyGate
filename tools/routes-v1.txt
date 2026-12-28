@@ -1,7 +1,4 @@
-MOUNT /static
-MOUNT /shared
-MOUNT /vendor
-MOUNT /css
+MOUNT /static/assets
 GET /favicon.ico
 GET /login
 GET /

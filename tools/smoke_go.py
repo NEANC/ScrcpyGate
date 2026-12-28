@@ -5,6 +5,7 @@ import http.cookiejar
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import socket
 import subprocess
@@ -35,7 +36,12 @@ def check(port):
             time.sleep(0.2)
     else:
         raise RuntimeError("Go preview did not start")
-    assert b"pow-solver.js" in request("/login")
+    page = request("/login")
+    assert b"window.ScrcpyGateConfig" in page and b'id="app"' in page
+    assets = re.findall(rb'(?:href|src)="(/static/assets/[^"]+)"', page)
+    assert len(assets) >= 2
+    for asset in assets:
+        assert request(asset.decode("ascii"))
     assert json.loads(request("/api/auth/challenge?status=1"))["setup_required"]
     password = secrets.token_urlsafe(24)
     auth = json.loads(request("/api/auth/login", {"username": "admin", "password": password,
@@ -73,7 +79,8 @@ def main():
         port = sock.getsockname()[1]
         sock.close()
         env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if k in os.environ}
-        env.update(WEB_SCRCPY_DATA_DIR=tmp, WEB_SCRCPY_INTERNAL_PORT=str(port), WEB_SCRCPY_INTERNAL_BIND="127.0.0.1")
+        env.update(WEB_SCRCPY_DATA_DIR=tmp, WEB_SCRCPY_INTERNAL_PORT=str(port), WEB_SCRCPY_INTERNAL_BIND="127.0.0.1",
+                   SCRCPYGATE_ROOT=str(Path(__file__).resolve().parents[1]))
         password_path = Path(tmp, "initial_admin_password.txt")
         proc = subprocess.Popen([str(exe), "serve"], env=env, cwd=exe.parent)
         try:

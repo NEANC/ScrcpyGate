@@ -13,14 +13,14 @@ import (
 	"time"
 )
 
-// browser uses the actual inline solver, retaining the full signed challenge.
+// browser uses the actual browser verifier, retaining the full signed challenge.
 func browser(t *testing.T, ch any) string {
 	t.Helper()
 	data, e := json.Marshal(ch)
 	if e != nil {
 		t.Fatal(e)
 	}
-	cmd := exec.Command("node", "-e", `global.self=globalThis;require('./static/shared/pow-solver.js');const challenge=JSON.parse(require('fs').readFileSync(0,'utf8'));ScrcpyGatePow.solve(challenge).then(({solution})=>process.stdout.write(btoa(JSON.stringify({challenge,solution}))));`)
+	cmd := exec.Command("node", "--no-warnings", "frontend/tests/proof.ts")
 	cmd.Dir = filepath.Join("..", "..", "..")
 	cmd.Stdin = strings.NewReader(string(data))
 	out, e := cmd.CombinedOutput()
