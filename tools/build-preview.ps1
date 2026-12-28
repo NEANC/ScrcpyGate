@@ -34,6 +34,11 @@ try {
     $env:CGO_ENABLED = '0'
     [void][IO.Directory]::CreateDirectory((Join-Path $stage 'licenses'))
     [void][IO.Directory]::CreateDirectory((Join-Path $stage 'bin'))
+    npm.cmd --prefix frontend ci --no-fund --no-audit
+    if ($LASTEXITCODE) { throw 'Cannot install frontend dependencies' }
+    npm.cmd --prefix frontend run build
+    if ($LASTEXITCODE) { throw 'Cannot build frontend assets' }
+    Copy-Item -LiteralPath 'server\internal\web\dist\licenses.txt' -Destination (Join-Path $stage 'licenses\frontend.txt')
     Build-PreviewBinary server ./cmd/scrcpygate windows amd64 'scrcpygate.exe'
     Copy-PreviewLicenses server ./cmd/scrcpygate
     Build-PreviewBinary rtc . windows amd64 'bin\sg-bridge.exe'
@@ -42,7 +47,7 @@ try {
     Build-PreviewBinary rtc . linux amd64 'bin\sg-android-amd64'
     Copy-PreviewLicenses rtc .
     Copy-Item -LiteralPath (Join-Path (go env GOROOT) 'LICENSE') -Destination (Join-Path $stage 'licenses\Go')
-    $files = git -c core.quotepath=false ls-files -- static/ workers/onepush/ app/codec/codec-probe.jar LICENSE THIRD_PARTY.md VERSION scrcpy-server scrcpy-server-auto-5.1
+    $files = git -c core.quotepath=false ls-files -- workers/onepush/ app/codec/codec-probe.jar LICENSE THIRD_PARTY.md VERSION scrcpy-server scrcpy-server-auto-5.1
     if ($LASTEXITCODE) { throw 'Cannot read the tracked file list' }
     foreach ($file in $files) {
         $path = Join-Path $stage $file
