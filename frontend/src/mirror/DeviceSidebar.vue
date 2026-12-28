@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Bot, Columns2, MonitorSmartphone, Plus, X } from '@lucide/vue'
-import { session,t } from '../app'
+import { dateTime,session,t } from '../app'
 import Brand from '../components/Brand.vue'
 import OrderList from './OrderList.vue'
-import { deviceStatus,type MirrorDevice,type Instance,type Layout } from './model'
+import { alasStatus,deviceStatus,type MirrorDevice,type Instance,type Layout } from './model'
 
 const props=defineProps<{devices:MirrorDevice[];selected:string;linked:string[];instances:Instance[];
   current:string;mode:Layout;alas:boolean;loading:boolean}>()
@@ -38,7 +38,11 @@ const configs=computed(()=>Object.fromEntries(props.instances.map(c=>[c.config_n
         <p v-if="!instances.length" class="muted p-3">{{t('暂无绑定配置','No bound configurations')}}</p>
         <OrderList :ids="instances.map(c=>c.config_name)" :scope="['alas',session.is_admin?'':selected]" v-slot="{id}">
           <button class="row" :data-config="id" :aria-pressed="current===id" @click="$emit('instance',configs[id])">
-            <Bot/><span><strong>{{id}}</strong><small v-if="configs[id].device_name">{{configs[id].device_name}}</small></span>
+            <Bot/><span><strong>{{id}}</strong>
+              <small v-if="configs[id].status" :title="dateTime(configs[id].checked_at)">
+                {{alasStatus(configs[id].status)}}<template v-if="configs[id].task"> · {{configs[id].task}}</template>
+              </small>
+              <small v-else-if="configs[id].device_name">{{configs[id].device_name}}</small></span>
           </button>
         </OrderList>
       </template>

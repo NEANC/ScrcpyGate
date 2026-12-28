@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { Bot, Pencil, Play, RefreshCw, Square } from '@lucide/vue'
 import { request } from '../api'
 import { errorText, t, toast } from '../app'
+import { alasStatus } from './model'
 import Dialog from '../components/Dialog.vue'
 import AlasEditor from '../resources/AlasEditor.vue'
 
@@ -15,12 +16,6 @@ let revision=0
 const selectedAssignment=computed(()=>configs.value.find(item=>item.config_name===selected.value))
 const canRun=computed(()=>status.value.can_run??selectedAssignment.value?.can_run??false)
 const canEdit=computed(()=>status.value.can_edit??selectedAssignment.value?.can_edit??false)
-
-/** Converts the current server state to a translated label. */
-function statusText(){
-  const labels:Record<string,string>={running:t('运行中','Running'),stopped:t('已停止','Stopped'),idle:t('空闲','Idle'),starting:t('启动中','Starting'),stopping:t('停止中','Stopping'),error:t('异常','Error'),unknown:t('未知','Unknown'),unbound:t('未绑定','Unbound')}
-  return labels[status.value.status??'unknown']??status.value.status??t('未知','Unknown')
-}
 
 /** Reads only the selected configuration status after validating an assigned config list when needed. */
 async function load(){
@@ -80,7 +75,7 @@ watch(()=>[props.deviceId,props.config,props.inline,props.enabled],()=>void load
     <p v-if="loading" class="muted">{{t('正在读取 ALAS 状态…','Loading ALAS status…')}}</p>
     <p v-else-if="error" class="error" role="alert">{{error}}</p>
     <template v-else-if="selected">
-      <div class="toolbar"><label v-if="configs.length" class="field">{{t('配置','Configuration')}}<select :value="selected" @change="selectConfig(($event.target as HTMLSelectElement).value)"><option v-for="item in configs" :key="item.config_name" :value="item.config_name">{{item.config_name}}</option></select></label><span class="config-name" v-else>{{selected}}</span><span class="status" :data-state="status.status">{{statusText()}}<small v-if="status.task"> · {{status.task}}</small></span></div>
+      <div class="toolbar"><label v-if="configs.length" class="field">{{t('配置','Configuration')}}<select :value="selected" @change="selectConfig(($event.target as HTMLSelectElement).value)"><option v-for="item in configs" :key="item.config_name" :value="item.config_name">{{item.config_name}}</option></select></label><span class="config-name" v-else>{{selected}}</span><span class="status" :data-state="status.status">{{alasStatus(status.status)}}<small v-if="status.task"> · {{status.task}}</small></span></div>
       <p v-if="status.detail" class="muted">{{status.detail}}</p>
       <div class="actions"><button class="btn primary" :disabled="busy||!canRun||!['idle','stopped','error'].includes(status.status??'')" @click="run('start')"><Play/>{{t('启动','Start')}}</button><button class="btn" :disabled="busy||!canRun||status.status!=='running'" @click="run('stop')"><Square/>{{t('停止','Stop')}}</button><button v-if="canEdit" class="btn" @click="editing=true"><Pencil/>{{t('编辑配置','Edit configuration')}}</button></div>
     </template>

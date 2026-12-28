@@ -12,7 +12,10 @@ vi.mock('../../src/api',()=>({
   ApiError:class extends Error{},
   request:vi.fn(async(path:string)=>path==='/api/workbench/snapshot'?
     {devices:state.rows,workbench_alas_visible:state.enabled,alas_enabled:state.enabled,workbench_features:state.toggles}:
-    {configs:state.bindings}),
+    path==='/api/admin/overview/alas'?
+      {enabled:true,config_statuses:[{config:'Demo',device_id:'a',status:'running',checked_at:Date.now()/1000,task:'Daily'},
+        {config:'Unbound',device_id:'',status:'stopped',checked_at:Date.now()/1000}]}:
+      {configs:state.bindings}),
 }))
 vi.mock('../../src/media',()=>({
   setTargets:vi.fn((targets:()=>Viewer[])=>{state.controls=targets}),
@@ -81,6 +84,20 @@ describe('mirror workbench',()=>{
     expect(state.opts.get('b')!.grid).toBe(true)
     expect(state.viewers.get('b')!.start).toHaveBeenCalledOnce()
     page.unmount()
+  })
+
+  it('lists unbound instances from one admin overview and limits ordinary users to their assignments',async()=>{
+    const admin=mountWorkbench()
+    await flushPromises()
+    expect(admin.get('[data-config="Demo"]').text()).toContain('Daily')
+    expect(admin.find('[data-config="Unbound"]').exists()).toBe(true)
+    admin.unmount()
+    session.is_admin=false
+    const user=mountWorkbench()
+    await flushPromises()
+    expect(user.find('[data-config="Unbound"]').exists()).toBe(false)
+    expect(user.find('[data-config="Demo"]').exists()).toBe(true)
+    user.unmount()
   })
 
   it('opens an instance directly and keeps its editor mounted when switching to split',async()=>{

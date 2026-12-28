@@ -102,8 +102,20 @@ async function refresh() {
   } finally {if(stamp===revision)loading.value=false}
 }
 
+// Probe all instances on initial admin entry and explicit refresh only.
+async function catalogue(probe:boolean) {
+  if(!session.is_admin)return request<{configs:Instance[];default_config:string}>('/api/alas/configs',
+    {query:{device_id:scope.value}})
+  type Row=Omit<Instance,'config_name'>&{config:string}
+  const data=await request<{enabled:boolean;config_statuses:Row[];catalog_error?:string}>('/api/admin/overview/alas',
+    {query:{runtime:probe?1:undefined}})
+  if(data.catalog_error)throw new Error(data.catalog_error)
+  const rows=data.enabled?data.config_statuses:[]
+  return {configs:rows.map(({config,...row})=>({...row,config_name:config})),default_config:''}
+}
+
 // Never ask for a global catalogue on a device-scoped user account.
-async function instances(reset=false) {
+async function instances(reset=false,probe=reset) {
   const stamp=++catalogGeneration
   if(reset) {
     configs.value=[]
@@ -113,8 +125,7 @@ async function instances(reset=false) {
   }
   if(!visibleAlas.value||!session.is_admin&&!scope.value)return
   try {
-    const data=await request<{configs:Instance[];default_config:string}>('/api/alas/configs',
-      {query:scope.value?{device_id:scope.value}:{}})
+    const data=await catalogue(probe)
     if(stamp!==catalogGeneration)return
     configs.value=data.configs??[]
     if(!selectedConfig.value)current.value=configs.value.find(item=>item.config_name===data.default_config)?.config_name||configs.value[0]?.config_name||''
@@ -309,7 +320,7 @@ onBeforeUnmount(()=>{
           <button v-if="visibleAlas" :aria-label="t('联动模式','Linked view')" :aria-pressed="isSplit" @click="layout(isSplit?'single':'split')"><Columns2/><span>{{t('联动','Link')}}</span></button>
           <button v-if="session.is_admin" data-layout="grid" :aria-label="t('总控台','Console')" :aria-pressed="isGrid" @click="layout(isGrid?'single':'grid')"><LayoutGrid/><span>{{t('总控台','Console')}}</span></button>
         </nav>
-        <button class="btn icon" :aria-label="t('刷新设备','Refresh devices')" :disabled="loading" @click="refresh();instances()"><RefreshCw :class="{spin:loading}"/></button>
+        <button class="btn icon" :aria-label="t('刷新设备','Refresh devices')" :disabled="loading" @click="refresh();instances(false,true)"><RefreshCw :class="{spin:loading}"/></button>
         <button class="btn icon" :aria-label="t('显示设置','Display settings')" @click="preferencesOpen=true"><SlidersHorizontal/></button>
         <Notifications v-if="features.notifications!==false"/>
         <button class="btn icon" :aria-label="t('账户','Account')+' '+session.username" @click="accountOpen=true"><UserRound/></button>

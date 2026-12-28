@@ -16,6 +16,20 @@ export interface Instance {
   device_id:string
   device_name?:string
   is_default?:boolean
+  status?:string
+  task?:string
+  checked_at?:number
+}
+
+// The server marks expired samples unknown before returning its cached overview.
+export function alasStatus(status='unknown'){
+  const labels:Record<string,string>={
+    running:t('运行中','Running'),stopped:t('已停止','Stopped'),idle:t('空闲','Idle'),
+    starting:t('启动中','Starting'),stopping:t('停止中','Stopping'),error:t('异常','Error'),
+    waiting:t('等待中','Waiting'),unknown:t('未知','Unknown'),unbound:t('未绑定','Unbound'),
+    disconnected:t('连接中断','Disconnected'),disabled:t('已禁用','Disabled'),
+  }
+  return labels[status]??status
 }
 
 export type Layout='single'|'grid'|'split'|'alas'

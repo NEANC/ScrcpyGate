@@ -108,6 +108,23 @@ def cast_setup(page, url):
         for i, name in enumerate(["Demo", "Second"])
     ]
     page.route("**/api/workbench/snapshot*", snapshot)
+    page.route(
+        "**/api/admin/overview/alas*",
+        lambda r: r.fulfill(
+            json={
+                "enabled": True,
+                "config_statuses": [
+                    {
+                        "config": row["config_name"],
+                        "device_id": row["device_id"],
+                        "status": "stopped",
+                        "checked_at": time.time(),
+                    }
+                    for row in configs
+                ],
+            }
+        ),
+    )
     page.route("**/api/alas/configs*", lambda r: r.fulfill(json={"configs": configs, "default_config": "Demo"}))
     page.route(
         "**/api/alas/config-fields*",
