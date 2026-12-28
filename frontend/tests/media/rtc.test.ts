@@ -1,0 +1,72 @@
+import {afterEach, expect, it, vi} from 'vitest'
+import { decodeHealth, inboundVideo, openReceiver } from '../../src/media/rtc'
+
+afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals()})
+
+// Build cumulative receiver samples at deterministic intervals.
+function sample(i:number,frames=i,decoded=0,bytes=i*4096) {
+  return {timestamp:1000*i,id:'video',ssrc:1,bytesReceived:bytes,framesReceived:frames,framesDecoded:decoded,
+    packetsReceived:i*4,packetsLost:0,type:'inbound-rtp',kind:'video'}
+}
+
+it('distinguishes a stalled decoder from still content, short bursts and clock changes',()=>{
+  const observe=decodeHealth()
+  expect(observe(sample(0))).toBeUndefined()
+  for(let i=1;i<10;i++) expect(observe(sample(i,0,0,0))?.stalled).toBe(false)
+  expect(observe(sample(10))?.stalled).toBe(false)
+  expect(observe(sample(11))?.stalled).toBe(false)
+  expect(observe(sample(12))?.stalled).toBe(true)
+  expect(observe(sample(13,13,1))?.stalled).toBe(false)
+  expect(observe(sample(20))).toBeUndefined()
+  expect(observe({...sample(21),ssrc:2})).toBeUndefined()
+  expect(observe(sample(1))).toBeUndefined()
+})
+
+it('treats only repeated sparse complete frames as evidence of a persistent stall',()=>{
+  const observe=decodeHealth()
+  let stuck=false
+  for(let i=0;i<=20;i++) stuck=observe(sample(i,Math.floor(i/5),0,i*30))?.stalled??false
+  expect(stuck).toBe(true)
+})
+
+it('selects matching video among multiple receiver records and reports deltas',()=>{
+  const values=[{...sample(1),kind:'audio'}, {...sample(2),mid:'v2'}, {...sample(3),mid:'v3'}]
+  const report=new Map(values.map((v,i)=>[i,v])) as unknown as RTCStatsReport
+  expect(inboundVideo(report,'v2')?.timestamp).toBe(2000)
+  expect(inboundVideo(report,'missing')).toBeUndefined()
+  const observe=decodeHealth()
+  observe(sample(1))
+  expect(observe({...sample(2),packetsLost:2})).toMatchObject({received:4,lost:2,kbps:33})
+})
+
+it('declines unsupported H.264 before opening any peer',()=>{
+  vi.stubGlobal('RTCRtpReceiver',{getCapabilities:()=>({codecs:[]})})
+  const peer=vi.fn()
+  vi.stubGlobal('RTCPeerConnection',peer)
+  const decline=vi.fn()
+  openReceiver(document.createElement('video'),{send:vi.fn(),fallback:decline,show:vi.fn(),stats:vi.fn()})
+  expect(decline).toHaveBeenCalled()
+  expect(peer).not.toHaveBeenCalled()
+})
+
+it('tears down an outstanding offer so its late answer cannot replace a new stream',async()=>{
+  vi.useFakeTimers()
+  let resolve!:(value:RTCSessionDescriptionInit)=>void
+  const setLocalDescription=vi.fn(),close=vi.fn(),send=vi.fn(),fallback=vi.fn()
+  vi.stubGlobal('RTCRtpReceiver',{getCapabilities:()=>({codecs:[{mimeType:'video/H264',sdpFmtpLine:'packetization-mode=1'}]})})
+  vi.stubGlobal('RTCPeerConnection',class {
+    addTransceiver=()=>({setCodecPreferences:vi.fn()})
+    createOffer=()=>new Promise<RTCSessionDescriptionInit>(r=>resolve=r)
+    setLocalDescription=setLocalDescription
+    close=close
+  })
+  const session=openReceiver(document.createElement('video'),{send,fallback,show:vi.fn(),stats:vi.fn()})
+  session!.close()
+  resolve({type:'offer',sdp:'old'})
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(close).toHaveBeenCalledTimes(1)
+  expect(send).not.toHaveBeenCalled()
+  expect(setLocalDescription).not.toHaveBeenCalled()
+  expect(fallback).not.toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
+})

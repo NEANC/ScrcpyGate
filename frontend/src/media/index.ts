@@ -1,6 +1,7 @@
 import { isNewerSequence, parseRawPacket, RawStartupQueue, type JMuxerPlayer } from './raw-v2';
 import { request, wsUrl } from '../api';
 import JMuxer from 'jmuxer';
+import { openReceiver } from './rtc';
 
 export type ViewerState = 'starting' | 'playing' | 'retrying' | 'idle' | 'error';
 export interface ViewerOptions {
@@ -52,9 +53,10 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   let rotation = 0;
   let viewerToken = '';
   let rtcEpoch = 0;
-  let rtcPeer: RTCPeerConnection | null = null;
+  let receiver:ReturnType<typeof openReceiver>;
   let rtcActive = false;
-  let rtcStartupTimer = 0;
+  let loaded:(()=>void)|undefined;
+  let lastRate=1;
   let frameReported = false;
   let retryTimer = 0;
   let retryCount = 0;
@@ -97,85 +99,77 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
 
   /** 清空解码器与视频源，避免会话切换显示上一设备画面。 */
   function disposePlayer(): void {
+    if (loaded) video.removeEventListener('loadeddata', loaded);
+    loaded = undefined;
     startup.clear(player || undefined);
     player?.destroy();
     player = null;
+    if (lastRate!==1) video.playbackRate=lastRate=1;
     video.srcObject = null;
     video.removeAttribute('src');
     video.load();
   }
 
-  /** 在服务端提供 Raw v2 RTP helper 时协商 H.264 接收，失败后回到 WS/MSE。 */
-  async function startRtc(epoch: number): Promise<void> {
-    if (options.grid) return;
-    if (!window.RTCPeerConnection || !window.RTCRtpReceiver?.getCapabilities) {
-      sendToSocket(videoSocket, JSON.stringify({ type: 'rtc_fallback', rtc_epoch: epoch, reason: 'unsupported' }));
-      return;
-    }
-    const capabilities = window.RTCRtpReceiver.getCapabilities('video');
-    const codecs = capabilities?.codecs.filter(codec => codec.mimeType.toLowerCase() === 'video/h264') ?? [];
-    if (!codecs.length || typeof video.requestVideoFrameCallback !== 'function') {
-      sendToSocket(videoSocket, JSON.stringify({ type: 'rtc_fallback', rtc_epoch: epoch, reason: 'no_h264' }));
-      return;
-    }
-    rtcPeer?.close();
-    const peer = rtcPeer = new RTCPeerConnection({ iceServers: [] });
-    rtcEpoch = epoch;
-    rtcStartupTimer = window.setTimeout(() => fallbackRtc('startup_timeout'), 6000);
-    const receiver = peer.addTransceiver('video', { direction: 'recvonly' });
-    receiver.setCodecPreferences(codecs);
-    peer.ontrack = event => {
-      if (peer !== rtcPeer || !event.streams[0]) return;
-      video.srcObject = event.streams[0];
-      void video.play().catch(() => fallbackRtc('autoplay'));
-      video.requestVideoFrameCallback(() => {
-        if (peer !== rtcPeer || video.readyState < 2) return;
-        window.clearTimeout(rtcStartupTimer);
-        rtcStartupTimer = 0;
-        rtcActive = true;
-        reportFrameOnce();
-        options.onState('playing');
-        sendToSocket(videoSocket, JSON.stringify({ type: 'rtc_playing', rtc_epoch: rtcEpoch }));
-      });
+  // Use a fresh MSE pipeline after RTC fallback; a destroyed SourceBuffer cannot resume.
+  function startMuxer() {
+    if (player || !videoSocket) return;
+    const socket = videoSocket;
+    awaitingKeyframe = true;
+    lastSequence = lastGeneration = null;
+    video.muted = video.autoplay = video.playsInline = true;
+    loaded = () => {
+      if (socket !== videoSocket || !player || rtcActive) return;
+      reportFrameOnce();
     };
-    peer.onconnectionstatechange = () => {
-      if (peer === rtcPeer && ['failed', 'closed'].includes(peer.connectionState)) fallbackRtc(peer.connectionState);
-      if (peer === rtcPeer && peer.connectionState === 'connected') sendToSocket(videoSocket, JSON.stringify({ type: 'rtc_connected', rtc_epoch: rtcEpoch }));
-    };
-    try {
-      const offer = await peer.createOffer();
-      if (peer !== rtcPeer) return;
-      await peer.setLocalDescription(offer);
-      if (peer.iceGatheringState !== 'complete') {
-        await new Promise<void>(resolve => {
-          const timer = window.setTimeout(resolve, 1500);
-          const done = () => {
-            if (peer.iceGatheringState !== 'complete') return;
-            window.clearTimeout(timer);
-            peer.removeEventListener('icegatheringstatechange', done);
-            resolve();
-          };
-          peer.addEventListener('icegatheringstatechange', done);
-        });
-      }
-      if (peer !== rtcPeer || !peer.localDescription?.sdp) return;
-      sendToSocket(videoSocket, JSON.stringify({ type: 'rtc_offer', rtc_epoch: rtcEpoch, sdp: peer.localDescription.sdp }));
-    } catch { fallbackRtc('offer_failed'); }
+    video.addEventListener('loadeddata',loaded);
+    const muxer = new JMuxer({node:video,mode:'video',flushingTime:0,fps:options.fps||30,
+      videoCodec:'H264',clearBuffer:true,onReady:()=>{
+        if (player!==muxer || socket!==videoSocket) return;
+        if (protocol==='raw-v2' && !startup.flush(player,video)) sendToSocket(socket,JSON.stringify({type:'player_reset'}));
+      }});
+    player=muxer;
+    player.useServerCadence=true;
   }
 
-  /** 回收当前 RTC peer，并通知服务端恢复 WebSocket 视频。 */
-  function fallbackRtc(reason: string): void {
-    const peer = rtcPeer;
-    if (!peer) return;
-    window.clearTimeout(rtcStartupTimer);
-    rtcStartupTimer = 0;
-    rtcPeer = null;
-    rtcActive = false;
-    peer.ontrack = null;
-    peer.onconnectionstatechange = null;
-    peer.close();
-    video.srcObject = null;
-    sendToSocket(videoSocket, JSON.stringify({ type: 'rtc_fallback', rtc_epoch: rtcEpoch, reason }));
+  // Stop the retired receiver before switching to a new epoch or returning to MSE.
+  function fallbackRtc(reason:string,notify=true) {
+    receiver?.close();
+    receiver=undefined;
+    if (rtcActive) {
+      rtcActive=false;
+      disposePlayer();
+      frameReported=false;
+      options.onState('starting');
+      startMuxer();
+    }
+    options.onStats?.({ protocol, fallback:reason });
+    if (notify) sendToSocket(videoSocket,JSON.stringify({type:'rtc_fallback',rtc_epoch:rtcEpoch,reason}));
+  }
+
+  // Keep WS playing until an authenticated receiver has a decoded current frame.
+  function startRtc(epoch:number) {
+    if (options.grid || protocol!=='raw-v2' || !videoSocket || (receiver && epoch===rtcEpoch)) return;
+    if(receiver) fallbackRtc('epoch_changed',false);
+    rtcEpoch=epoch;
+    const socket=videoSocket;
+    receiver=openReceiver(video,{
+      send:message=>sendToSocket(socket,JSON.stringify({...message,rtc_epoch:epoch})),
+      stats:data=>options.onStats?.(data),
+      show:stream=>{
+        if(socket!==videoSocket || epoch!==rtcEpoch) return;
+        disposePlayer();
+        rtcActive=true;
+        video.srcObject=stream;
+        void video.play().catch(()=>{
+          if(socket===videoSocket && rtcActive && epoch===rtcEpoch) fallbackRtc('autoplay');
+        });
+        reportFrameOnce();
+        options.onStats?.({protocol:'webrtc'});
+      },
+      fallback:reason=>{
+        if(socket===videoSocket && epoch===rtcEpoch) fallbackRtc(reason);
+      },
+    });
   }
 
   /** 关闭当前视频 socket、RTC peer 和 MSE 解码器。 */
@@ -183,15 +177,10 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     const socket = videoSocket;
     viewerId = '';
     videoSocket = null;
-    if (rtcPeer) {
-      window.clearTimeout(rtcStartupTimer);
-      rtcStartupTimer = 0;
-      rtcPeer.ontrack = null;
-      rtcPeer.onconnectionstatechange = null;
-      rtcPeer.close();
-      rtcPeer = null;
-      rtcActive = false;
-    }
+    receiver?.close();
+    receiver=undefined;
+    rtcActive=false;
+    rtcEpoch=0;
     if (socket) {
       socket.onclose = socket.onerror = socket.onmessage = socket.onopen = null;
       socket.close(1000);
@@ -351,36 +340,28 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       let message: Record<string, unknown>;
       try { message = JSON.parse(data) as Record<string, unknown>; } catch { return; }
       if (message.type === 'rate_probe') {
-        sendToSocket(videoSocket, JSON.stringify({type:'rate_ack',token:message.token}));
+        sendToSocket(videoSocket, JSON.stringify({type:'rate_ack',token:message.token,media:receiver?.feedback()}));
       } else if (message.type === 'hello') {
         viewerId = String(message.client_id || '');
         bindControl();
         protocol = String(message.video_transport || 'legacy-annexb');
         options.onStats?.({ protocol, session: message.session });
         options.onState('starting');
-        if (protocol === 'raw-v2' || protocol === 'legacy-annexb') {
-          player = new JMuxer({ node: video, mode: 'video', flushingTime: 0, fps: options.fps || 30,
-            videoCodec: 'avc1.42E01E', clearBuffer: true, onReady: () => {
-              if (!player) return;
-              player.mseReady = true;
-              if (!startup.flush(player, video)) sendToSocket(videoSocket, JSON.stringify({ type: 'player_reset' }));
-            } });
-          player.useServerCadence = true;
-        }
-        if (message.rtc === true) void startRtc(Number(message.rtc_epoch || 0));
+        if (protocol === 'raw-v2' || protocol === 'legacy-annexb') startMuxer();
+        if (message.rtc === true) startRtc(Number(message.rtc_epoch || 0));
       } else if (message.type === 'rtc_ready') {
-        void startRtc(Number(message.rtc_epoch || 0));
-      } else if (message.type === 'rtc_answer' && rtcPeer && Number(message.rtc_epoch) === rtcEpoch && typeof message.sdp === 'string') {
-        void rtcPeer.setRemoteDescription({ type: 'answer', sdp: message.sdp }).catch(() => fallbackRtc('answer_failed'));
-      } else if (message.type === 'rtc_fallback' || message.type === 'rtc_upstream_fallback') {
-        fallbackRtc(String(message.reason || 'server_fallback'));
+        startRtc(Number(message.rtc_epoch));
+      } else if (message.type === 'rtc_answer' && message.rtc_epoch===rtcEpoch && typeof message.sdp==='string') {
+        void receiver?.answer(message.sdp,message.restart===true);
+      } else if (message.type==='rtc_upstream_fallback' || (message.type==='rtc_fallback' && message.rtc_epoch===rtcEpoch)) {
+        fallbackRtc(String(message.reason||'server_fallback'),false);
       } else if (message.type === 'viewer_limit') options.onStats?.({ limitSeconds: message.limit_seconds });
       return;
     }
     if (!player || rtcActive) return;
     if (protocol === 'legacy-annexb') {
       player.feed({ video: new Uint8Array(data), duration: Math.round(1000 / (options.fps || 30)), isLastVideoFrameComplete: true });
-      if (video.readyState >= 2) { reportFrameOnce(); options.onState('playing'); }
+      if (video.readyState >= 2) reportFrameOnce();
       return;
     }
     try {
@@ -401,22 +382,29 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       if (packet.keyframe) awaitingKeyframe = false;
       if (packet.width && packet.height) options.onStats?.({ width: packet.width, height: packet.height });
       startup.feed(player, video, packet);
-      if (video.readyState >= 2) {
-        reportFrameOnce();
-        options.onState('playing');
+      if (video.readyState >= 2) reportFrameOnce();
+      if (video.buffered.length) {
+        const edge=video.buffered.end(video.buffered.length-1);
+        const lag=edge-video.currentTime;
+        const rate=lag>0.45?1.12:lag<0.18?1:lastRate;
+        if (rate!==lastRate) video.playbackRate=lastRate=rate;
+        if (lag>1.5 && !video.seeking) video.currentTime=edge-0.12;
       }
-    } catch (error) { options.onNotice(error instanceof Error ? error.message : '视频帧无效'); }
+    } catch (error) {
+      awaitingKeyframe=true;
+      startup.clear(player);
+      sendToSocket(videoSocket,JSON.stringify({type:'player_reset'}));
+      options.onNotice(error instanceof Error ? error.message : '视频帧无效');
+    }
   }
 
-  /** 以浏览器已呈现帧为准报告首帧，避免每个媒体包重复通知工作台。 */
-  /** 以浏览器呈现状态触发一次首帧回调，并重置稳定连接的重试计数。 */
-  function reportFrameOnce(): void {
+  // Do not wait for another packet after the only frame of a static screen.
+  function reportFrameOnce() {
     if (frameReported) return;
-    frameReported = true;
-    retryCount = 0;
-    if (typeof video.requestVideoFrameCallback === 'function' && video.readyState >= 2) {
-      video.requestVideoFrameCallback(() => options.onFrame?.());
-    } else options.onFrame?.();
+    frameReported=true;
+    retryCount=0;
+    options.onState('playing');
+    options.onFrame?.();
   }
 
   /** 启动受 token 约束的视频会话，并绑定本轮 WebSocket 回调。 */
@@ -607,7 +595,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       }
     },
     get owned() { return owned; },
-    get protocol() { return protocol; },
+    get protocol() { return rtcActive?'webrtc':protocol; },
   };
   viewerVideos.set(viewer, video);
   return viewer;
