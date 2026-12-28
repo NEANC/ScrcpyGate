@@ -59,6 +59,10 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   let retryTimer = 0;
   let retryCount = 0;
   let controlHeartbeat = 0;
+  let viewerId = '';
+  let pending: Promise<boolean> | null = null;
+  let finish: ((ok: boolean) => void) | undefined;
+  let clearing = false;
   const pointers = new Map<number, { x: number; y: number }>();
   let rightButton = false;
   let clipboardSequence = 0;
@@ -177,6 +181,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   /** 关闭当前视频 socket、RTC peer 和 MSE 解码器。 */
   function closeVideo(): void {
     const socket = videoSocket;
+    viewerId = '';
     videoSocket = null;
     if (rtcPeer) {
       window.clearTimeout(rtcStartupTimer);
@@ -200,9 +205,11 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       if (!value && owner) options.onControl(false, owner);
       return;
     }
-    if (!value) {
+    if (!value && !clearing) {
+      clearing = true;
       for (const [id, point] of pointers) sendTouch(1, point.x, point.y, id);
       if (rightButton) sendScreen(1);
+      clearing = false;
     }
     owned = value;
     options.onControl(value, owner);
@@ -216,6 +223,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       rightButton = false;
       removeInput();
     } else {
+      installInput();
       controlHeartbeat = window.setInterval(() => sendToSocket(controlSocket, JSON.stringify({ type: 'control_keepalive' })), 30_000);
     }
   }
@@ -342,7 +350,11 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     if (typeof data === 'string') {
       let message: Record<string, unknown>;
       try { message = JSON.parse(data) as Record<string, unknown>; } catch { return; }
-      if (message.type === 'hello') {
+      if (message.type === 'rate_probe') {
+        sendToSocket(videoSocket, JSON.stringify({type:'rate_ack',token:message.token}));
+      } else if (message.type === 'hello') {
+        viewerId = String(message.client_id || '');
+        bindControl();
         protocol = String(message.video_transport || 'legacy-annexb');
         options.onStats?.({ protocol, session: message.session });
         options.onState('starting');
@@ -418,7 +430,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     options.onState('starting');
     const started = await apiRequest<StartResponse>(`/api/devices/${encodeURIComponent(options.deviceId)}/mirror/start`, {});
     if (destroyed || current !== generation) {
-      if (started.viewer_token) void apiRequest(`/api/devices/${encodeURIComponent(options.deviceId)}/mirror/stop-self`, { viewer_token: started.viewer_token });
+      if (started.viewer_token) void apiRequest(`/api/devices/${encodeURIComponent(options.deviceId)}/mirror/stop-self`, { viewer_token: started.viewer_token }).catch(()=>{ /* Reservation expires server-side. */ });
       return;
     }
     if (!started.ok || !started.viewer_token) throw new Error('设备无法启动投屏');
@@ -432,7 +444,13 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     socket.onclose = event => {
       if (videoSocket !== socket || destroyed) return;
       closeVideo();
-      if (event.code === 4401 || event.code === 4403 || event.code === 4410) {
+      viewerToken = '';
+      viewer.release();
+      if (event.code === 4412 || event.code === 1000) {
+        options.onState('idle');
+        return;
+      }
+      if ([4401,4403,4404,4410].includes(event.code)) {
         options.onState('error', event.reason || `投屏连接关闭 (${event.code})`);
         return;
       }
@@ -448,73 +466,96 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     socket.onerror = () => socket.close();
   }
 
+  // Link the authenticated video client to its control socket in either handshake order.
+  function bindControl() {
+    if (viewerId) sendToSocket(controlSocket, JSON.stringify({ type:'bind_viewer',id:viewerId }));
+  }
+
+  // Terminate a pending request and release input before giving up the lease.
+  function release() {
+    const socket = controlSocket;
+    const held = owned;
+    finish?.(false);
+    setOwned(false);
+    controlSocket = null;
+    viewerControlSockets.delete(viewer);
+    if (!socket) return;
+    if (held) sendToSocket(socket, JSON.stringify({ type:'release_control' }));
+    socket.onclose = socket.onerror = socket.onmessage = socket.onopen = null;
+    socket.close();
+  }
+
+  // A viewer can have only one acquisition in flight. Old sockets never update the new lease.
+  function acquire(force=false, onlyIfFree=false): Promise<boolean> {
+    if (destroyed) return Promise.resolve(false);
+    if (owned) return Promise.resolve(true);
+    if (pending) return pending;
+    const socket = controlSocket = new WebSocket(wsUrl(`/ws/devices/${encodeURIComponent(options.deviceId)}/control`));
+    viewerControlSockets.set(viewer,socket);
+    pending = new Promise<boolean>(resolve=>{
+      const timer=window.setTimeout(release,8000);
+      finish=ok=>{
+        window.clearTimeout(timer);
+        finish=undefined;
+        pending=null;
+        resolve(ok);
+      };
+    });
+    socket.onopen=()=>{
+      if (socket!==controlSocket) return;
+      bindControl();
+      sendToSocket(socket,JSON.stringify({type:force?'takeover_control':'acquire_control',force,only_if_free:onlyIfFree}));
+    };
+    socket.onmessage=event=>{
+      if (socket!==controlSocket) return;
+      let message:{type:string;ok?:boolean;owner?:string};
+      try {message=JSON.parse(event.data)} catch {return}
+      if(message.type==='control_lock') {
+        const grant=message.ok===true;
+        setOwned(grant,message.owner||undefined);
+        finish?.(grant);
+        if(!grant) release();
+      } else if(['control_released','control_error','error'].includes(message.type)) release();
+    };
+    socket.onclose=socket.onerror=()=>{if (socket===controlSocket) release()};
+    return pending;
+  }
+
+  // A disconnected or superseded viewer can only cancel its own server reservation.
+  function retire() {
+    const token=viewerToken;
+    viewerToken='';
+    generation++;
+    window.clearTimeout(retryTimer);
+    release();
+    closeVideo();
+    if (token) return request(`/api/devices/${encodeURIComponent(options.deviceId)}/mirror/stop-self`,{
+      method:'POST',body:{viewer_token:token},keepalive:true,
+    });
+  }
+
   const viewer: Viewer = {
-    async start() { destroyed = false; retryCount = 0; frameReported = false; await connectVideo(); },
-    async stop() {
-      generation++;
+    async start() {
+      if (destroyed) return;
       window.clearTimeout(retryTimer);
-      closeVideo();
-      viewer.release();
+      retryCount = 0;
+      await connectVideo();
+    },
+    async stop() {
+      const done=retire();
       options.onState('idle');
-      if (viewerToken) await apiRequest(`/api/devices/${encodeURIComponent(options.deviceId)}/mirror/stop-self`, { viewer_token: viewerToken });
-      viewerToken = '';
+      await done;
     },
     destroy() {
       destroyed = true;
-      generation++;
-      window.clearTimeout(retryTimer);
-      closeVideo();
-      viewer.release();
-      removeInput();
+      void retire()?.catch(()=>{ /* Closing the socket also releases an active viewer. */ });
     },
-    async acquire(force = false, onlyIfFree = false) {
-      if (!controlSocket || controlSocket.readyState !== WebSocket.OPEN) {
-        controlSocket = new WebSocket(wsUrl(`/ws/devices/${encodeURIComponent(options.deviceId)}/control`));
-        viewerControlSockets.set(viewer, controlSocket);
-        controlSocket.onmessage = event => {
-          let message: Record<string, unknown>;
-          try { message = JSON.parse(String(event.data)) as Record<string, unknown>; } catch { return; }
-          if (message.type === 'control_lock' && message.ok === false) setOwned(false, String(message.owner || '') || undefined);
-          else if (message.type === 'control_released' || message.type === 'control_error' || message.type === 'error') setOwned(false);
-        };
-        controlSocket.onclose = () => setOwned(false);
-      }
-      const socket = controlSocket;
-      await new Promise<void>((resolve, reject) => {
-        if (socket.readyState === WebSocket.OPEN) return resolve();
-        socket.addEventListener('open', () => resolve(), { once: true });
-        socket.addEventListener('error', () => reject(new Error('控制连接失败')), { once: true });
-      });
-      installInput();
-      return new Promise<boolean>((resolve, reject) => {
-        const onMessage = (event: MessageEvent<string>) => {
-          let message: Record<string, unknown>;
-          try { message = JSON.parse(event.data) as Record<string, unknown>; } catch { return; }
-          if (message.type !== 'control_lock') return;
-          window.clearTimeout(timer);
-          socket.removeEventListener('message', onMessage);
-          setOwned(message.ok === true, String(message.owner || '') || undefined);
-          resolve(owned);
-        };
-        const timer = window.setTimeout(() => {
-          socket.removeEventListener('message', onMessage);
-          removeInput();
-          reject(new Error('控制请求超时'));
-        }, 8000);
-        socket.addEventListener('message', onMessage);
-        sendToSocket(socket, JSON.stringify({ type: force ? 'takeover_control' : 'acquire_control', force, only_if_free: onlyIfFree }));
-      });
-    },
-    release() {
-      if (owned) sendToSocket(controlSocket, JSON.stringify({ type: 'release_control' }));
-      setOwned(false);
-      if (controlSocket) { controlSocket.close(); controlSocket = null; }
-      removeInput();
-    },
+    acquire,
+    release,
     send(data) {
       if (!owned) return false;
       const sent = sendToSocket(controlSocket, data);
-      if (!sent) setOwned(false);
+      if (!sent && !clearing) release();
       if (sent) {
         for (const target of synchronizedTargets()) {
           if (target !== viewer && target.owned) {

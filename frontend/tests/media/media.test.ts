@@ -59,6 +59,7 @@ function setup(): { video: HTMLVideoElement; viewer: Viewer; state: ReturnType<t
     readyState: { value: 2, configurable: true },
   });
   video.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 720, bottom: 1280, width: 720, height: 1280, toJSON() {} });
+  video.load = vi.fn();
   video.setPointerCapture = vi.fn();
   const state = vi.fn(), control = vi.fn(), frame = vi.fn();
   const viewer = createViewer(video, { deviceId: 'test-device', onState: state, onControl: control, onNotice: vi.fn(), onFrame: frame });
@@ -96,6 +97,66 @@ describe('Raw v2 video', () => {
 });
 
 describe('Viewer lifecycle and input', () => {
+  it('coalesces a pending acquire and releases it even before the socket has opened', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const {viewer}=setup();
+    const a=viewer.acquire(), b=viewer.acquire();
+    expect(sockets).toHaveLength(1);
+    viewer.destroy();
+    expect(await Promise.all([a,b])).toEqual([false,false]);
+    expect(viewer.owned).toBe(false);
+    expect(await viewer.acquire()).toBe(false);
+  });
+
+  it('binds the viewer ID, acknowledges rate probes and never retries a server stop', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const fetcher=vi.fn(async () => Response.json({ok:true, viewer_token:'temporary'}));
+    vi.stubGlobal('fetch',fetcher);
+    const {viewer,state}=setup();
+    try {
+      await viewer.start();
+      const stream=sockets[0];
+      stream.open();
+      stream.message(JSON.stringify({type:'hello',client_id:'v1',video_transport:'raw-v2'}));
+      stream.message(JSON.stringify({type:'rate_probe',token:'probe'}));
+      expect(stream.sent.some(x=>typeof x==='string'&&JSON.parse(x).type==='rate_ack')).toBe(true);
+      const acquiring=viewer.acquire();
+      const lease=sockets[1];
+      lease.open();
+      await Promise.resolve();
+      expect(lease.sent).toContain(JSON.stringify({type:'bind_viewer',id:'v1'}));
+      lease.message(JSON.stringify({type:'control_lock',ok:true}));
+      expect(await acquiring).toBe(true);
+      stream.onclose!(new CloseEvent('close',{code:4412,reason:'viewer ended'}));
+      await vi.advanceTimersByTimeAsync(35000);
+      expect(viewer.owned).toBe(false);
+      expect(lease.readyState).toBe(3);
+      expect(state.mock.calls.at(-1)?.[0]).toBe('idle');
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {viewer.destroy();vi.useRealTimers()}
+  });
+
+  it('drops the previous lease callback instead of overriding a new grant',async()=>{
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const {viewer}=setup();
+    const first=viewer.acquire();
+    sockets[0].open();
+    await Promise.resolve();
+    sockets[0].message(JSON.stringify({type:'control_lock',ok:true}));
+    await first;
+    const late=sockets[0].onclose;
+    viewer.release();
+    const second=viewer.acquire();
+    sockets[1].open();
+    await Promise.resolve();
+    sockets[1].message(JSON.stringify({type:'control_lock',ok:true}));
+    expect(await second).toBe(true);
+    late?.(new CloseEvent('close'));
+    expect(viewer.owned).toBe(true);
+    viewer.destroy();
+  });
+
   it('starts playback, reports the first frame, and rejects stale frames', async () => {
     vi.stubGlobal('WebSocket', FakeSocket);
     muxerFeed.mockReset();
