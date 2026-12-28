@@ -130,14 +130,17 @@ onMounted(() => {
 <template>
   <section class="card stack">
     <header class="page-head">
-      <h2>{{ t('日志与缓存占用', 'Log storage & cache') }}</h2>
+      <div>
+        <h2>{{ t('日志与缓存占用', 'Log storage & cache') }}</h2>
+        <small class="muted">{{ t('磁盘与内存分开统计', 'Disk and memory usage are shown separately') }}</small>
+      </div>
       <button class="btn" :disabled="loading" @click="inventory()">
         <RefreshCw />
         {{ t('检查占用', 'Check usage') }}
       </button>
     </header>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <div class="grid sm:grid-cols-3 gap-4" v-if="report">
+    <div class="storage-grid" v-if="report">
       <div>
         <span class="muted">{{ t('运行日志', 'Runtime logs') }}</span>
         <h2>{{ size(report.active_bytes + report.rotated_bytes) }}</h2>
@@ -171,7 +174,7 @@ onMounted(() => {
   <section class="card stack">
     <h2>{{ t('日志保存时长', 'Retention') }}</h2>
     <template v-if="days">
-      <div class="grid gap-4 sm:grid-cols-3">
+      <div class="storage-grid">
         <label class="field">
           {{ t('审计日志', 'Audit logs') }}
           <Retention v-model="days.logRetentionDays" :disabled="busy" />
@@ -197,3 +200,9 @@ onMounted(() => {
   </section>
   <Runtime area="logs" />
 </template>
+<style scoped>
+.storage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; }
+.storage-grid > div { padding: 14px; background: var(--bg); border-radius: 12px; }
+.storage-grid h2 { font-size: 22px; margin: 4px 0; font-variant-numeric: tabular-nums; }
+.storage-grid small { color: var(--muted); }
+</style>

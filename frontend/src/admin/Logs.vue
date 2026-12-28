@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { Download, RefreshCw, ShieldCheck } from '@lucide/vue';
+import { Archive, Download, FilterX, ListFilter, RefreshCw, Search, ShieldCheck } from '@lucide/vue';
 import { request, saveFile } from '../api';
 import { dateTime, errorText, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
@@ -47,7 +47,7 @@ const isAudit = computed(() => tab.value === 'audit');
 const tabs = computed(() => ({
   audit: t('安全审计', 'Audit'),
   runtime: t('运行日志', 'Runtime'),
-  maintenance: t('日志维护', 'Maintenance'),
+  maintenance: t('日志维护', 'Log maintenance'),
 }));
 const categories = computed(() => ({
   login: t('登录', 'Sign-in'),
@@ -74,6 +74,11 @@ const empty = {
 };
 const search = ref({ audit: { ...empty }, runtime: { ...empty } });
 const filter = computed(() => (isAudit.value ? search.value.audit : search.value.runtime));
+const expanded = ref(false);
+const activeFilters = computed(() => {
+  const { actor, device_id, category, outcome, target, severity, source } = filter.value;
+  return [actor, device_id, category, outcome, target, severity, source].filter(Boolean).length;
+});
 const records = ref<Audit[]>([]);
 const facets = ref<Facets>();
 const size = ref(0);
@@ -338,33 +343,55 @@ onBeforeUnmount(() => {
     <header class="page-head">
       <div>
         <h1>{{ t('日志审计', 'Logs & audit') }}</h1>
-        <p v-if="lastRead && tab !== 'maintenance'">{{ t('上次刷新', 'Updated') }} · {{ dateTime(lastRead) }}</p>
-      </div>
-      <div class="actions">
-        <template v-if="tab !== 'maintenance'">
-          <label class="toolbar">
-            <input type="checkbox" class="switch" v-model="auto" />
-            {{ t('每分钟刷新', 'Refresh every minute') }}
-          </label>
-          <button class="btn" :disabled="loading" @click="load()">
-            <RefreshCw :class="{ spin: loading }" />
-            {{ t('刷新', 'Refresh') }}
-          </button>
-        </template>
-        <button class="btn" :disabled="saving || loading" @click="exportLogs(true)">
-          <Download />
-          {{ t('导出完整日志', 'Export archive') }}
-        </button>
+        <p>{{ t('运行日志与安全审计事件记录', 'Runtime logs and security audit events') }}</p>
       </div>
     </header>
-    <nav class="tabs">
-      <button v-for="(title, key) in tabs" :key="key" :class="{ active: tab === key }" @click="select(key)">
+    <nav class="tabs" :aria-label="t('日志视图切换', 'Log views')">
+      <button v-for="(title, key) in tabs" :key="key" :aria-pressed="tab === key" :class="{ active: tab === key }" @click="select(key)">
         {{ title }}
+        <span v-if="key !== 'maintenance'" class="count">
+          {{ key === 'audit' ? (next === undefined ? '—' : size) : (meta ? runtime.length : '—') }}
+        </span>
       </button>
     </nav>
-    <LogStorage v-if="tab === 'maintenance'" />
-    <template v-else>
-      <section class="card stack">
+    <section class="card stack">
+      <header class="page-head">
+        <div v-if="tab !== 'maintenance'">
+          <h2>{{ t('运行日志与安全审计', 'Runtime logs & security audit') }}</h2>
+          <small class="muted" v-if="lastRead">{{ t('上次刷新', 'Updated') }} · {{ dateTime(lastRead) }}</small>
+        </div>
+        <h2 v-else>{{ t('日志归档', 'Log archive') }}</h2>
+        <div class="actions">
+          <template v-if="tab !== 'maintenance'">
+            <label class="toolbar">
+              <input type="checkbox" class="switch" v-model="auto" />
+              {{ t('每分钟刷新', 'Refresh every minute') }}
+            </label>
+            <button v-if="isAudit" class="btn" :disabled="verifying" @click="verify">
+              <ShieldCheck />
+              {{ t('检查完整性', 'Verify integrity') }}
+            </button>
+            <button class="btn" :disabled="loading" @click="load()">
+              <RefreshCw :class="{ spin: loading }" />{{ t('刷新', 'Refresh') }}
+            </button>
+            <div class="toolbar">
+              <select v-model="format" :aria-label="t('导出格式', 'Export format')">
+                <option value="csv">CSV</option>
+                <option value="json">JSON</option>
+                <option value="txt">TXT</option>
+              </select>
+              <button class="btn primary" :disabled="loading || saving || !bounds || !!failure" @click="exportLogs()">
+                <Download />
+                {{ t('导出筛选结果', 'Export results') }}
+              </button>
+            </div>
+          </template>
+          <button class="btn" :disabled="saving || loading" @click="exportLogs(true)">
+            <Archive />{{ t('导出完整日志', 'Export archive') }}
+          </button>
+        </div>
+      </header>
+      <template v-if="tab !== 'maintenance'">
         <div v-if="!isAudit" class="toolbar">
           <select
             :aria-label="t('日志文件', 'Log file')"
@@ -402,13 +429,16 @@ onBeforeUnmount(() => {
           </p>
         </div>
         <div class="toolbar filterbar">
-          <input
-            type="search"
-            :placeholder="t('搜索日志', 'Search logs')"
-            class="flex-1"
-            v-model.trim="filter.keyword"
-            @keydown.enter="load()"
-          />
+          <label class="keyword">
+            <Search />
+            <input
+              type="search"
+              :aria-label="t('搜索日志', 'Search logs')"
+              :placeholder="isAudit ? t('搜索审计关键词', 'Search audit events') : t('搜索关键词', 'Search runtime logs')"
+              v-model.trim="filter.keyword"
+              @keydown.enter="load()"
+            />
+          </label>
           <select v-model="filter.range" :aria-label="t('时间范围', 'Time range')">
             <option value="today">{{ t('今天', 'Today') }}</option>
             <option value="1">{{ t('最近 24 小时', 'Last 24 hours') }}</option>
@@ -422,13 +452,17 @@ onBeforeUnmount(() => {
             <input type="datetime-local" :aria-label="t('结束', 'Until')" v-model="filter.to" />
             <small v-if="!bounds" class="error">{{ t('请检查时间范围', 'Check date range') }}</small>
           </template>
+          <button class="btn" :aria-expanded="expanded" aria-controls="extra-filters" @click="expanded = !expanded">
+            <ListFilter />{{ t('更多筛选', 'More filters') }}
+            <span v-if="activeFilters" class="count">{{ activeFilters }}</span>
+          </button>
           <button class="btn" @click="Object.assign(filter, empty)">
+            <FilterX />
             {{ t('清空条件', 'Clear filters') }}
           </button>
         </div>
-        <details>
-          <summary class="cursor-pointer text-muted">{{ t('更多筛选', 'More filters') }}</summary>
-          <div class="toolbar mt-3" v-if="isAudit">
+        <div v-show="expanded" id="extra-filters">
+          <div class="filter-grid" v-if="isAudit">
             <select v-model="filter.actor" :aria-label="t('用户', 'User')">
               <option value="">{{ t('全部用户', 'All users') }}</option>
               <option value="none">{{ t('未认证用户', 'Anonymous') }}</option>
@@ -450,7 +484,7 @@ onBeforeUnmount(() => {
             </select>
             <input v-model.trim="filter.target" :placeholder="t('目标 ID', 'Target ID')" />
           </div>
-          <div class="toolbar mt-3" v-else>
+          <div class="filter-grid" v-else>
             <select v-model="filter.severity" :aria-label="t('级别', 'Severity')">
               <option value="">{{ t('全部级别', 'All levels') }}</option>
               <option v-for="level in ['debug', 'info', 'warning', 'error', 'critical', 'unknown']" :key="level">
@@ -473,15 +507,11 @@ onBeforeUnmount(() => {
               </option>
             </select>
           </div>
-        </details>
-        <div class="page-head">
+        </div>
+        <div class="toolbar text-xs text-muted">
           <div class="actions">
             <b>{{ isAudit ? size : visible.length }} {{ t('条记录', 'records') }}</b>
             <template v-if="isAudit">
-              <button class="btn" :disabled="verifying" @click="verify">
-                <ShieldCheck />
-                {{ t('检查完整性', 'Verify integrity') }}
-              </button>
               <label class="toolbar">
                 <input type="checkbox" v-model="raw" />
                 {{ t('原始记录', 'Raw') }}
@@ -491,17 +521,6 @@ onBeforeUnmount(() => {
                 {{ t('自动换行', 'Wrap') }}
               </label>
             </template>
-          </div>
-          <div class="toolbar">
-            <select v-model="format" :aria-label="t('导出格式', 'Export format')">
-              <option value="csv">CSV</option>
-              <option value="json">JSON</option>
-              <option value="txt">TXT</option>
-            </select>
-            <button class="btn" :disabled="loading || saving || !bounds || !!failure" @click="exportLogs()">
-              <Download />
-              {{ t('导出筛选结果', 'Export results') }}
-            </button>
           </div>
         </div>
         <div v-if="isAudit && integrity" class="toolbar">
@@ -596,7 +615,10 @@ onBeforeUnmount(() => {
         >
           {{ t('加载更多', 'Load more') }}
         </button>
-      </section>
+      </template>
+    </section>
+    <LogStorage v-if="tab === 'maintenance'" />
+    <template v-else>
       <AuditDetail v-if="event" :item="event" @close="event = undefined" />
       <Dialog v-if="detail" :title="t('日志详情', 'Log entry')" wide @close="index = -1">
         <div class="stack">
@@ -637,13 +659,21 @@ onBeforeUnmount(() => {
   </div>
 </template>
 <style scoped>
-@media (max-width: 700px) {
-  .filterbar input[type='search'] {
-    flex-basis: 100%;
-  }
+.page { container-type: inline-size; }
+.count { font-size: 11px; font-weight: 600; border-radius: 1em; padding: 2px 7px; background: color-mix(in srgb, currentColor 10%, transparent); }
+.filterbar { padding-top: 12px; border-top: 1px solid var(--border); gap: 8px; }
+.keyword { position: relative; flex: 1 1 220px; min-width: 0; }
+.keyword svg { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.keyword input { width: 100%; padding-left: 36px; }
+.filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px; }
+.filter-grid > * { min-width: 0; }
+@container (max-width: 700px) {
+  .keyword { flex-basis: 100%; }
+  .filterbar > select { flex: 1 1 auto; }
   .records,
   .records tbody {
     display: block;
+    min-width: 0;
   }
   .records thead {
     position: absolute;

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
+import { Activity, ArrowUpRight, Ban, Monitor, ScrollText, ShieldCheck } from '@lucide/vue';
 import { t } from '../app';
 import Access from './Access.vue';
 import Bans from './Bans.vue';
@@ -7,6 +8,7 @@ import Guard from './Guard.vue';
 import LoginSessions from './LoginSessions.vue';
 import Runtime from '../settings/Runtime.vue';
 
+const icons = { access: Activity, bans: Ban, login: ShieldCheck, sessions: Monitor };
 const tabs = computed<Record<string, string>>(() => ({
   access: t('访问记录', 'Access records'),
   bans: t('IP 封禁', 'IP bans'),
@@ -37,18 +39,24 @@ function openBan(address: string) {
 }
 </script>
 <template>
-  <div class="page">
-    <h1>{{ t('安全机制', 'Security') }}</h1>
+  <div class="page security">
+    <header class="page-head">
+      <div>
+        <h1>{{ t('安全机制', 'Security') }}</h1>
+        <p>{{ t('查看访问情况，管理来源限制与登录保护。', 'Review access, manage IP restrictions and protect sign-ins.') }}</p>
+      </div>
+      <a class="btn" href="/logs"><ScrollText />{{ t('操作审计', 'Audit log') }}<ArrowUpRight /></a>
+    </header>
     <nav class="tabs" :aria-label="t('安全机制', 'Security')">
       <a
         v-for="(title, key) in tabs"
         :key="key"
         :href="'#' + key"
         :aria-current="selected === key ? 'page' : undefined"
-        class="flex-none py-2.5 text-muted font-medium"
-        :class="{ current: selected === key }"
+        class="inline-flex flex-none items-center gap-2"
+        :class="{ active: selected === key }"
       >
-        {{ title }}
+        <component :is="icons[key as keyof typeof icons]" />{{ title }}
       </a>
     </nav>
     <Access v-if="visited.has('access')" v-show="selected === 'access'" @ban="openBan" />
@@ -61,8 +69,21 @@ function openBan(address: string) {
   </div>
 </template>
 <style scoped>
-.current {
-  color: var(--primary);
-  border-bottom: 2px solid currentColor;
+.security { container-type: inline-size; }
+@container (max-width: 720px) {
+  .tabs svg { display: none; }
+  .security :deep(.security-list :is(table, tbody)) { display: block; min-width: 0; }
+  .security :deep(.security-list thead) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .security :deep(.security-list tr) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+    align-items: center;
+    border-top: 1px solid var(--border);
+    padding: 12px 0;
+  }
+  .security :deep(.security-list td) { padding: 0; border: none; overflow-wrap: anywhere; white-space: normal; }
+  .security :deep(.security-list td:last-child) { grid-column: 1 / -1; text-align: right; }
+  .security :deep(.security-list [data-label]::before) { content: attr(data-label); display: block; color: var(--muted); font-size: 11px; }
 }
 </style>

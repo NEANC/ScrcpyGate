@@ -144,11 +144,6 @@ async function events(target: string) {
     <header class="page-head">
       <div>
         <h2>{{ t('IP 封禁', 'IP bans') }}</h2>
-        <p v-if="page">
-          {{ t('生效中', 'Active') }} {{ page.counters.active }} · {{ t('永久', 'Permanent') }}
-          {{ page.counters.permanent }} · {{ t('今日新增', 'Today') }} {{ page.counters.created_today }} ·
-          {{ t('事件', 'Events') }} {{ page.counters.events }}
-        </p>
       </div>
       <div class="actions">
         <label class="toolbar">
@@ -165,9 +160,20 @@ async function events(target: string) {
         </button>
       </div>
     </header>
+    <dl v-if="page" class="grid grid-cols-2 md:grid-cols-4 gap-2">
+      <div v-for="[title, count] in [
+        [t('生效中', 'Active'), page.counters.active],
+        [t('永久', 'Permanent'), page.counters.permanent],
+        [t('今日新增', 'Today'), page.counters.created_today],
+        [t('事件', 'Events'), page.counters.events],
+      ]" :key="title" class="rounded-xl bg-surface p-3">
+        <dt class="text-xs text-muted">{{ title }}</dt>
+        <dd class="text-xl font-semibold tabular-nums">{{ count }}</dd>
+      </div>
+    </dl>
     <p v-if="failure" role="alert" class="error">{{ failure }}</p>
     <template v-if="page">
-      <div class="table-wrap" v-if="page.items.length">
+      <div class="table-wrap security-list" v-if="page.items.length">
         <table>
           <thead>
             <tr>
@@ -195,13 +201,13 @@ async function events(target: string) {
                   }}
                 </small>
               </td>
-              <td class="wrap-anywhere">{{ row.reason || '—' }}</td>
-              <td :title="dateTime(row.created_ts)">
+              <td class="wrap-anywhere" :data-label="t('原因', 'Reason')">{{ row.reason || '—' }}</td>
+              <td :data-label="t('操作人', 'Actor')" :title="dateTime(row.created_ts)">
                 {{ row.actor }}
                 <small class="block text-muted">{{ dateTime(row.updated_ts) }}</small>
               </td>
               <td>
-                <div class="flex gap-2 whitespace-nowrap justify-end">
+                <div class="flex flex-wrap gap-2 whitespace-nowrap justify-end">
                   <button class="btn" :disabled="busy" @click="events(row.ip)">
                     {{ t('事件', 'Events') }}
                   </button>

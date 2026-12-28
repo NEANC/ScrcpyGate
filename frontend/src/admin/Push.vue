@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watchEffect } from 'vue';
-import { RefreshCw, Save, Send } from '@lucide/vue';
+import { ArrowUpRight, Bell, CalendarClock, CalendarX, Radio, RefreshCw, Save, Send, WifiOff } from '@lucide/vue';
 import { request } from '../api';
 import { dateTime, errorText, t, toast } from '../app';
 import labels from './pushLabels.json';
@@ -35,6 +35,12 @@ interface Source {
   recipient_field?: string;
 }
 const names: Record<string, string[]> = labels;
+const eventIcons = { device_offline: WifiOff, account_expiring: CalendarClock, account_expired: CalendarX };
+const hints = computed<Record<string, string>>(() => ({
+  device_offline: t('通知管理员和有查看权限的用户', 'Admins and users with viewing access'),
+  account_expiring: t('到期前提醒用户续期', 'Remind users before expiry'),
+  account_expired: t('账户到期后通知用户', 'Notify users after expiry'),
+}));
 const events = computed<Record<string, string>>(() => ({
   device_offline: t('设备离线', 'Device offline'),
   account_expiring: t('账户即将到期', 'Account expiring'),
@@ -272,35 +278,31 @@ onMounted(() => {
 });
 </script>
 <template>
-  <div class="page">
+  <div class="page push-page">
     <header class="page-head">
       <div>
         <h1>{{ t('通知推送', 'Notifications') }}</h1>
         <p>{{ t('通过 OnePush 发送设备和账户提醒。', 'Deliver device and account alerts via OnePush.') }}</p>
       </div>
-      <span v-if="saved" class="tag" :class="{ success: saved.enabled }">
-        {{
-          saved.enabled
-            ? t('已启用', 'Enabled')
-            : saved.configured
-              ? t('已停用', 'Disabled')
-              : t('未配置', 'Not configured')
-        }}
-      </span>
     </header>
     <div v-if="failure && !saved" class="actions">
       <p class="error" role="alert">{{ failure }}</p>
       <button class="btn" @click="load">{{ t('重试', 'Retry') }}</button>
     </div>
-    <div class="grid items-start gap-5 min-[961px]:grid-cols-[minmax(0,3fr)_minmax(290px,2fr)]">
-      <form class="card" v-if="saved" @submit.prevent="save">
-        <fieldset class="stack" :disabled="busy">
+    <div class="push-layout">
+      <form class="stack" v-if="saved" @submit.prevent="save">
+        <fieldset class="card stack" :disabled="busy">
           <div class="page-head">
-            <h2>{{ t('推送渠道', 'Delivery channel') }}</h2>
-            <label class="toolbar">
-              {{ t('自动推送', 'Automatic alerts') }}
-              <input type="checkbox" v-model="enabled" class="switch" />
-            </label>
+            <h2><Radio />{{ t('推送渠道', 'Delivery channel') }}</h2>
+            <span class="tag" :class="{ success: saved.enabled }">
+              {{
+                saved.enabled
+                  ? t('已启用', 'Enabled')
+                  : saved.configured
+                    ? t('已停用', 'Disabled')
+                    : t('未配置', 'Not configured')
+              }}
+            </span>
           </div>
           <select name="channel" v-model="channel" :aria-label="t('推送渠道', 'Channel')">
             <option v-for="p in saved.providers" :key="p.name" :value="p.name">{{ name(p.name) }}</option>
@@ -427,18 +429,27 @@ onMounted(() => {
               </button>
             </div>
           </details>
-          <h3>{{ t('推送事件', 'Events') }}</h3>
-          <div class="toolbar">
-            <label v-for="(text, event) in events" :key="event" class="toolbar">
-              <input type="checkbox" v-model="chosen" :value="event" />
-              {{ text }}
+        </fieldset>
+        <fieldset class="card stack" :disabled="busy">
+          <div class="page-head">
+            <h2><Bell />{{ t('自动推送', 'Automatic alerts') }}</h2>
+            <label class="toolbar">
+              {{ t('启用', 'Enable') }}
+              <input type="checkbox" role="switch" v-model="enabled" class="switch" />
+            </label>
+          </div>
+          <div>
+            <label v-for="(text, event) in events" :key="event" class="event-row">
+              <component :is="eventIcons[event as keyof typeof eventIcons]" class="text-accent" />
+              <span><b>{{ text }}</b><small class="muted block">{{ hints[event] }}</small></span>
+              <input type="checkbox" class="switch" role="switch" v-model="chosen" :value="event" />
             </label>
           </div>
           <p v-if="failure" class="error" role="alert">{{ failure }}</p>
           <div class="actions">
             <button class="btn primary" type="submit">
               <Save />
-              {{ t('保存配置', 'Save settings') }}
+              {{ t('保存渠道与自动推送', 'Save channel and alerts') }}
             </button>
             <small class="muted" v-if="dirty">{{ t('有未保存的更改', 'Unsaved changes') }}</small>
           </div>
@@ -446,12 +457,18 @@ onMounted(() => {
       </form>
       <div class="stack">
         <form class="card stack" v-if="saved" @submit.prevent="test">
-          <h2>{{ t('测试通知', 'Test notification') }}</h2>
-          <select v-model="testEvent" :aria-label="t('模拟事件', 'Sample event')">
-            <option value="test">{{ t('连通性测试', 'Connectivity test') }}</option>
-            <option v-for="(text, event) in events" :value="event" :key="event">{{ text }}</option>
-          </select>
-          <div class="rounded-lg bg-surface p-3.5" v-if="sample">
+          <div class="page-head">
+            <h2><Send />{{ t('测试推送', 'Test delivery') }}</h2>
+            <a href="/users">{{ t('管理收件人', 'Manage recipients') }}<ArrowUpRight /></a>
+          </div>
+          <label class="field">
+            {{ t('模拟事件', 'Sample event') }}
+            <select v-model="testEvent" :aria-label="t('模拟事件', 'Sample event')">
+              <option value="test">{{ t('连通性测试', 'Connectivity test') }}</option>
+              <option v-for="(text, event) in events" :value="event" :key="event">{{ text }}</option>
+            </select>
+          </label>
+          <div class="rounded-xl bg-surface p-3.5" v-if="sample">
             <b>{{ sample.title }}</b>
             <p>{{ sample.message }}</p>
           </div>
@@ -475,7 +492,11 @@ onMounted(() => {
           </button>
         </form>
         <form class="card stack" @submit.prevent="saveSource">
-          <h2>{{ t('ALAS 推送模板', 'ALAS push template') }}</h2>
+          <div class="page-head">
+            <h2>{{ t('ALAS 错误推送', 'ALAS error notifications') }}</h2>
+            <a href="/alas">{{ t('管理 ALAS', 'Manage ALAS') }}<ArrowUpRight /></a>
+          </div>
+          <small class="muted">{{ t('由 ALAS 独立发送，仅用于新绑定。', 'ALAS sends these independently for new bindings.') }}</small>
           <label class="field">
             {{ t('模板配置', 'Source profile') }}
             <select v-model="source" :disabled="!original || savingSource">
@@ -498,42 +519,53 @@ onMounted(() => {
             {{ t('保存 ALAS 模板', 'Save ALAS template') }}
           </button>
         </form>
+        <section class="card stack">
+          <div class="page-head">
+            <div>
+              <h2>{{ t('最近投递', 'Recent deliveries') }}</h2>
+              <p>{{ t('自动事件投递，测试请求不计入', 'Automatic deliveries only. Tests are not listed.') }}</p>
+            </div>
+            <button class="btn" @click="deliveries" :disabled="loadingHistory">
+              <RefreshCw />
+              {{ t('刷新', 'Refresh') }}
+            </button>
+          </div>
+          <p v-if="historyError" role="alert" class="error">{{ historyError }}</p>
+          <p v-else-if="!history.length" class="empty">{{ t('暂无投递记录', 'No deliveries yet') }}</p>
+          <div v-for="(row, i) in history" :key="i" class="page-head delivery">
+            <div>
+              <b>{{ row.username }}</b>
+              · {{ events[row.event] || row.event }}
+              <p class="muted">
+                {{ dateTime(row.created_at) }} · {{ t('尝试次数', 'Attempts') }} {{ row.attempts }}
+                <span v-if="row.state === 'pending' && row.next_attempt_at">
+                  · {{ t('重试时间', 'Retry at') }} {{ dateTime(row.next_attempt_at) }}
+                </span>
+              </p>
+            </div>
+            <span class="tag" :class="{ success: row.state === 'sent', danger: row.state === 'failed' }">
+              {{ deliveryStates[row.state] || row.state }}
+            </span>
+          </div>
+        </section>
       </div>
     </div>
-    <section class="card stack">
-      <div class="page-head">
-        <h2>{{ t('投递记录', 'Delivery history') }}</h2>
-        <button class="btn" @click="deliveries" :disabled="loadingHistory">
-          <RefreshCw />
-          {{ t('刷新', 'Refresh') }}
-        </button>
-      </div>
-      <p v-if="historyError" role="alert" class="error">{{ historyError }}</p>
-      <p v-else-if="!history.length" class="empty">{{ t('暂无投递记录', 'No deliveries yet') }}</p>
-      <div v-for="(row, i) in history" :key="i" class="page-head">
-        <div>
-          <b>{{ row.username }}</b>
-          · {{ events[row.event] || row.event }}
-          <p class="muted">
-            {{ dateTime(row.created_at) }} · {{ t('尝试次数', 'Attempts') }} {{ row.attempts }}
-            <span v-if="row.state === 'pending' && row.next_attempt_at">
-              · {{ t('重试时间', 'Retry at') }} {{ dateTime(row.next_attempt_at) }}
-            </span>
-          </p>
-        </div>
-        <span class="tag" :class="{ success: row.state === 'sent', danger: row.state === 'failed' }">
-          {{ deliveryStates[row.state] || row.state }}
-        </span>
-      </div>
-    </section>
   </div>
 </template>
 <style scoped>
-fieldset {
-  padding: 0;
-  margin: 0;
-  border: 0;
+.push-page { max-width: 1100px; container-type: inline-size; }
+.push-layout { display: grid; gap: 18px; align-items: start; }
+@container (min-width: 800px) {
+  .push-layout { grid-template-columns: minmax(0, 1.35fr) minmax(310px, 1fr); }
 }
+h2, a { display: inline-flex; align-items: center; gap: 7px; }
+h2 svg, a { color: var(--primary); }
+a { font-size: 13px; }
+.event-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 10px 0; cursor: pointer; }
+.event-row + .event-row, .delivery, details { border-top: 1px solid var(--border); }
+.delivery, details { padding-top: 10px; }
+.delivery, p { overflow-wrap: anywhere; }
+fieldset { margin: 0; min-inline-size: 0; }
 summary {
   cursor: pointer;
   font-weight: 550;

@@ -132,7 +132,7 @@ onMounted(() => void load());
 <template>
   <section class="card stack" :aria-busy="busy">
     <header class="page-head">
-      <h2>{{ t('访问记录', 'Access records') }}</h2>
+      <h2>{{ t('访问明细', 'Access details') }}</h2>
       <div class="actions">
         <button class="btn" :disabled="busy" @click="load()">
           <RefreshCw />
@@ -150,7 +150,7 @@ onMounted(() => void load());
         </button>
       </div>
     </header>
-    <div class="page-head" v-if="records">
+    <div class="toolbar rounded-xl bg-surface p-3" v-if="records">
       <label class="toolbar">
         <input class="switch" type="checkbox" v-model="enabled" :disabled="busy" @change="save" />
         {{ t('记录日常访问明细', 'Collect access details') }}
@@ -160,10 +160,10 @@ onMounted(() => void load());
         <Retention v-model="days" :disabled="busy" @change="save" />
       </label>
     </div>
-    <form class="toolbar items-end" @submit.prevent="load()">
+    <form class="access-filters" @submit.prevent="load()">
       <label class="field">
         {{ t('来源 IP', 'Source IP') }}
-        <input v-model.trim="query.source_ip" placeholder="IPv4 / IPv6" />
+        <input v-model.trim="query.source_ip" type="search" placeholder="IPv4 / IPv6" />
       </label>
       <label class="field">
         {{ t('时间范围', 'Time range') }}
@@ -185,7 +185,7 @@ onMounted(() => void load());
         {{ t('状态码', 'HTTP code') }}
         <input type="number" min="100" max="599" v-model="query.status" />
       </label>
-      <label class="toolbar self-center">
+      <label class="toolbar min-h-9">
         <input type="checkbox" v-model="query.poll" />
         {{ t('含后台轮询', 'Include admin polls') }}
       </label>
@@ -193,7 +193,7 @@ onMounted(() => void load());
     </form>
     <p v-if="failure" role="alert" class="error">{{ failure }}</p>
     <template v-if="records">
-      <div class="table-wrap" v-if="records.items.length">
+      <div class="table-wrap security-list" v-if="records.items.length">
         <table>
           <thead>
             <tr>
@@ -209,9 +209,9 @@ onMounted(() => void load());
             <tr v-for="r in records.items" :key="r.id">
               <td>{{ dateTime(r.ts) }}</td>
               <td>{{ r.source_ip }}</td>
-              <td class="wrap-anywhere">{{ r.method }} {{ r.route_template || r.path_sample }}</td>
-              <td :class="{ error: r.status >= 400 }">{{ r.status }}</td>
-              <td>
+              <td class="wrap-anywhere" :data-label="t('请求', 'Request')">{{ r.method }} {{ r.route_template || r.path_sample }}</td>
+              <td><span class="tag" :class="r.status >= 400 ? 'danger' : 'success'">{{ r.status }}</span></td>
+              <td :data-label="t('用户', 'User')">
                 {{ r.account || (r.identity === 'anonymous' ? t('未登录', 'Anonymous') : r.identity) }}
               </td>
               <td>
@@ -236,3 +236,14 @@ onMounted(() => void load());
     </template>
   </section>
 </template>
+<style scoped>
+.access-filters {
+  display: grid;
+  grid-template-columns: minmax(160px, 2fr) repeat(3, minmax(94px, 1fr)) auto auto;
+  align-items: end;
+  gap: 10px;
+}
+@container (max-width: 830px) {
+  .access-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+</style>

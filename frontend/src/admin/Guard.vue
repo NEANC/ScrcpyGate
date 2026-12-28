@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { RefreshCw, Save } from '@lucide/vue';
+import { Activity, RefreshCw, Save, ShieldCheck, SlidersHorizontal } from '@lucide/vue';
 import { request } from '../api';
 import { errorText, t, toast } from '../app';
 
@@ -183,126 +183,161 @@ onMounted(() => {
 onBeforeUnmount(() => window.clearInterval(timer));
 </script>
 <template>
-  <section class="card stack">
-    <header class="page-head">
-      <h2>{{ t('登录保护', 'Login protection') }}</h2>
-      <small class="tag" v-if="data">
-        {{
-          data.overridden.length
-            ? t('后台自定义', 'Custom')
-            : data.deployment_configured
-              ? t('部署配置', 'Deployment')
-              : t('系统默认', 'Default')
-        }}
-      </small>
-    </header>
-    <p v-if="failure" role="alert" class="error">{{ failure }}</p>
-    <form v-if="draft" @submit.prevent="save()">
-      <fieldset class="m-0 min-w-0 border-none p-0 stack" :disabled="busy">
-        <div class="toolbar">
-          <label class="toolbar">
-            <input type="checkbox" class="switch" v-model="draft.enabled" />
-            {{ t('登录保护', 'Protection') }}
-          </label>
-          <label class="toolbar">
-            <input type="checkbox" class="switch" v-model="draft.captcha_enabled" />
-            {{ t('人机验证', 'Human verification') }} · PoW
-          </label>
-          <div class="actions sm:ml-auto">
-            <button type="button" class="btn" v-for="p in profiles" :key="p[0]" @click="preset(p)">
-              {{ p[0] }}
-            </button>
+  <div class="guard-layout">
+    <section class="card stack">
+      <header class="page-head">
+        <h2 class="toolbar"><ShieldCheck class="text-accent" />{{ t('登录保护', 'Login protection') }}</h2>
+        <small class="tag" v-if="data">
+          {{
+            data.overridden.length
+              ? t('后台自定义', 'Custom')
+              : data.deployment_configured
+                ? t('部署配置', 'Deployment')
+                : t('系统默认', 'Default')
+          }}
+        </small>
+      </header>
+      <p v-if="failure" role="alert" class="error">{{ failure }}</p>
+      <form v-if="draft" @submit.prevent="save()">
+        <fieldset class="m-0 min-w-0 border-none p-0 stack" :disabled="busy">
+          <div class="toolbar">
+            <label class="toolbar">
+              <input type="checkbox" class="switch" v-model="draft.enabled" />
+              {{ t('登录保护', 'Protection') }}
+            </label>
+            <label class="toolbar">
+              <input type="checkbox" class="switch" v-model="draft.captcha_enabled" />
+              {{ t('人机验证', 'Human verification') }} · PoW
+            </label>
           </div>
-        </div>
-        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          <div class="field" v-for="[key, name, min, max] in fields" :key="key">
-            <label :for="key">{{ name }}</label>
-            <div class="flex gap-2">
-              <input
-                v-if="units[key]"
-                :id="key"
-                required
-                type="number"
-                :name="key"
-                :min="min / units[key]!"
-                :max="max / units[key]!"
-                step="any"
-                :value="draft[key] / units[key]!"
-                @input="draft[key] = Math.round(($event.target as HTMLInputElement).valueAsNumber * units[key]!)"
-              />
-              <input
-                v-else
-                :id="key"
-                required
-                type="number"
-                :name="key"
-                :min="min"
-                :max="max"
-                v-model.number="draft[key]"
-              />
-              <select v-if="units[key]" v-model="units[key]" :aria-label="name + t('单位', ' unit')" class="max-w-24">
-                <option :value="1">{{ t('秒', 's') }}</option>
-                <option :value="60">{{ t('分钟', 'min') }}</option>
-                <option :value="3600">{{ t('小时', 'h') }}</option>
-              </select>
+          <div class="page-head">
+            <h3>{{ t('保护强度', 'Protection level') }}</h3>
+            <div class="actions">
+              <button type="button" class="btn" v-for="p in profiles" :key="p[0]" @click="preset(p)">
+                {{ p[0] }}
+              </button>
             </div>
           </div>
-        </div>
-        <div class="toolbar">
-          <button type="button" class="btn" :disabled="testing" @click="benchmark">
-            {{ t('本机试算', 'Benchmark') }}
+          <div class="guard-fields">
+            <template v-for="[key, name, min, max] in fields" :key="key">
+              <h3 v-if="key === 'captcha_ttl_seconds'" class="col-span-full">{{ t('人机验证', 'Human verification') }} · PoW</h3>
+              <div class="field">
+                <label :for="key">{{ name }}</label>
+                <div class="flex gap-2">
+                  <input
+                    v-if="units[key]"
+                    :id="key"
+                    required
+                    type="number"
+                    :name="key"
+                    :min="min / units[key]!"
+                    :max="max / units[key]!"
+                    step="any"
+                    :value="draft[key] / units[key]!"
+                    @input="draft[key] = Math.round(($event.target as HTMLInputElement).valueAsNumber * units[key]!)"
+                  />
+                  <input
+                    v-else
+                    :id="key"
+                    required
+                    type="number"
+                    :name="key"
+                    :min="min"
+                    :max="max"
+                    v-model.number="draft[key]"
+                  />
+                  <select v-if="units[key]" v-model="units[key]" :aria-label="name + t('单位', ' unit')" class="max-w-24">
+                    <option :value="1">{{ t('秒', 's') }}</option>
+                    <option :value="60">{{ t('分钟', 'min') }}</option>
+                    <option :value="3600">{{ t('小时', 'h') }}</option>
+                  </select>
+                </div>
+              </div>
+            </template>
+          </div>
+          <div class="toolbar">
+            <button type="button" class="btn" :disabled="testing" @click="benchmark">
+              {{ t('本机试算', 'Benchmark') }}
+            </button>
+            <span class="muted" v-if="cost">
+              {{ t('预计每题', 'Estimated per challenge') }}
+              {{ Math.round(cost * 2 ** draft.captcha_bits_base) }} –
+              {{ Math.round(cost * 2 ** draft.captcha_bits_max) }} ms
+            </span>
+            <span
+              v-if="cost * 2 ** draft.captcha_bits_max >= Math.min(30000, draft.captcha_ttl_seconds * 1000 - 1000)"
+              class="error"
+            >
+              {{ t('当前难度可能导致验证超时', 'Verification may time out') }}
+            </span>
+          </div>
+          <div class="actions">
+            <button class="btn primary" :disabled="!dirty">
+              <Save />
+              {{ t('保存设置', 'Save settings') }}
+            </button>
+            <button type="button" class="btn" @click="save(true)">
+              {{ t('恢复默认', 'Restore defaults') }}
+            </button>
+          </div>
+        </fieldset>
+      </form>
+    </section>
+    <aside class="stack">
+      <section v-if="data" class="card stack">
+        <h2 class="toolbar"><SlidersHorizontal class="text-accent" />{{ t('当前策略', 'Current policy') }}</h2>
+        <p v-if="!data.config.enabled" class="muted">{{ t('登录保护已关闭', 'Login protection is off') }}</p>
+        <dl v-else class="stack">
+          <div class="page-head">
+            <dt>{{ t('人机验证', 'Human verification') }}</dt>
+            <dd>{{ data.config.captcha_enabled ? t('失败次数', 'Failures') + ' ≥ ' + data.config.captcha_after_failures : t('关闭', 'Off') }}</dd>
+          </div>
+          <div class="page-head">
+            <dt>{{ t('临时封禁阈值', 'Lockout threshold') }}</dt>
+            <dd>{{ data.config.lockout_threshold }} / {{ data.config.failure_window_seconds }} s</dd>
+          </div>
+          <div class="page-head">
+            <dt>{{ t('封禁时长', 'Lockout duration') }}</dt>
+            <dd>{{ data.config.lockout_seconds }} s</dd>
+          </div>
+        </dl>
+      </section>
+      <section class="card stack">
+        <header class="page-head">
+          <h2 class="toolbar"><Activity class="text-accent" />{{ t('登录限制', 'Lockouts') }} · {{ data?.locked.length ?? 0 }}</h2>
+          <button class="btn" :disabled="busy" @click="refresh()">
+            <RefreshCw />
+            {{ t('刷新', 'Refresh') }}
           </button>
-          <span class="muted" v-if="cost">
-            {{ t('预计每题', 'Estimated per challenge') }}
-            {{ Math.round(cost * 2 ** draft.captcha_bits_base) }} –
-            {{ Math.round(cost * 2 ** draft.captcha_bits_max) }} ms
-          </span>
-          <span
-            v-if="cost * 2 ** draft.captcha_bits_max >= Math.min(30000, draft.captcha_ttl_seconds * 1000 - 1000)"
-            class="error"
-          >
-            {{ t('当前难度可能导致验证超时', 'Verification may time out') }}
-          </span>
-        </div>
-        <div class="actions">
-          <button class="btn primary" :disabled="!dirty">
-            <Save />
-            {{ t('保存设置', 'Save settings') }}
-          </button>
-          <button type="button" class="btn" @click="save(true)">
-            {{ t('恢复默认', 'Restore defaults') }}
-          </button>
-        </div>
-      </fieldset>
-    </form>
-  </section>
-  <section class="card stack">
-    <header class="page-head">
-      <h2>{{ t('登录限制', 'Lockouts') }} · {{ data?.locked.length ?? 0 }}</h2>
-      <button class="btn" :disabled="busy" @click="refresh()">
-        <RefreshCw />
-        {{ t('刷新', 'Refresh') }}
-      </button>
-    </header>
-    <template v-if="data">
-      <div v-for="e in [...data.locked, ...data.active]" :key="e.key" class="page-head">
-        <div>
-          <b>{{ e.ip }}</b>
-          <p>
-            {{
-              e.retry_after
-                ? t('剩余 ', 'Remaining ') + Math.max(0, e.retry_after - elapsed) + 's'
-                : t('失败次数 ', 'Failures ') + e.failures
-            }}
+        </header>
+        <template v-if="data">
+          <div v-for="e in [...data.locked, ...data.active]" :key="e.key" class="page-head">
+            <div>
+              <b>{{ e.ip }}</b>
+              <p>
+                {{
+                  e.retry_after
+                    ? t('剩余 ', 'Remaining ') + Math.max(0, e.retry_after - elapsed) + 's'
+                    : t('失败次数 ', 'Failures ') + e.failures
+                }}
+              </p>
+            </div>
+            <button class="btn" :disabled="busy" @click="refresh(e.key)">
+              {{ e.retry_after ? t('解除', 'Unlock') : t('清除', 'Clear') }}
+            </button>
+          </div>
+          <p v-if="!data.locked.length && !data.active.length" class="empty">
+            {{ t('当前没有封禁或失败计数', 'No current lockouts or failures') }}
           </p>
-        </div>
-        <button class="btn" :disabled="busy" @click="refresh(e.key)">
-          {{ e.retry_after ? t('解除', 'Unlock') : t('清除', 'Clear') }}
-        </button>
-      </div>
-      <p v-if="!data.locked.length && !data.active.length" class="empty">
-        {{ t('当前没有封禁或失败计数', 'No current lockouts or failures') }}
-      </p>
-    </template>
-  </section>
+        </template>
+      </section>
+    </aside>
+  </div>
 </template>
+<style scoped>
+.guard-layout { display: grid; align-items: start; gap: 18px; max-width: 1100px; width: 100%; margin: auto; }
+.guard-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 214px), 1fr)); }
+@container (min-width: 800px) {
+  .guard-layout { grid-template-columns: minmax(0, 1.35fr) minmax(310px, 1fr); }
+}
+</style>

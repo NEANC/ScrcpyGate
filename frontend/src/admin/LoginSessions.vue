@@ -80,7 +80,7 @@ onMounted(refresh);
       </button>
     </header>
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
-    <div class="table-wrap" v-if="groups.length">
+    <div class="table-wrap security-list" v-if="groups.length">
       <table>
         <thead>
           <tr>
@@ -106,10 +106,10 @@ onMounted(refresh);
                 {{ group.latest.user_agent }}
               </small>
             </td>
-            <td :title="t('登录时间 ', 'Signed in ') + dateTime(group.latest.created_at)">
+            <td :data-label="t('最后活动', 'Last active')" :title="t('登录时间 ', 'Signed in ') + dateTime(group.latest.created_at)">
               {{ dateTime(group.latest.last_seen_at) }}
             </td>
-            <td>{{ dateTime(group.latest.expires_at) }}</td>
+            <td :data-label="t('到期时间', 'Expires')">{{ dateTime(group.latest.expires_at) }}</td>
             <td>
               <button
                 class="btn danger whitespace-nowrap"
@@ -124,5 +124,6 @@ onMounted(refresh);
         </tbody>
       </table>
     </div>
+    <p v-else-if="!busy && !failure" class="empty">{{ t('暂无登录会话', 'No sign-ins') }}</p>
   </section>
 </template>
