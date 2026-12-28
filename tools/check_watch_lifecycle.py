@@ -210,6 +210,7 @@ def main():
             window.setTimeout=realTimer; window.clearTimeout=realClear;
           }
         }""")
+        page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/shared/page-runtime.js"))
         page.add_script_tag(path=str(Path(__file__).resolve().parents[1] / "static/shared/mirror-grid.js"))
         # Drive a real tile button and its HTTP/WS adapter. Only the server, decoder,
         # and long backoff delays are simulated; verify decoded input as well as UI state.

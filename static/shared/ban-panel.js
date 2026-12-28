@@ -43,11 +43,7 @@
   function api() { return window.ScrcpyGateApi; }
   function tr(text) { return window.ScrcpyGateI18n ? window.ScrcpyGateI18n.t(text) : text; }
 
-  function escapeText(value) {
-    return String(value === null || value === undefined ? '' : value).replace(/[&<>"']/g, function (ch) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
-    });
-  }
+  const escapeText = window.ScrcpyGateUi.escapeHtml;
 
   function num(value) {
     var parsed = Number(value);

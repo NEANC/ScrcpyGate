@@ -97,11 +97,7 @@
     options = options || {};
     var tr = options.tr || function (value) { return String(value == null ? '' : value); };
     // Both the title and notification details are inserted into HTML.
-    function escHtml(value) {
-      return String(value == null ? '' : value).replace(/[&<>"']/g, function (character) {
-        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character];
-      });
-    }
+    const escHtml = window.ScrcpyGateUi.escapeHtml;
     const api = global.ScrcpyGateApi;
     const display = global.ScrcpyGateDashboard;
     var closeFixedPops = options.closeFixedPops || function () {};

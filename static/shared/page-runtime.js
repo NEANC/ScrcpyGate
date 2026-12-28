@@ -5,6 +5,12 @@
   var existing = window.ScrcpyGateUi || {};
   var modalStack = [];
 
+  // Text and quoted attributes share the same escaping rules.
+  const entities = { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' };
+  function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => entities[ch]);
+  }
+
   function topModal() { return modalStack[modalStack.length - 1]; }
 
   function canFocus(node) {
@@ -135,6 +141,7 @@
   }
 
   window.ScrcpyGateUi = Object.assign(existing, {
+    escapeHtml,
     toast: existing.toast || toast,
     modal: existing.modal || { open: modalOpen, close: modalClose },
     bindVisibility: existing.bindVisibility || bindVisibility

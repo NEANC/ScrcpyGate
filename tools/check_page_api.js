@@ -14,6 +14,28 @@ function client() {
   return api;
 }
 
+// Shared UI helpers keep attribute values safe and expiry dates local across time zones.
+test('shared UI escapes attributes and counts calendar days through local midnight', () => {
+  const window = {}, document = {addEventListener() {}};
+  for (const name of ['page-runtime','session']) {
+    vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/'+name+'.js'),'utf8'), {window, document, Date});
+  }
+  const {escapeHtml} = window.ScrcpyGateUi;
+  assert.equal(escapeHtml(`<&"'>`),'&lt;&amp;&quot;&#39;&gt;');
+  assert.deepEqual([null,undefined,0,false].map(escapeHtml),['','','0','false']);
+  const {timestampDate,fmtTs,dateStr,calendarDaysUntil} = window.ScrcpyGateSession;
+  const end = new Date();
+  end.setDate(end.getDate()+30);
+  end.setHours(23,59,59,0);
+  for (const value of [end, end.getTime(), String(end.getTime()/1000), fmtTs(end), dateStr(end)]) {
+    assert.equal(calendarDaysUntil(value),30);
+  }
+  assert.equal(timestampDate(dateStr(end)).getHours(),0);
+  assert.equal(timestampDate('99999999999999999'),null);
+  assert.equal(calendarDaysUntil(''),null);
+  assert.equal(calendarDaysUntil('invalid'),null);
+});
+
 // Browser focus needs to stay in the originating keyboard gesture.
 test('local actions run synchronously and failures stay catchable', async () => {
   const api = client();
@@ -54,6 +76,18 @@ function workbenchClient(notify = () => {}) {
   window.ScrcpyGateSession.current = () => ({roleKey:'admin'});
   return window.ScrcpyGateApi;
 }
+
+// The same date must survive a round trip even west of UTC and across DST.
+test('user expiry saves the selected local day through 23:59:59 and clears explicitly',async () => {
+  const api = workbenchClient();
+  api.request = async (_,opts) => opts.body;
+  const saved = await api.configured('users.update',{params:{id:'u'},body:{expiry:'2026-03-08'}});
+  assert.equal(saved.expires_at,new Date(2026,2,8,23,59,59).getTime()/1000);
+  const cleared = await api.configured('users.update',{params:{id:'u'},body:{expiry:''}});
+  assert.equal(cleared.expires_at,null);
+  const unchanged = await api.configured('users.update',{params:{id:'u'},body:{enabled:false}});
+  assert.ok(!('expires_at' in unchanged));
+});
 
 // A failed read must never multiply requests or bypass the permission-scoped snapshot.
 test('devices keep one snapshot per refresh, including network failures', async () => {
@@ -164,7 +198,9 @@ test('log queries, maintenance and exports work without V2', async () => {
 test('audit labels follow the locale and the strongest event signal', () => {
   let lang = 'zh-CN';
   const window = {ScrcpyGateI18n:{getLang:() => lang}};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/audit-mapping.js'),'utf8'), {window});
+  for (const name of ['session','audit-mapping']) {
+    vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/'+name+'.js'),'utf8'), {window, document:{addEventListener() {}}});
+  }
   const labels = window.ScrcpyGateDashboard;
   const event = Object.freeze({action:'mirror_start',severity:'error',outcome:'success',reason:'device_offline'});
   assert.equal(labels.title(event),'设备离线');
@@ -189,7 +225,7 @@ test('the mirror inbox localizes live notices and sends numeric read IDs without
   const all = {addEventListener:(_, handler) => { markAll = handler; }};
   const document = {addEventListener() {}, getElementById:id => ({'notify-list':list,'notify-mark-all':all})[id]};
   const window = {ScrcpyGateConfig:{endpoints},ScrcpyGateI18n:{getLang:() => lang, on:fn => { translate = fn; }}};
-  for (const name of ['api','session','mirror-notifications','audit-mapping']) {
+  for (const name of ['api','session','page-runtime','mirror-notifications','audit-mapping']) {
     vm.runInNewContext(fs.readFileSync(require.resolve('../static/shared/'+name+'.js'),'utf8'),{window, document});
   }
   window.ScrcpyGateApi.request = async (path, options) => {

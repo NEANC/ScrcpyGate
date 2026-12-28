@@ -16,11 +16,7 @@
   var state = { beforeId: null, loading: false, sequence: 0, records: [] };
 
   // Escape server values before inserting a row.
-  function esc(value) {
-    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
-    });
-  }
+  const esc = window.ScrcpyGateUi.escapeHtml;
 
   // Present request times in the local timezone.
   function timeLabel(seconds) {

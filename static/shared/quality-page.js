@@ -22,7 +22,7 @@
       }
 
       function $(id) { return document.getElementById(id); }
-      function esc(s) { var d = document.createElement('div'); d.textContent = String(s == null ? '' : s); return d.innerHTML; }
+      const esc = window.ScrcpyGateUi.escapeHtml;
       function tr(s) { return window.ScrcpyGateI18n ? window.ScrcpyGateI18n.t(String(s == null ? '' : s)) : String(s == null ? '' : s); }
       var dashboard = window.ScrcpyGateDashboard || {};
       function refreshIcons() { if (window.lucide) { window.lucide.createIcons(); } }

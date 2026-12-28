@@ -2,9 +2,7 @@
   'use strict';
   if (window.lucide) { lucide.createIcons(); }
 
-    function escDash(value) {
-      return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; });
-    }
+    const escDash = window.ScrcpyGateUi.escapeHtml;
     function icon(name) { return '<i data-lucide="' + name + '" aria-hidden="true"></i>'; }
     function dashList(payload) { return window.ScrcpyGateApi.list(payload); }
     function dashNormalizeEntry(item) {
@@ -819,17 +817,11 @@
         };
       }).filter(function (item) { return !!item; });
     }
+    // The live session card only shows the local time.
     function fmtDashTime(value) {
       if (!value) return '—';
-      var raw = String(value).trim();
-      var date;
-      if (/^[+-]?\d+(?:\.\d+)?$/.test(raw)) {
-        var numeric = Number(raw);
-        date = new Date(Math.abs(numeric) >= 1000000000000 ? numeric : numeric * 1000);
-      } else {
-        date = new Date(raw.replace(' ', 'T'));
-      }
-      return isNaN(date.getTime()) ? String(value) : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const date = window.ScrcpyGateSession.timestampDate(value);
+      return date ? date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : String(value);
     }
     function dashSessionsFromDevices(items) {
       return items.filter(function (d) { return d.streaming === true || d.mirroring === true; }).map(function (d) {

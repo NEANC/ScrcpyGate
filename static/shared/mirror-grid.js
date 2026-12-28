@@ -28,11 +28,7 @@
   function create(options) {
     options = options || {};
     var tr = options.tr || function (value) { return String(value == null ? '' : value); };
-    var escHtml = options.escHtml || function (value) {
-      return String(value == null ? '' : value).replace(/[&<>"']/g, function (character) {
-        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character];
-      });
-    };
+    const escHtml = window.ScrcpyGateUi.escapeHtml;
     var refreshIcons = options.refreshIcons || function () {};
     var onOpenDevice = options.onOpenDevice || function () {};
     var onAddDevice = options.onAddDevice || function () {};

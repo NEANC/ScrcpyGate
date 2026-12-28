@@ -572,25 +572,13 @@
     } catch (error) { /* Older browsers may not expose Intl. */ }
     return String(number);
   }
-  function parseDateValue(value) {
-    if (value === null || value === undefined || value === '') return '';
-    if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
-    var raw = String(value).trim();
-    var date;
-    if (/^[+-]?\d+(?:\.\d+)?$/.test(raw)) {
-      var numeric = Number(raw);
-      date = new Date(Math.abs(numeric) >= 1000000000000 ? numeric : numeric * 1000);
-    } else {
-      date = new Date(raw.replace(' ', 'T'));
-    }
-    return isNaN(date.getTime()) ? null : date;
-  }
+  const {timestampDate} = window.ScrcpyGateSession;
   function dateTime(value) {
-    var date = parseDateValue(value);
+    var date = timestampDate(value);
     return date ? date.toISOString() : '';
   }
   function formatTime(value) {
-    var date = parseDateValue(value);
+    var date = timestampDate(value);
     if (!date) return value === null || value === undefined || value === '' ? '' : String(value);
     try {
       if (typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
@@ -603,7 +591,7 @@
     return date.toLocaleString();
   }
   function timeLabel(value, now) {
-    var date = parseDateValue(value);
+    var date = timestampDate(value);
     if (!date) return value === null || value === undefined || value === '' ? '—' : String(value);
     var delta = date.getTime() - (now == null ? Date.now() : Number(now));
     if (!isFinite(delta)) return formatTime(value);

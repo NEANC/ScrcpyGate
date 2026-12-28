@@ -10,18 +10,27 @@
 
   // 会话与管理页统一使用浏览器本地时间。
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  // Calendar inputs use local midnight. API timestamps may be in seconds or milliseconds.
   function timestampDate(value) {
-    if (value === null || value === undefined || value === '') return null;
-    var raw = String(value).trim();
+    if (value instanceof Date) return isNaN(value.getTime()) ? null : value;
+    const raw = String(value ?? '').trim();
+    if (!raw) return null;
+    let date;
     if (/^[+-]?\d+(?:\.\d+)?$/.test(raw)) {
-      var numeric = Number(raw);
-      if (!isFinite(numeric)) return null;
-      // API timestamps are normally epoch seconds; accept epoch milliseconds
-      // as well so mixed proxy/database payloads never render year 58600.
-      return new Date(Math.abs(numeric) >= 1000000000000 ? numeric : numeric * 1000);
+      const numeric = Number(raw);
+      date = new Date(Math.abs(numeric) >= 1e12 ? numeric : numeric * 1000);
+    } else {
+      date = new Date(/^\d{4}-\d\d-\d\d$/.test(raw) ? raw + 'T00:00:00' : raw.replace(' ', 'T'));
     }
-    var date = new Date(raw.replace(' ', 'T'));
     return isNaN(date.getTime()) ? null : date;
+  }
+  // Compare calendar dates so end-of-day expiry and DST never add a day.
+  function localDayIndex(date) {
+    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
+  }
+  function calendarDaysUntil(value) {
+    const date = timestampDate(value);
+    return date ? localDayIndex(date) - localDayIndex(new Date()) : null;
   }
   function fmtTs(ts) {
     if (ts === null || ts === undefined || ts === '') return '—';
@@ -181,7 +190,7 @@
   }, true);
 
   window.ScrcpyGateSession = {
-    pad2, timestampDate, fmtTs, dateStr,
+    pad2, timestampDate, fmtTs, dateStr, calendarDaysUntil,
     state: state,
     load: load,
     start: start,

@@ -31,17 +31,12 @@
 
       /* ===== 工具函数 ===== */
       function $(id) { return document.getElementById(id); }
-      function esc(s) {
-        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-      }
+      const esc = window.ScrcpyGateUi.escapeHtml;
       function icon(name) { return '<i data-lucide="' + name + '"></i>'; }
       function tr(value) { return window.ScrcpyGateI18n ? window.ScrcpyGateI18n.t(String(value == null ? '' : value)) : String(value == null ? '' : value); }
       function refreshIcons() { if (window.lucide) { lucide.createIcons(); } }
-      function nowTime() {
-        var d = new Date();
-        function p(n) { return (n < 10 ? '0' : '') + n; }
-        return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
-      }
+      // Status labels display local time to the minute.
+      function nowTime() { return window.ScrcpyGateSession.fmtTs(Date.now()).slice(0,16); }
       function devById(id) { for (var i = 0; i < DEVICES.length; i++) { if (DEVICES[i].id === id) { return DEVICES[i]; } } return null; }
       /* ===== 深层定位（仪表盘「打开」→ 该设备的详情） ===== */
       function deviceMatchesRef(d, ref) {
@@ -837,8 +832,7 @@
         window.ScrcpyGateApi.configured('devices.check', { params: { id: d.id }, method: 'POST', body: { address: d.adb } }).then(function (payload) {
           var result = payload && (payload.device || payload.data || payload);
           if (result && typeof result === 'object') Object.assign(d, normalizeDevice(Object.assign({}, d, result)));
-          connCheckText = nowTime();
-          lastSyncText = nowTime();
+          connCheckText = lastSyncText = nowTime();
           renderAll();
           if (d.status === 'online') toast('连接检测完成', 'success');
           else toast(statusMeta(d).text, 'error');

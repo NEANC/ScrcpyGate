@@ -15,11 +15,7 @@
     var text = String(value == null ? '' : value);
     return window.ScrcpyGateI18n ? window.ScrcpyGateI18n.t(text) : text;
   }
-  function escapeText(value) {
-    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
-    });
-  }
+  const escapeText = window.ScrcpyGateUi.escapeHtml;
   function iconHtml(name) {
     return name ? '<i data-lucide="' + escapeText(name) + '" aria-hidden="true"></i>' : '';
   }

@@ -3,8 +3,17 @@
 // 账户与设备权限页面共用同一套授权读写逻辑。
 window.ScrcpyGateUsersApi = function createUsersApi({
     state, apiGet, apiPost, apiPut, apiRequest, requireSuccessful, settingBoolean, userStatusOf, dateStr,
-    calendarDaysUntil, expiryEpoch, deviceConnection
+    deviceConnection
 }) {
+  const {timestampDate, calendarDaysUntil} = window.ScrcpyGateSession;
+
+  // A selected calendar date grants access until the end of that local day.
+  function expiryEpoch(value) {
+    const date = timestampDate(value);
+    if (!date) return null;
+    if (/^\d{4}-\d\d-\d\d$/.test(String(value).trim())) date.setHours(23, 59, 59, 0);
+    return Math.floor(date.getTime() / 1000);
+  }
 
   // Reuse the accounts and devices already returned with their permissions.
   function handlerUsersList() {
@@ -106,7 +115,6 @@ window.ScrcpyGateUsersApi = function createUsersApi({
           expiresAt: dateStr(u.expires_at),
           expirationState: u.expiration_state || 'permanent',
           remainingSeconds: u.remaining_seconds == null ? null : Number(u.remaining_seconds),
-          /* 与 users-page.js 的编辑弹窗（expiryDayIndex - todayDayIndex）同一套日历日口径 */
           remainingDays: u.expires_at == null ? null : calendarDaysUntil(u.expires_at),
           lastLoginAt: u.last_login_at || null,
           lastLoginIp: u.last_login_ip || '',

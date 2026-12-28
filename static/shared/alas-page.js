@@ -33,21 +33,9 @@
 
       /* ===== 工具函数 ===== */
       function $(id) { return document.getElementById(id); }
-      function esc(s) {
-        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-      }
+      const esc = window.ScrcpyGateUi.escapeHtml;
       function icon(name) { return '<i data-lucide="' + name + '"></i>'; }
       function refreshIcons() { if (window.lucide) { lucide.createIcons(); } }
-      function nowTime() {
-        var d = new Date();
-        function p(n) { return (n < 10 ? '0' : '') + n; }
-        return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
-      }
-      function daysUntil(expiryStr) {
-        var t = new Date(expiryStr + 'T00:00:00').getTime();
-        var now = new Date(); now.setHours(0, 0, 0, 0);
-        return Math.round((t - now.getTime()) / 86400000);
-      }
       function userById(id) { for (var i = 0; i < USERS.length; i++) { if (USERS[i].id === id) return USERS[i]; } return null; }
       function cfgById(id) { for (var i = 0; i < CONFIGS.length; i++) { if (CONFIGS[i].id === id) return CONFIGS[i]; } return null; }
       function devById(id) { for (var i = 0; i < DEVICES.length; i++) { if (DEVICES[i].id === id) return DEVICES[i]; } return null; }
@@ -326,9 +314,9 @@
           if (u.status === 'disabled') { return { cls: 'danger', text: statusText('disabled') }; }
           if (u.status === 'expired') { return { cls: 'danger', text: statusText('expired') }; }
           if (!u.expiry) { return { cls: 'ok', text: statusText('normal') }; }
-          var d = daysUntil(u.expiry);
+          const d = window.ScrcpyGateSession.calendarDaysUntil(u.expiry);
          if (d < 0) { return { cls: 'danger', text: statusText('expired') }; }
-         if (d <= 30) { return { cls: 'warn', text: tr('剩 ' + d + ' 天') }; }
+         if (d !== null && d <= 30) { return { cls: 'warn', text: tr('剩 ' + d + ' 天') }; }
          return { cls: 'ok', text: statusText('normal') };
        }
        function renderUsers() {

@@ -50,7 +50,7 @@
 
   function $(id) { return document.getElementById(id); }
   function tr(s) { return window.ScrcpyGateI18n ? window.ScrcpyGateI18n.t(String(s == null ? '' : s)) : String(s == null ? '' : s); }
-  function esc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+  const esc = window.ScrcpyGateUi.escapeHtml;
   function fmt(n) { return n == null || n === '' || isNaN(Number(n)) ? '—' : Number(n).toLocaleString('en-US'); }
   function icons() { if (window.lucide) window.lucide.createIcons(); }
   function toggle(el, on) { if (el) el.classList.toggle('is-hidden', !on); }

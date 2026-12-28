@@ -14,34 +14,12 @@
       var EMPTY_ROW_HTML = '<div id="users-empty" class="table-empty"><i data-lucide="user-x"></i><span>未找到匹配的用户</span><button class="empty-btn" type="button" id="clear-filters"><i data-lucide="rotate-ccw"></i>清除筛选</button></div>';
 
       /* ---------- 工具 ---------- */
-      function esc(s) {
-        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
-          return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-        });
-      }
+      const esc = window.ScrcpyGateUi.escapeHtml;
       function userById(id) { for (var i = 0; i < USERS.length; i++) { if (USERS[i].id === id) return USERS[i]; } return null; }
       function deviceById(id) { for (var i = 0; i < DEVICE_POOL.length; i++) { if (DEVICE_POOL[i].id === id) return DEVICE_POOL[i]; } return null; }
       function configById(id) { for (var i = 0; i < ALAS_POOL.length; i++) { if (ALAS_POOL[i].id === id) return ALAS_POOL[i]; } return null; }
       function apiError(error) { return window.ScrcpyGateApi ? window.ScrcpyGateApi.errorMessage(error) : '数据服务不可用'; }
-      /* 到期「剩余天数」统一按日历日算：到期时间按本地 23:59:59 存，
-         用时长除 86400 再向上取整会多出一天（列表 31 天 vs 编辑弹窗 30 天）。
-         与编辑弹窗的 expiryDayIndex - todayDayIndex 保持同一口径。 */
-      function localDayIndex(date) {
-        return Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000);
-      }
-      function calendarDaysUntil(value) {
-        if (value == null || value === '') return null;
-        var date;
-        if (typeof value === 'number' || /^[+-]?\d+(?:\.\d+)?$/.test(String(value).trim())) {
-          var numeric = Number(value);
-          if (!isFinite(numeric)) return null;
-          date = new Date(Math.abs(numeric) >= 1000000000000 ? numeric : numeric * 1000);
-        } else {
-          var m = String(value).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
-          date = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(String(value).replace(' ', 'T'));
-        }
-        return isNaN(date.getTime()) ? null : localDayIndex(date) - localDayIndex(new Date());
-      }
+      const {timestampDate, dateStr, fmtTs, calendarDaysUntil} = window.ScrcpyGateSession;
       function catalogStatus(value) {
         if (value && typeof value === 'object') {
           if (typeof value.online === 'boolean') return value.online ? 'online' : 'offline';
@@ -132,28 +110,15 @@
       }
       function avatarLetter(name) { var a = Array.from(String(name || '?')); return a.length ? a[0] : '?'; }
       function statusLabel(s) { return dashboard.statusLabel ? dashboard.statusLabel(s) : (s === 'expired' ? '已到期' : (s === 'expiring' ? '即将到期' : (s === 'disabled' ? '已停用' : '正常'))); }
+      // Expiry badges and the editor count the same local calendar days.
       function computeStatus(expiry) {
-        var today = new Date(); today.setHours(0, 0, 0, 0);
-        var d = new Date(String(expiry) + 'T00:00:00');
-        if (isNaN(d.getTime())) return 'normal';
-        var days = Math.round((d - today) / 86400000);
+        const days = calendarDaysUntil(expiry);
+        if (days === null) return 'normal';
         if (days < 0) return 'expired';
         if (days <= 30) return 'expiring';
         return 'normal';
       }
-      function formatLoginAt(value) {
-        if (!value) return '从未登录';
-        var raw = String(value).trim();
-        var date;
-        if (/^[+-]?\d+(?:\.\d+)?$/.test(raw)) {
-          var numeric = Number(raw);
-          date = new Date(Math.abs(numeric) >= 1000000000000 ? numeric : numeric * 1000);
-        } else {
-          date = new Date(raw.replace(' ', 'T'));
-        }
-        if (isNaN(date.getTime())) return String(value);
-        return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0') + ' ' + String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0') + ':' + String(date.getSeconds()).padStart(2, '0');
-      }
+      function formatLoginAt(value) { return value ? fmtTs(value) : '从未登录'; }
       function remainingChip(u) {
         if (u.role === 'admin' || u.expirationState === 'permanent' || u.remainingDays === null || isNaN(u.remainingDays)) return '<span class="expiry-chip good">长期有效</span>';
         var days = Math.max(0, Math.floor(Number(u.remainingDays)));
@@ -382,26 +347,16 @@
         var box = document.getElementById(inputId === 'add-expiry' ? 'add-permanent' : 'edit-permanent');
         if (box) box.addEventListener('change', function () { syncExpiryEditor(inputId); });
       });
-      function parseExpiryInput(value) {
-        var text = String(value || '').trim();
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return null;
-        var parts = text.split('-');
-        var date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-        return isNaN(date.getTime()) ? null : date;
-      }
       function setExpiryFromDays(inputId, days) {
         var input = document.getElementById(inputId);
         if (!input) return;
         /* backport: frontend repo — stack quick days on the current value */
-        var date = parseExpiryInput(input.value) || new Date();
+        var date = timestampDate(input.value) || new Date();
         date.setHours(0, 0, 0, 0);
         date.setDate(date.getDate() + Number(days || 0));
-        var y = date.getFullYear();
-        var m = String(date.getMonth() + 1).padStart(2, '0');
-        var d = String(date.getDate()).padStart(2, '0');
-        input.value = y + '-' + m + '-' + d;
+        input.value = dateStr(date);
         input.dispatchEvent(new Event('input', { bubbles: true }));
-        setError(inputId.replace('expiry', 'expiry'), '');
+        setError(inputId, '');
       }
       document.querySelectorAll('[data-expiry-days]').forEach(function (button) {
         button.addEventListener('click', function () {
@@ -412,16 +367,6 @@
 
       /* ---------- 到期时间差值提示（按月续费：在现有日期上叠加） ---------- */
       var editExpiryOriginal = '';
-      function expiryDayIndex(value) {
-        var date = parseExpiryInput(value);
-        if (!date) return null;
-        return Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000);
-      }
-      function todayDayIndex() {
-        var now = new Date();
-        return Math.round(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
-      }
-      /* Apple Copy 胶囊：label（小号 muted）+ value（加粗 tabular-nums） */
       function expiryChip(label, value, tone) {
         return '<span class="expiry-delta-chip' + (tone ? ' is-' + tone : '') + '">'
           + (label ? '<span class="expiry-delta-chip-label">' + label + ' </span>' : '')
@@ -446,21 +391,14 @@
       function updateExpiryDelta(inputId) {
         var input = document.getElementById(inputId);
         if (!input) return;
-        var current = expiryDayIndex(input.value);
-        if (current === null) { setExpiryDeltaHtml(inputId, ''); return; }
-        var today = todayDayIndex();
-        var remaining = current - today;
-        if (inputId === 'add-expiry') {
+        const remaining = calendarDaysUntil(input.value);
+        if (remaining === null) { setExpiryDeltaHtml(inputId, ''); return; }
+        const baseRemaining = inputId === 'add-expiry' ? null : calendarDaysUntil(editExpiryOriginal);
+        if (baseRemaining === null) {
           setExpiryDeltaHtml(inputId, expiryStateChip('剩余', remaining, ''));
           return;
         }
-        var base = expiryDayIndex(editExpiryOriginal);
-        if (base === null) {
-          setExpiryDeltaHtml(inputId, expiryStateChip('剩余', remaining, ''));
-          return;
-        }
-        var added = current - base;
-        var baseRemaining = base - today;
+        const added = remaining - baseRemaining;
         var html = expiryStateChip('剩余', baseRemaining, '');
         if (added !== 0) {
           html += '<span class="expiry-delta-op">' + (added > 0 ? '+' : '−') + '</span>';

@@ -436,11 +436,10 @@ document.addEventListener('DOMContentLoaded',function(){
         return tr(window.ScrcpyGateApi ? window.ScrcpyGateApi.errorMessage(error) : '数据服务不可用');
       };
       function listPayload(payload){ return window.ScrcpyGateApi.list(payload); }
-      function escHtml(value){ return String(value == null ? '' : value).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+      const escHtml = window.ScrcpyGateUi.escapeHtml;
       var mirrorDeviceTools=window.ScrcpyGateMirrorDevices&&window.ScrcpyGateMirrorDevices.create
         ? window.ScrcpyGateMirrorDevices.create({
           tr:tr,
-          escHtml:escHtml,
           getState:function(){ return { selectedDeviceId:selectedDevice&&selectedDevice.id }; },
           setState:function() {},
           onDeviceSelected:chooseSidebarDevice,
@@ -533,7 +532,6 @@ document.addEventListener('DOMContentLoaded',function(){
         if(!host) return null;
         gridView=window.ScrcpyGateMirrorGrid.create({
           tr:tr,
-          escHtml:escHtml,
           refreshIcons:function(){ if(window.lucide) lucide.createIcons(); },
           maxLive:GRID_MAX_LIVE,
           slotCount:GRID_SLOT_COUNT,

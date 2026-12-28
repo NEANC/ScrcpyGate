@@ -121,11 +121,7 @@
   };
   var snapshot = { config: {}, defaults: {}, locked: [], active: [] };
 
-  function escapeText(value) {
-    return String(value || '').replace(/[&<>"']/g, function (ch) {
-      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
-    });
-  }
+  const escapeText = window.ScrcpyGateUi.escapeHtml;
   function fmtCountdown(seconds) {
     var total = Math.max(0, Math.round(seconds));
     return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
