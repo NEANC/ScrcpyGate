@@ -204,5 +204,5 @@ export function attachKeyboard(video: HTMLVideoElement, viewer: Viewer) {
     }
     proxy.remove();
   }
-  return {open,cleanup};
+  return {open,cleanup,cancel:onBlur};
 }

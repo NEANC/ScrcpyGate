@@ -1,6 +1,7 @@
 import { isNewerSequence, parseRawPacket, RawStartupQueue, type JMuxerPlayer } from './raw-v2';
 import { errorText, t } from '../app';
 import { request, wsUrl } from '../api';
+import { attachPointer,remapInput } from './pointer';
 import { attachKeyboard } from './keyboard';
 import JMuxer from 'jmuxer';
 import { joinWatch } from './watch';
@@ -75,8 +76,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   let finish: ((ok: boolean) => void) | undefined;
   let keyboard:ReturnType<typeof attachKeyboard>|undefined;
   let clearing = false;
-  const pointers = new Map<number, { x: number; y: number }>();
-  let rightButton = false;
+  let pointer:ReturnType<typeof attachPointer>|undefined;
   let clipboardSequence = 0;
   const startup = new RawStartupQueue();
 
@@ -84,22 +84,6 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   function sendToSocket(socket: WebSocket | null, data: string | ArrayBuffer): boolean {
     if (!socket || socket.readyState !== WebSocket.OPEN) return false;
     try { socket.send(data); return true; } catch { return false; }
-  }
-
-  /** 按目标解码尺寸换算同步触点，同时保留触控包的其他字段。 */
-  function remapTouch(data: ArrayBuffer, target: Viewer): ArrayBuffer {
-    const targetVideo = viewerVideos.get(target);
-    if (!targetVideo || data.byteLength !== 32 || new DataView(data).getUint8(0) !== 2) return data;
-    const source = new DataView(data);
-    const width = source.getUint16(18), height = source.getUint16(20);
-    const targetWidth = Math.max(1, targetVideo.videoWidth), targetHeight = Math.max(1, targetVideo.videoHeight);
-    if (!width || !height || (width === targetWidth && height === targetHeight)) return data;
-    const copy = data.slice(0);
-    const view = new DataView(copy);
-    view.setInt32(10, Math.round(Math.max(0, Math.min(1, source.getInt32(10) / Math.max(1, width - 1))) * (targetWidth - 1)));
-    view.setInt32(14, Math.round(Math.max(0, Math.min(1, source.getInt32(14) / Math.max(1, height - 1))) * (targetHeight - 1)));
-    view.setUint16(18, targetWidth); view.setUint16(20, targetHeight);
-    return copy;
   }
 
   /** 通过共享 API 客户端发送带会话、CSRF 和设备标识的请求。 */
@@ -211,8 +195,8 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       clearing = true;
       keyboard?.cleanup();
       keyboard=undefined;
-      for (const [id, point] of pointers) sendTouch(1, point.x, point.y, id);
-      if (rightButton) sendScreen(1);
+      pointer?.();
+      pointer=undefined;
       clearing = false;
     }
     owned = value;
@@ -221,135 +205,12 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     if (!value) {
       window.clearInterval(controlHeartbeat);
       controlHeartbeat = 0;
-      for (const id of pointers.keys()) {
-        try { if (video.hasPointerCapture(id)) video.releasePointerCapture(id); } catch { /* pointer may already be cancelled */ }
-      }
-      pointers.clear();
-      rightButton = false;
-      removeInput();
     } else {
       keyboard=attachKeyboard(video,viewer);
-      installInput();
+      pointer=attachPointer(video,viewer,options.deviceId,()=>rotation);
       controlHeartbeat = window.setInterval(() => sendToSocket(controlSocket, JSON.stringify({ type: 'control_keepalive' })), 30_000);
     }
   }
-
-  /** 编码 scrcpy 二进制触控事件并通过同步路由发送。 */
-  function sendTouch(action: number, x: number, y: number, id: number): void {
-    const width = Math.max(1, video.videoWidth);
-    const height = Math.max(1, video.videoHeight);
-    const bytes = new ArrayBuffer(32);
-    const view = new DataView(bytes);
-    view.setUint8(0, 2); view.setUint8(1, action);
-    view.setInt32(2, 0); view.setUint32(6, id);
-    view.setInt32(10, Math.round(x)); view.setInt32(14, Math.round(y));
-    view.setUint16(18, width); view.setUint16(20, height);
-    view.setUint16(22, action === 1 ? 0 : 65535);
-    view.setUint32(24, 0); view.setUint32(28, 0);
-    viewer.send(bytes);
-  }
-
-  /** 编码 scrcpy 的屏幕返回键事件。 */
-  function sendScreen(action: number): void {
-    const packet = Uint8Array.of(4, action).buffer;
-    viewer.send(packet);
-  }
-
-  /** 将滚轮增量编码为 scrcpy 16 位定点滚动事件。 */
-  function onWheel(event: WheelEvent): void {
-    if (!owned || event.ctrlKey || event.metaKey || pointers.size || rightButton) return;
-    const target = event.target;
-    if (target instanceof Element && target.closest('button,a,input,select,textarea,[contenteditable="true"]')) return;
-    event.preventDefault();
-    const point = coordinates(event as unknown as PointerEvent);
-    const scale = event.deltaMode === 1 ? 1 : event.deltaMode === 2 ? 16 : 1 / 40;
-    const fixed = (value: number) => Math.max(-32768, Math.min(32767, Math.trunc(((value * scale) / 16) * 32768)));
-    const packet = new ArrayBuffer(21);
-    const view = new DataView(packet);
-    view.setUint8(0, 3); view.setInt32(1, point.x); view.setInt32(5, point.y);
-    view.setUint16(9, Math.max(1, video.videoWidth)); view.setUint16(11, Math.max(1, video.videoHeight));
-    view.setInt16(13, fixed(event.deltaX)); view.setInt16(15, fixed(event.deltaY)); view.setInt32(17, 0);
-    viewer.send(packet);
-  }
-
-  /** 将浏览器坐标映射到视频源像素并应用视图旋转。 */
-  function coordinates(event: PointerEvent): { x: number; y: number } {
-    const rect = video.getBoundingClientRect();
-    let x = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)));
-    let y = Math.max(0, Math.min(1, (event.clientY - rect.top) / Math.max(1, rect.height)));
-    if (rotation === 90) [x, y] = [y, 1 - x];
-    else if (rotation === -90) [x, y] = [1 - y, x];
-    else if (rotation === 180) [x, y] = [1 - x, 1 - y];
-    return { x: Math.round(x * Math.max(0, video.videoWidth - 1)), y: Math.round(y * Math.max(0, video.videoHeight - 1)) };
-  }
-
-  /** 处理已授权的触点按下并开始独立触点追踪。 */
-  function onPointerDown(event: PointerEvent): void {
-    if (event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(event.target.tagName)) return;
-    if (event.pointerType === 'mouse' && event.button === 2 && owned) {
-      event.preventDefault();
-      video.setPointerCapture(event.pointerId);
-      rightButton = true;
-      sendScreen(0);
-      return;
-    }
-    if (!owned || pointers.size >= 10 || pointers.has(event.pointerId) ||
-        (event.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(event.target.tagName))) return;
-    event.preventDefault();
-    video.setPointerCapture(event.pointerId);
-    const point = coordinates(event);
-    pointers.set(event.pointerId, point);
-    sendTouch(0, point.x, point.y, event.pointerId >>> 0);
-  }
-
-  /** 处理活动触点移动，保留每根手指的最新位置。 */
-  function onPointerMove(event: PointerEvent): void {
-    if (!owned || !pointers.has(event.pointerId)) return;
-    event.preventDefault();
-    const point = coordinates(event);
-    pointers.set(event.pointerId, point);
-    sendTouch(2, point.x, point.y, event.pointerId >>> 0);
-  }
-
-  /** 处理触点抬起或取消并从追踪表移除触点。 */
-  function onPointerUp(event: PointerEvent): void {
-    if (event.pointerType === 'mouse' && event.button === 2 && rightButton) {
-      event.preventDefault();
-      rightButton = false;
-      sendScreen(1);
-      return;
-    }
-    if (!pointers.has(event.pointerId)) return;
-    event.preventDefault();
-    const point = coordinates(event);
-    sendTouch(1, point.x, point.y, event.pointerId >>> 0);
-    pointers.delete(event.pointerId);
-  }
-
-  /** 仅在控制通道存在时绑定触控监听器。 */
-  function installInput(): void {
-    video.style.touchAction = 'none';
-    video.addEventListener('pointerdown', onPointerDown);
-    video.addEventListener('pointermove', onPointerMove);
-    video.addEventListener('pointerup', onPointerUp);
-    video.addEventListener('pointercancel', onPointerUp);
-    video.addEventListener('wheel', onWheel, { passive: false });
-    video.addEventListener('contextmenu', preventContextMenu);
-  }
-
-  /** 移除触控监听器并恢复视频默认触摸行为。 */
-  function removeInput(): void {
-    video.removeEventListener('pointerdown', onPointerDown);
-    video.removeEventListener('pointermove', onPointerMove);
-    video.removeEventListener('pointerup', onPointerUp);
-    video.removeEventListener('pointercancel', onPointerUp);
-    video.removeEventListener('wheel', onWheel);
-    video.removeEventListener('contextmenu', preventContextMenu);
-    video.style.touchAction = '';
-  }
-
-  /** 阻止浏览器菜单覆盖设备右键操作。 */
-  function preventContextMenu(event: Event): void { event.preventDefault(); }
 
   // Measure WS only while it is the active transport. A static screen has no frame traffic.
   function measure() {
@@ -619,14 +480,19 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         if(!targets.includes(viewer)) return true;
         for (const target of targets) {
           if (target !== viewer && target.owned) {
-            const packet = data.byteLength === 32 && new DataView(data).getUint8(0) === 2 ? remapTouch(data, target) : data;
-            if(sendToSocket(viewerControlSockets.get(target) || null, packet)) watches.get(target)?.control(true);
+            const destination=viewerVideos.get(target);
+            if(!destination)continue;
+            const packet=remapInput(data,destination);
+            if(packet&&sendToSocket(viewerControlSockets.get(target) || null,packet))watches.get(target)?.control(true);
           }
         }
       }
       return sent;
     },
-    setRotation(degrees) { rotation = degrees === 90 || degrees === -90 || degrees === 180 ? degrees : 0; },
+    setRotation(degrees) {
+      if(rotation!==degrees)pointer?.cancel();
+      rotation=degrees;
+    },
     key(code) {
       const packet = new ArrayBuffer(14);
       const view = new DataView(packet);
@@ -639,12 +505,8 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     cancelInput() {
       if(!owned||clearing)return;
       clearing=true;
-      keyboard?.cleanup();
-      keyboard=attachKeyboard(video,viewer);
-      for (const [id,point] of pointers)sendTouch(1,point.x,point.y,id);
-      pointers.clear();
-      if(rightButton)sendScreen(1);
-      rightButton=false;
+      pointer?.cancel();
+      keyboard?.cancel();
       clearing=false;
     },
     keyboard() {keyboard?.open()},
