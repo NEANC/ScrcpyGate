@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -25,13 +26,15 @@ type viewer struct {
 	restarted bool // guarded by hub.mu
 }
 type hub struct {
-	mux        ice.UDPMux
-	mu         sync.Mutex
-	viewers    map[string]*viewer
-	config     configState
-	mirror     *mailbox
-	syncNeeded chan struct{}
-	latestIDR  *frame // only while this is the latest picture of the stream
+	mux          ice.UDPMux
+	mu           sync.Mutex
+	viewers      map[string]*viewer
+	config       configState
+	mirror       *mailbox
+	syncNeeded   chan struct{}
+	pictures     []*frame // One contiguous decode chain shared by new viewers.
+	pictureBytes int
+	lastPicture  time.Time
 }
 
 // Signal the stream owner outside the media and RTCP read paths.
@@ -58,16 +61,34 @@ func (h *hub) release(id string, expected *viewer) {
 	}
 }
 
+// discardPictures invalidates the entire chain on upstream loss, including the previous IDR.
+func (h *hub) discardPictures() {
+	h.mu.Lock()
+	h.pictures = nil
+	h.mu.Unlock()
+}
+
+// publish retains only references to complete pictures, at most 120 frames and 8 MiB per capture.
 func (h *hub) publish(f *frame) {
 	h.mu.Lock()
-	h.latestIDR = nil
 	if f.Key {
 		select {
 		case <-h.syncNeeded:
 		default:
 		}
 		h.config.prepare(f.Data)
-		h.latestIDR = f
+		clear(h.pictures)
+		h.pictures = h.pictures[:0]
+		h.pictureBytes = 0
+	}
+	if f.Key || len(h.pictures) != 0 {
+		h.pictureBytes += len(f.Data)
+		if len(h.pictures) >= 120 || h.pictureBytes > maxFrame {
+			h.pictures = nil
+		} else {
+			h.pictures = append(h.pictures, f)
+			h.lastPicture = time.Now()
+		}
 	}
 	for _, v := range h.viewers {
 		if v.live {
@@ -78,8 +99,7 @@ func (h *hub) publish(f *frame) {
 	h.mirror.put(f)
 }
 
-// Register for media only once the DTLS transport can write. Never replay an
-// old GOP or combine a cached IDR with non-consecutive dependent pictures.
+// Activate only after DTLS is ready. A single cached IDR is already the current picture.
 func (h *hub) activate(id string, v *viewer) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -87,10 +107,26 @@ func (h *hub) activate(id string, v *viewer) bool {
 		return false
 	}
 	v.live = true
-	if h.latestIDR != nil {
-		v.box.put(h.latestIDR)
+	if len(h.pictures) == 1 {
+		v.box.put(h.pictures[0])
 	}
 	return true
+}
+
+// stillStart hands the writer a complete static screen and queues subsequent live frames atomically.
+func (h *hub) stillStart(id string, v *viewer) []*frame {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.viewers[id] != v || !v.live || len(h.pictures) < 2 || time.Since(h.lastPicture) < 250*time.Millisecond {
+		return nil
+	}
+	v.box.mu.Lock()
+	defer v.box.mu.Unlock()
+	if !v.box.waiting || len(v.box.queue) != 0 {
+		return nil
+	}
+	v.box.waiting = false
+	return slices.Clone(h.pictures)
 }
 
 func (h *hub) offer(ctx context.Context, m message) {
@@ -177,17 +213,35 @@ func (h *hub) answer(vctx context.Context, m message, v *viewer, capability webr
 		}
 		var writer packetWriter
 		var clock directClock
+		// Compress only the startup timestamps so the live track does not inherit the idle gap.
+		send := func(f *frame, timestamp uint32) bool {
+			if vctx.Err() != nil {
+				return false
+			}
+			local := *f
+			local.Timestamp = clock.stamp(timestamp, time.Now())
+			return writer.write(track, &local, 4*time.Millisecond) == nil
+		}
+		startup := time.After(350 * time.Millisecond)
 		for {
 			select {
 			case f := <-v.box.queue:
-				if vctx.Err() != nil {
+				startup = nil
+				if !send(f, f.Timestamp) {
 					return
 				}
-				// Keep each viewer's clock local to its copy of the shared frame.
-				local := *f
-				local.Timestamp = clock.stamp(f.Timestamp, time.Now())
-				if err := writer.write(track, &local, 4*time.Millisecond); err != nil {
-					return
+			case <-startup:
+				chain := h.stillStart(m.Peer, v)
+				if len(chain) == 0 {
+					startup = time.After(350 * time.Millisecond)
+					continue
+				}
+				startup = nil
+				last := chain[len(chain)-1].Timestamp
+				for i, f := range chain {
+					if !send(f, last-uint32(len(chain)-1-i)*90) {
+						return
+					}
 				}
 			case <-vctx.Done():
 				return
@@ -317,6 +371,7 @@ func runBridge(ctx context.Context, cancel context.CancelFunc, mux ice.UDPMux, s
 			wasActive, holes := a.config.active, a.Loss
 			f := a.push(p)
 			if (a.Loss != holes || (wasActive && !a.config.active)) && (f == nil || !f.Key) {
+				h.discardPictures()
 				h.requestKey()
 			}
 			if f != nil {
