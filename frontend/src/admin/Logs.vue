@@ -167,6 +167,11 @@ async function exportLogs(full=false) {
   finally {saving.value=false}
 }
 
+// A same-document deep link never remounts the Vue application.
+function followHash() {
+  select(location.hash==='#maintenance'?'maintenance':'audit')
+}
+
 watch(search,()=>{
   count.value=100
   if(!isAudit.value) return
@@ -174,6 +179,7 @@ watch(search,()=>{
   debounce=window.setTimeout(()=>void load(),350)
 },{deep:true})
 onMounted(()=>{
+  window.addEventListener('hashchange',followHash)
   void load()
   if (id) void inspect(id)
   clock=window.setInterval(()=>{
@@ -181,7 +187,12 @@ onMounted(()=>{
       (isAudit.value || (tab.value==='runtime' && !end.value && !segment.value))) void load()
   },60000)
 })
-onBeforeUnmount(()=>{controller?.abort();clearInterval(clock);clearTimeout(debounce)})
+onBeforeUnmount(()=>{
+  window.removeEventListener('hashchange',followHash)
+  controller?.abort()
+  clearInterval(clock)
+  clearTimeout(debounce)
+})
 </script>
 <template>
   <div class="page">
@@ -211,7 +222,7 @@ onBeforeUnmount(()=>{controller?.abort();clearInterval(clock);clearTimeout(debou
           <small class="muted">{{t('筛选和导出仅限本批，最多 2000 行','Filters and export apply to this batch of up to 2,000 lines')}}</small>
           <p class="error" v-if="meta && (meta.dropped_records||!meta.audit_queue.ok||meta.file_configured&&!meta.file_active)">{{t('日志写入异常，请检查存储和审计队列','Check log storage and audit queue')}}</p>
         </div>
-        <div class="toolbar">
+        <div class="toolbar filterbar">
           <input type="search" :placeholder="t('搜索日志','Search logs')" class="flex-1" v-model.trim="filter.keyword" @keydown.enter="load()"/>
           <select v-model="filter.range" :aria-label="t('时间范围','Time range')">
             <option value="today">{{t('今天','Today')}}</option><option value="1">{{t('最近 24 小时','Last 24 hours')}}</option>
@@ -274,19 +285,19 @@ onBeforeUnmount(()=>{controller?.abort();clearInterval(clock);clearTimeout(debou
           <pre v-for="r in records" :key="r.event_id" class="text-xs p-3 bg-surface rounded-lg" :class="{'whitespace-pre-wrap wrap-anywhere':wrap}">{{JSON.stringify(r)}}</pre>
         </div>
         <div v-else-if="isAudit&&records.length" class="table-wrap">
-          <table><thead><tr><th>{{t('时间','Time')}}</th><th>{{t('操作','Action')}}</th><th>{{t('用户','User')}}</th><th>{{t('目标','Target')}}</th><th>IP</th><th>{{t('结果','Outcome')}}</th></tr></thead>
+          <table class="records"><thead><tr><th>{{t('时间','Time')}}</th><th>{{t('操作','Action')}}</th><th>{{t('用户','User')}}</th><th>{{t('目标','Target')}}</th><th>IP</th><th>{{t('结果','Outcome')}}</th></tr></thead>
             <tbody><tr v-for="r in records" :key="r.event_id" class="cursor-pointer" @click="event=r">
-              <td>{{dateTime(r.ts)}}</td><td><button class="text-accent text-left">{{label('action',r.action)}}</button></td>
-              <td>{{r.username||'—'}}</td><td class="wrap-anywhere">{{r.target_id||'—'}}</td><td>{{r.source_ip}}</td>
-              <td><span class="tag" :class="tone(r.outcome)">{{label('result',r.outcome)}}</span></td>
+              <td class="when">{{dateTime(r.ts)}}</td><td class="what"><button class="text-accent text-left">{{label('action',r.action)}}</button></td>
+              <td class="who">{{r.username||'—'}}</td><td class="wrap-anywhere target">{{r.target_id||'—'}}</td><td class="ip">{{r.source_ip}}</td>
+              <td class="level"><span class="tag" :class="tone(r.outcome)">{{label('result',r.outcome)}}</span></td>
             </tr></tbody>
           </table>
         </div>
         <div v-else-if="!isAudit&&visible.length" class="table-wrap">
-          <table><thead><tr><th>{{t('时间','Time')}}</th><th>{{t('级别','Level')}}</th><th>{{t('来源','Source')}}</th><th>{{t('详情','Detail')}}</th></tr></thead>
+          <table class="records"><thead><tr><th>{{t('时间','Time')}}</th><th>{{t('级别','Level')}}</th><th>{{t('来源','Source')}}</th><th>{{t('详情','Detail')}}</th></tr></thead>
             <tbody><tr v-for="(row,i) in visible.slice(0,count)" :key="i" @click="index=i;copied=''" class="cursor-pointer">
-              <td>{{row.time}}</td><td><span class="tag" :class="tone(row.level)">{{row.level}}</span></td><td>{{row.source}}</td>
-              <td><button class="text-left wrap-anywhere line-clamp-2">{{row.summary}}</button></td>
+              <td class="when">{{row.time}}</td><td class="level"><span class="tag" :class="tone(row.level)">{{row.level}}</span></td><td class="who">{{row.source}}</td>
+              <td class="what"><button class="text-left wrap-anywhere line-clamp-2">{{row.summary}}</button></td>
             </tr></tbody>
           </table>
         </div>
@@ -309,3 +320,17 @@ onBeforeUnmount(()=>{controller?.abort();clearInterval(clock);clearTimeout(debou
     </template>
   </div>
 </template>
+<style scoped>
+@media(max-width:700px){
+  .filterbar input[type=search]{flex-basis:100%}
+  .records,.records tbody{display:block}
+  .records thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .records tr{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px;padding:14px 0;border-top:1px solid var(--border)}
+  .records td{padding:0;border:none;overflow-wrap:anywhere}
+  .what{grid-row:1;grid-column:1;font-weight:550}
+  .level{grid-row:1;grid-column:2;justify-self:end}
+  .when,.who,.ip,.target{font-size:12px;color:var(--muted)}
+  .when{grid-row:2;grid-column:1}.who{grid-row:2;grid-column:2;justify-self:end}
+  .ip{justify-self:end}
+}
+</style>

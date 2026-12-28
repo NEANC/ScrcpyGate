@@ -32,6 +32,17 @@ it('uses the event deep link outside the current audit page, and paginates with 
   } finally {page.unmount();history.replaceState(null,'','/')}
 })
 
+it('opens log maintenance when following the fragment within the logs page',async()=>{
+  vi.stubGlobal('fetch',vi.fn(async(url:string)=>Response.json(url.endsWith('/facets')?{actors:[],devices:[]}:{logs:[],page:{total:0}})))
+  const page=mount(Logs,{global:{stubs:{LogStorage:true}}})
+  try{
+    history.replaceState(null,'','/logs#maintenance')
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await flushPromises()
+    expect(page.find('log-storage-stub').exists()).toBe(true)
+  }finally{page.unmount();history.replaceState(null,'','/')}
+})
+
 it('submits the reviewed storage snapshot only when the operator confirms',async()=>{
   const f=vi.fn(async(url:string,options:RequestInit)=>Response.json(url.endsWith('storage')
     ?{snapshot:'original',rotated_count:2,rotated_bytes:160,segments:[1,2]}
