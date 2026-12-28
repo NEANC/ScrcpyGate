@@ -1,24 +1,35 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { LayoutGrid, Monitor, RefreshCw, Smartphone, Split, SunMoon } from '@lucide/vue'
-import { request } from '../api'
+import { ApiError, request } from '../api'
 import { errorText, preference, session, t, toast, theme } from '../app'
 import Account from '../components/Account.vue'
 import Notifications from '../components/Notifications.vue'
+import QualityPanel from './QualityPanel.vue'
+import AlasPanel from './AlasPanel.vue'
 import DeviceSidebar from './DeviceSidebar.vue'
 import ViewerTile from './ViewerTile.vue'
 import { canControlDevice, normalizeDevice, selectVisibleDevices, type MirrorDevice } from './model'
 import { setTargets, type Viewer } from '../media'
 
 type ViewMode = 'single' | 'grid' | 'split'
+interface WorkbenchSnapshot{workbench_features?:Record<string,boolean>;workbench_layout?:{level1?:string[];level2?:string[]};workbench_alas_visible?:boolean;alas_enabled?:boolean}
 const devices=ref<MirrorDevice[]>([]), selected=ref(''), gridIds=ref<string[]>([])
 const loading=ref(true), failure=ref(''), mode=ref<ViewMode>((preference('scrcpygate-view-mode') as ViewMode)||'single')
-const accountOpen=ref(false), sidebarOpen=ref(false), syncing=ref(false), autoControl=ref(preference('scrcpygate:auto-control')==='1')
+const accountOpen=ref(false), sidebarOpen=ref(false), syncing=ref(false)
+const qualityOpen=ref(false),alasOpen=ref(false),watchAuto=ref(preference('scrcpygate-watch-auto-control')==='1'),fullscreenAuto=ref(preference('scrcpygate-fullscreen-auto-control')!=='0')
 const viewers=new Map<string,Viewer>(), busy=ref(false), rotation=ref(0), fps=ref(Number(preference('scrcpygate-grid-fps'))||1)
+const features=ref<Record<string,boolean>>({}),level1=ref<string[]>(['watch','acquire','@alas','nav','keyboard','fullscreen','rotate','more']),level2=ref<string[]>(['shot','alt_keyboard','auto_control','text_input','reset_view','volume_up','volume_down']),alasEnabled=ref(false),workbenchAlasVisible=ref(false)
 let timer:ReturnType<typeof setInterval>, sequence=0
 const selectedDevice=computed(()=>devices.value.find(d=>d.id===selected.value))
 const visibleGrid=computed(()=>selectVisibleDevices(gridIds.value,devices.value.map(d=>d.id)).map(id=>devices.value.find(d=>d.id===id)!).filter(d=>d.online===true&&d.permission).slice(0,8))
 const visibleTiles=computed(()=>mode.value==='single'?(selectedDevice.value?[selectedDevice.value]:[]):visibleGrid.value)
+const alasVisible=computed(()=>session.alas_visible&&workbenchAlasVisible.value&&alasEnabled.value)
+const primaryActions=computed(()=>level1.value.filter(id=>features.value[id]!==false&&(id!=='@alas'||alasVisible.value)))
+const extraActions=computed(()=>level2.value.filter(id=>features.value[id]!==false))
+
+/** Loads the permission-scoped role menu and ALAS visibility snapshot. */
+async function loadWorkbench(){try{const data=await request<WorkbenchSnapshot>('/api/workbench/snapshot');features.value=data.workbench_features??{};level1.value=data.workbench_layout?.level1??level1.value;level2.value=data.workbench_layout?.level2??level2.value;alasEnabled.value=data.alas_enabled===true;workbenchAlasVisible.value=data.workbench_alas_visible===true}catch{features.value={};alasEnabled.value=false;workbenchAlasVisible.value=false}}
 
 /** Loads currently viewable devices and removes streams whose grants were revoked. */
 async function refreshDevices(){
@@ -33,7 +44,7 @@ async function refreshDevices(){
     if(!ids.includes(selected.value))selected.value=new URLSearchParams(location.search).get('device')&&ids.includes(new URLSearchParams(location.search).get('device')!)?new URLSearchParams(location.search).get('device')!:ids[0]??''
     if(!selected.value&&mode.value==='single')mode.value='grid'
     failure.value=''
-  }catch(error){if(stamp===sequence)failure.value=errorText(error)}finally{if(stamp===sequence)loading.value=false}
+  }catch(error){if(stamp===sequence){failure.value=errorText(error);if(error instanceof ApiError&&(error.status===401||error.status===403)){devices.value=[];gridIds.value=[];selected.value=''}}}finally{if(stamp===sequence)loading.value=false}
 }
 
 /** Changes layout while preserving device choices and the browser preference. */
@@ -60,8 +71,15 @@ async function controlAll(){for(const d of visibleTiles.value){const viewer=view
 /** Changes the appearance preference immediately. */
 function toggleTheme(){theme.value=theme.value==='dark'?'light':'dark'}
 
-onMounted(()=>{void refreshDevices();timer=setInterval(refreshDevices,15000);setTargets(()=>[]);if(new URLSearchParams(location.search).has('device'))mode.value='single'})
-onBeforeUnmount(()=>{sequence++;clearInterval(timer);setTargets(()=>[]);for(const viewer of viewers.values()){viewer.release();viewer.destroy()}viewers.clear()})
+/** Persists the legacy watch-control preference key used by the existing workbench. */
+function setWatchAuto(value:boolean){watchAuto.value=value;preference('scrcpygate-watch-auto-control',value?'1':'0')}
+
+/** Persists the legacy fullscreen-control preference key used by the existing workbench. */
+function setFullscreenAuto(value:boolean){fullscreenAuto.value=value;preference('scrcpygate-fullscreen-auto-control',value?'1':'0')}
+
+onMounted(()=>{void refreshDevices();void loadWorkbench();timer=setInterval(()=>{void refreshDevices();void loadWorkbench()},15000);setTargets(()=>[]);if(new URLSearchParams(location.search).has('device'))mode.value='single'})
+watch(()=>[session.username,session.role,session.is_admin,session.alas_visible],()=>void loadWorkbench())
+onBeforeUnmount(()=>{sequence++;clearInterval(timer);setTargets(()=>[]);syncing.value=false;viewers.clear()})
 </script>
 <template>
   <main class="flex h-dvh min-h-[540px] overflow-hidden bg-slate-100 text-slate-900 dark:bg-slate-900 dark:text-slate-100">
@@ -79,11 +97,18 @@ onBeforeUnmount(()=>{sequence++;clearInterval(timer);setTargets(()=>[]);for(cons
         <div class="ml-auto flex items-center gap-1">
           <button class="btn" :disabled="busy||!visibleTiles.length" @click="startAll">{{t('全部截图','Start all')}}</button>
           <button class="btn" :disabled="busy" @click="stopAll">{{t('全部停止','Stop all')}}</button>
+          <button class="btn" @click="qualityOpen=true">{{t('画面设置','Display settings')}}</button>
+          <button v-if="alasVisible&&selectedDevice" class="btn" @click="alasOpen=!alasOpen">{{alasOpen?t('隐藏 ALAS','Hide ALAS'):t('ALAS','ALAS')}}</button>
+          <a v-if="session.is_admin" class="btn" href="/admin">{{t('后台管理','Administration')}}</a>
           <button class="btn" :disabled="loading" :aria-label="t('刷新设备','Refresh devices')" @click="loading=true;refreshDevices()"><RefreshCw class="size-4"/></button>
           <button class="btn icon" :aria-label="t('切换主题','Toggle theme')" @click="toggleTheme"><SunMoon/></button>
           <Notifications/><button class="btn" @click="accountOpen=true">{{session.username}}</button>
         </div>
       </header>
+      <details class="border-b border-slate-200 bg-white px-4 dark:border-slate-800 dark:bg-slate-950">
+        <summary class="w-fit cursor-pointer py-2 text-xs font-semibold text-slate-500">{{t('投屏偏好','Casting preferences')}} · {{t('自动控制','Auto control')}}</summary>
+        <div class="flex flex-wrap gap-x-6 gap-y-2 pb-3 text-sm"><label class="flex items-center gap-2"><input type="checkbox" :checked="watchAuto" @change="setWatchAuto(($event.target as HTMLInputElement).checked)"/>{{t('开始观看时获取空闲控制权','Acquire a free lease when watching starts')}}</label><label class="flex items-center gap-2"><input type="checkbox" :checked="fullscreenAuto" @change="setFullscreenAuto(($event.target as HTMLInputElement).checked)"/>{{t('全屏时获取空闲控制权','Acquire a free lease on fullscreen')}}</label><span class="text-slate-500">{{t('账户有效期','Account expiry')}} · {{session.expires_at?new Date(session.expires_at*1000).toLocaleDateString():t('长期有效','No expiration')}}</span></div>
+      </details>
       <div class="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-4 py-2 dark:border-slate-800 dark:bg-slate-950">
         <label class="inline-flex items-center gap-2 text-sm"><input type="checkbox" :checked="syncing" :disabled="visibleTiles.length<2" @change="syncing=($event.target as HTMLInputElement).checked;updateSyncTargets()"/>{{t('同步控制','Synchronized control')}}</label>
         <button class="btn" :disabled="!visibleTiles.some(d=>canControlDevice(d))" @click="controlAll">{{t('选择可控窗口 / 获取控制','Control all eligible devices')}}</button>
@@ -92,13 +117,15 @@ onBeforeUnmount(()=>{sequence++;clearInterval(timer);setTargets(()=>[]);for(cons
       </div>
       <div class="min-h-0 flex-1 overflow-auto p-3 sm:p-5">
         <p v-if="failure" class="mb-4 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200" role="alert">{{failure}}<button class="btn" @click="loading=true;refreshDevices()">{{t('重试','Retry')}}</button></p>
+        <AlasPanel v-if="alasOpen&&alasVisible&&selectedDevice" class="mb-4" :device-id="selectedDevice.id"/>
         <div v-if="visibleTiles.length" class="grid items-start gap-4" :class="mode==='single'?'grid-cols-1':mode==='split'?'grid-cols-1 xl:grid-cols-2':'grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3'">
-          <ViewerTile v-for="device in visibleTiles" :key="device.id" :device="device" :grid="mode!=='single'" :fps="fps" :orientation="rotation===90?'portrait':'device'" @ready="viewers.set(device.id,$event);updateSyncTargets()" @control="updateSyncTargets" @disposed="viewers.delete($event);updateSyncTargets()"/>
+          <ViewerTile v-for="device in visibleTiles" :key="device.id" :device="device" :grid="mode!=='single'" :fps="fps" :orientation="rotation===90?'portrait':'device'" :watch-auto="watchAuto&&features.auto_control!==false" :fullscreen-auto="fullscreenAuto&&features.auto_control!==false" :actions="primaryActions" :more-actions="extraActions" @alas="alasOpen=true" @ready="viewers.set(device.id,$event);updateSyncTargets()" @control="updateSyncTargets" @disposed="viewers.delete($event);updateSyncTargets()"/>
         </div>
         <div v-else-if="!loading" class="mx-auto mt-20 max-w-md rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center dark:border-slate-700 dark:bg-slate-950"><Monitor class="mx-auto mb-3 text-slate-400"/><h2 class="font-semibold">{{t('等待设备数据','Waiting for devices')}}</h2><p class="mt-2 text-sm text-slate-500">{{t('从左侧选择在线设备，加入总控台即可并行查看。','Choose an online device or add devices to the console.')}}</p></div>
       </div>
     </section>
     <Account v-if="accountOpen" @close="accountOpen=false"/>
+    <QualityPanel v-if="qualityOpen" @close="qualityOpen=false"/>
   </main>
 </template>
 <style scoped>
