@@ -491,12 +491,9 @@
         });
       });
 
-      /* ---------- ALAS 自动配对（设备 ↔ ALAS 配置） ----------
-         口径（用户确认）：选择设备后自动带出与之匹配的 ALAS 配置，或者选择 ALAS 配置后
-         自动带出设备；**只在第一次选择时自动匹配**，之后两边都可以各自手动改。
-         匹配规则与服务端「打开 ALAS 管理页自动补齐」完全一致（只认完全一致的 host:port，
-         回环地址跳过），数据来自 GET /api/admin/alas/config-matches。 */
+      // 与管理员手动匹配共用地址规则，仅在首次选择时读取配对表。
       var ALAS_MATCH = { byConfig: {}, byDevice: {}, loadedAt: 0, loading: null, ok: true };
+      // Reuse one lookup across both dialogs for one minute.
       function loadAlasMatches() {
         var now = Date.now();
         if (ALAS_MATCH.loadedAt && now - ALAS_MATCH.loadedAt < 60000) return Promise.resolve(ALAS_MATCH);
@@ -569,50 +566,40 @@
           body: { username: user.username, deviceId: deviceId, enabled: true, canView: true, canControl: false }
         }).then(function () { return true; }).catch(function () { return false; });
       }
-      // 仅首次生效的自动配对。source：'device' 表示用户在设备上做的选择，'config' 反之。
-      function autoPairAlas(prefix, source) {
-        var stateKey = prefix === 'add' ? 'add' : 'edit';
-        if (stateKey === 'add') {
-          if (addAlasAutoState !== 'fresh') return false;
-          addAlasAutoState = 'done';
-        } else {
-          if (editAlasAutoState !== 'fresh') return false;
-          editAlasAutoState = 'done';
-        }
-        var configNode = document.getElementById(prefix + '-alas-config');
-        var deviceNode = document.getElementById(prefix + '-alas-device');
-        if (!configNode || !deviceNode) return false;
-        if (source === 'device') {
-          var deviceId = String(deviceNode.value || '');
-          if (!deviceId) return false;
-          var configName = matchedConfigForDevice(deviceId);
-          if (!configName) { syncAlasSummary(prefix); return false; }
-          configNode.value = configName;
-          // 两个方向保持一致：配对带出来的设备同样补上观看权限（ALAS 必须绑定到可观看设备）。
-          if (prefix === 'add') ensureAddDeviceGranted(deviceId);
-          syncAlasSummary(prefix);
-          showToast('已按设备地址自动带出 ALAS 配置「' + configName + '」', 'info');
-          return true;
-        }
-        var selectedConfig = String(configNode.value || '');
-        if (!selectedConfig) { syncAlasSummary(prefix); return false; }
-        var matched = matchedDeviceForConfig(selectedConfig);
-        if (!matched) { syncAlasSummary(prefix); return false; }
-        if (prefix === 'add') ensureAddDeviceGranted(matched);
-        deviceNode.value = matched;
-        if (deviceNode.value !== matched) {
-          // 设备下拉里没有这个设备（设备列表已变）时不要假装成功。
-          syncAlasSummary(prefix);
-          return false;
-        }
+      var pairing = { add: null, edit: null };
+      // Reset on open and discard late results after a manual selection or a different user.
+      async function autoPairAlas(prefix, source, checkedDevice) {
         syncAlasSummary(prefix);
-        showToast('已按 ALAS 配置里的 ADB 地址自动带出设备', 'info');
-        return true;
+        if (pairing[prefix] !== null) {
+          pairing[prefix] = false;
+          return;
+        }
+        var config = document.getElementById(prefix + '-alas-config');
+        var device = document.getElementById(prefix + '-alas-device');
+        var fromDevice = source === 'device';
+        var value = checkedDevice || (fromDevice ? device : config).value;
+        if (!value || !ALAS_POOL.length || !DEVICE_POOL.length) return;
+        var request = {};
+        pairing[prefix] = request;
+        await loadAlasMatches();
+        if (pairing[prefix] !== request) return;
+        var matched = fromDevice ? matchedConfigForDevice(value) : matchedDeviceForConfig(value);
+        if (checkedDevice && (!matched || !addPermissionState.devices[value]?.canView)) {
+          pairing[prefix] = null;
+          return;
+        }
+        pairing[prefix] = false;
+        var target = fromDevice ? config : device;
+        if (!matched || !Array.from(target.options).some(option => option.value === matched)) return;
+        target.value = matched;
+        if (checkedDevice) device.value = checkedDevice;
+        if (prefix === 'add') ensureAddDeviceGranted(device.value);
+        syncAlasSummary(prefix);
+        showToast(fromDevice ? '已按设备地址自动带出 ALAS 配置「' + matched + '」' : '已按 ALAS 配置里的 ADB 地址自动带出设备', 'info');
       }
 
       /* ---------- 新增用户 ---------- */
       var addPermissionState = { devices: {} };
-      var addAlasAutoState = 'fresh';
       function selectedInitialDevicePermissions() {
         return Object.keys(addPermissionState.devices).map(function (deviceId) {
           var permission = addPermissionState.devices[deviceId];
@@ -652,16 +639,8 @@
         row.querySelector('[data-add-device-status]').textContent = permission.canControl ? '观看与控制' : permission.canView ? '仅观看' : '未授权';
         document.getElementById('add-device-count').textContent = '已选择 ' + selectedInitialDevicePermissions().length + ' 台';
         updateAddAlasOptions();
-        // 首次在设备列表里勾中某台设备时，顺手把与之匹配的 ALAS 配置带出来。
-        if (permission.canView && addAlasAutoState === 'fresh' && !alasSelectValue('add', 'config')) {
-          var matched = matchedConfigForDevice(deviceId);
-          if (matched) {
-            addAlasAutoState = 'done';
-            document.getElementById('add-alas-config').value = matched;
-            document.getElementById('add-alas-device').value = deviceId;
-            syncAlasSummary('add');
-            showToast('已按设备地址自动带出 ALAS 配置「' + matched + '」', 'info');
-          }
+        if (permission.canView && pairing.add === null && !alasSelectValue('add', 'config')) {
+          autoPairAlas('add', 'device', deviceId);
         }
       }
       function renderAddDevicePermissions() {
@@ -689,7 +668,7 @@
       }
       function resetAddPermissions() {
         addPermissionState.devices = {};
-        addAlasAutoState = 'fresh';
+        pairing.add = null;
         DEVICE_POOL.forEach(function (device) { addPermissionState.devices[device.id] = { canView: false, canControl: false }; });
         document.getElementById('add-alas-config').value = '';
         document.getElementById('add-alas-device').value = '';
@@ -699,9 +678,6 @@
         renderAddDevicePermissions();
         updateAddAlasOptions();
         updateAddPermissionRole();
-        // 打开弹窗就把「设备 ↔ 配置」配对表拉回来（60 秒内复用），
-        // 这样第一次点选设备/配置就能立刻自动配上。
-        loadAlasMatches().catch(function () {});
       }
       function saveInitialUserPermissions(username, devicePermissions, alasRelation) {
         var report = { failed: 0 };
@@ -795,7 +771,6 @@
 
       /* ---------- 编辑用户 ---------- */
       var editTarget = null;
-      var editAlasAutoState = 'fresh';
       function populateEditAlas(u) {
         var configSelect = document.getElementById('edit-alas-config');
         var deviceSelect = document.getElementById('edit-alas-device');
@@ -821,7 +796,7 @@
         }).join('');
         deviceSelect.disabled = !deviceOptions.length;
         deviceSelect.value = currentDevice;
-        editAlasAutoState = 'fresh';
+        pairing.edit = null;
         var error = document.getElementById('er-edit-permissions');
         if (error) { error.textContent = ''; error.style.display = 'none'; }
         var details = document.getElementById('edit-alas-details');
@@ -878,7 +853,6 @@
         if (editAlasVisible) { editAlasVisible.checked = u.alasVisible !== false; }
         syncAlasVisibleLabel('edit');
         populateEditAlas(u);
-        loadAlasMatches().catch(function () {});
         updateRoleHint();
         clearErrors(document.getElementById('edit-form'));
         openModal('modal-edit-user');
@@ -1230,31 +1204,21 @@
       document.getElementById('add-user-btn').addEventListener('click', openAddModal);
       document.getElementById('add-save').addEventListener('click', submitAdd);
       document.getElementById('add-role').addEventListener('change', updateAddPermissionRole);
-      /* ALAS 选择器：先同步摘要，再在「首次选择」时做一次自动配对。
-         配对表还没到就先拉回来再配（打开弹窗时已经预取，这里只是兜底）。 */
-      function handleAlasSelectChange(prefix, source) {
-        var run = function () {
-          autoPairAlas(prefix, source);
-          syncAlasSummary(prefix);
-        };
-        if (!ALAS_MATCH.loadedAt) { loadAlasMatches().then(run, run); return; }
-        run();
-      }
       document.getElementById('add-alas-config').addEventListener('change', function () {
         updateAddAlasOptions();
         if (this.value) document.getElementById('add-alas-details').open = true;
-        handleAlasSelectChange('add', 'config');
+        autoPairAlas('add', 'config');
       });
       document.getElementById('add-alas-device').addEventListener('change', function () {
-        handleAlasSelectChange('add', 'device');
+        autoPairAlas('add', 'device');
       });
       document.getElementById('edit-alas-config').addEventListener('change', function () {
         var details = document.getElementById('edit-alas-details');
         if (details && this.value) details.open = true;
-        handleAlasSelectChange('edit', 'config');
+        autoPairAlas('edit', 'config');
       });
       document.getElementById('edit-alas-device').addEventListener('change', function () {
-        handleAlasSelectChange('edit', 'device');
+        autoPairAlas('edit', 'device');
       });
       document.getElementById('edit-save').addEventListener('click', submitEdit);
       document.getElementById('edit-role').addEventListener('change', updateRoleHint);

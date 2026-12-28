@@ -247,3 +247,33 @@ test('account mutations return push results without an intermediate users refres
   assert.equal((await api.configured('users.delete',opts)).push_cleanup.status, 'removed');
   assert.deepEqual(calls, ['/api/admin/users','/api/admin/users','/api/admin/users/guest']);
 });
+
+// Opening either account dialog should never enumerate ALAS emulator addresses.
+test('user pairing waits for a selection and respects later manual edits', async () => {
+  const src = fs.readFileSync(require.resolve('../static/shared/users-page.js'),'utf8');
+  for (const name of ['resetAddPermissions','openEditModal']) {
+    const start = src.indexOf('function '+name+'(');
+    assert.ok(start >= 0, name);
+    assert.doesNotMatch(src.slice(start,src.indexOf('\n      }',start)), /loadAlasMatches/);
+  }
+  const config = {value:'Demo'}, device = {value:'',options:[{value:'auto'}]};
+  let finish, reads = 0;
+  const ctx = {ALAS_POOL:[{}], DEVICE_POOL:[{}], document:{getElementById:id=>id.endsWith('config')?config:device},
+    syncAlasSummary(){}, showToast(){}, matchedDeviceForConfig:()=> 'auto',
+    loadAlasMatches(){ reads++; return new Promise(resolve=>{finish=resolve;}); }};
+  vm.runInNewContext(src.slice(src.indexOf('var pairing ='),src.indexOf('/* ---------- 新增用户')),ctx);
+  const pending = ctx.autoPairAlas('edit','config');
+  assert.equal(reads,1);
+  device.value = 'manual';
+  await ctx.autoPairAlas('edit','device');
+  finish();
+  await pending;
+  assert.equal(device.value,'manual');
+  assert.equal(reads,1);
+  ctx.pairing.edit = null;
+  device.value = '';
+  const next = ctx.autoPairAlas('edit','config');
+  finish();
+  await next;
+  assert.equal(device.value,'auto');
+});
