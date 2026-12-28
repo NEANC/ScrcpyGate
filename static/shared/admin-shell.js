@@ -41,25 +41,6 @@
       } catch (e) {}
       document.documentElement.setAttribute('data-sidebar-motion', 'on');
       var sidebar = document.getElementById('admin-sidebar');
-      var systemNav = document.querySelector('.admin-rail nav[aria-label="系统导航"]');
-      function addSystemPage(path, icon, title, subtitle) {
-        if (systemNav.querySelector('[href="' + path + '"]')) return;
-        var link = document.createElement('a');
-        link.href = path;
-        link.title = title;
-        link.className = 'side-item';
-        link.innerHTML = '<i data-lucide="' + icon + '"></i><span class="menu-text"><b>' + title + '</b><small>' + subtitle + '</small></span>';
-        if (location.pathname === path) {
-          link.classList.add('active');
-          link.setAttribute('aria-current', 'page');
-        }
-        systemNav.appendChild(link);
-      }
-      if (systemNav) {
-        addSystemPage('/push', 'bell-ring', '通知推送', 'OnePush 与事件');
-        addSystemPage('/site', 'settings-2', '站点设置', '登录页与部署诊断');
-        if (window.lucide) lucide.createIcons();
-      }
       var sToggle = document.getElementById('adminSidebarToggle');
       var railScrollbar = document.getElementById('admin-rail-scrollbar');
       if (sidebar) {

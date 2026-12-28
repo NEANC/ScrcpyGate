@@ -9,6 +9,7 @@ import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"html"
+	"html/template"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -33,6 +34,27 @@ var asset = regexp.MustCompile(`(?:\.\./|\./|/)(?:static/)?((?:shared|vendor|css
 var inline = regexp.MustCompile(`<script([^>]*)>`)
 var remember = regexp.MustCompile(`(?s)<label class="login-remember">.*?</label>`)
 
+// adminPage identifies the routes that require both the shared layout and administrator access.
+func adminPage(file string) bool {
+	return file != "login.html" && file != "mirror.html"
+}
+
+// pageHTML assembles the trusted page templates once at startup, before asset hashing.
+func pageHTML(dir, file, version string) (string, error) {
+	path := filepath.Join(dir, file)
+	if !adminPage(file) {
+		b, err := os.ReadFile(path)
+		return string(b), err
+	}
+	layout, err := template.ParseFiles(filepath.Join(dir, "admin-shell.html"), path)
+	if err != nil {
+		return "", err
+	}
+	var body strings.Builder
+	err = layout.Execute(&body, struct{ Page, Version string }{strings.TrimSuffix(file, ".html"), version})
+	return body.String(), err
+}
+
 // Load resolves each referenced static asset once and preserves its cache-busting version.
 func Load(root string, c *config.Config) (*Pages, error) {
 	p := &Pages{cfg: c, templates: map[string]string{}}
@@ -49,11 +71,11 @@ func Load(root string, c *config.Config) (*Pages, error) {
 	}
 	hashes := map[string]string{}
 	for file, assets := range p.Scripts {
-		b, e := os.ReadFile(filepath.Join(root, "static", "pages", file))
+		b, e := pageHTML(filepath.Join(root, "static", "pages"), file, p.Version)
 		if e != nil {
 			return nil, e
 		}
-		body := strings.Replace(string(b), "</head>", "<!--sg-config-->"+strings.Join(assets, "")+"</head>", 1)
+		body := strings.Replace(b, "</head>", "<!--sg-config-->"+strings.Join(assets, "")+"</head>", 1)
 		p.templates[file] = asset.ReplaceAllStringFunc(body, func(path string) string {
 			name := asset.FindStringSubmatch(path)[1]
 			if hashes[name] == "" {
@@ -85,7 +107,7 @@ func (p *Pages) Serve(w http.ResponseWriter, r *http.Request, role, csrf string,
 		http.Redirect(w, r, "/login", 302)
 		return
 	}
-	if file != "login.html" && file != "mirror.html" {
+	if adminPage(file) {
 		if mustChange {
 			http.Redirect(w, r, "/mirror?password_change=1", 302)
 			return
@@ -102,7 +124,6 @@ func (p *Pages) Serve(w http.ResponseWriter, r *http.Request, role, csrf string,
 		}
 	}
 	body := p.templates[file]
-	body = strings.ReplaceAll(body, `<div class="side-version">ScrcpyGate</div>`, `<div class="side-version" data-product-version>ScrcpyGate `+p.Version+"</div>")
 	if file == "login.html" {
 		if p.cfg.Bool("show_version", true) {
 			body = strings.ReplaceAll(body, "© ScrcpyGate", "© ScrcpyGate · "+p.Version)

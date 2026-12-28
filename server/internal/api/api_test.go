@@ -68,6 +68,32 @@ func call(s *Server, method, path, body, sid, csrf string) *httptest.ResponseRec
 	return w
 }
 
+// TestAdminShell keeps the complete navigation and active link in server-rendered HTML.
+func TestAdminShell(t *testing.T) {
+	s, _ := fixture(t)
+	sid, csrf := adminSession(t, s)
+	paths := []string{"/admin", "/devices", "/users", "/mirror-admin", "/alas", "/quality", "/security", "/logs", "/push", "/site"}
+	for _, path := range paths {
+		w := call(s, "GET", path, "", sid, "")
+		page := w.Body.String()
+		_, rail, ok := strings.Cut(page, `id="admin-sidebar"`)
+		rail, _, _ = strings.Cut(rail, "</aside>")
+		if w.Code != 200 || !ok || strings.Count(rail, `aria-current="page"`) != 1 || !strings.Contains(rail, `href="`+path+`" aria-current="page"`) {
+			t.Fatalf("missing or incorrect current navigation on %s", path)
+		}
+		for _, link := range paths {
+			if strings.Count(rail, `href="`+link+`"`) != 1 {
+				t.Fatalf("%s must link to %s once before JavaScript runs", path, link)
+			}
+		}
+		for _, marker := range []string{csrf, `data-product-version`, `admin-shell.css?v=`, `class="admin-stage"`, `id="account-menu"`} {
+			if strings.Count(page, marker) != 1 {
+				t.Fatalf("incomplete or duplicate admin layout on %s", path)
+			}
+		}
+	}
+}
+
 // TestWebLogin checks challenge negotiation through the real browser script and session revocation.
 func TestWebLogin(t *testing.T) {
 	s, db := fixture(t)

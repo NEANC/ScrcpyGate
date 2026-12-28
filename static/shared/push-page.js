@@ -7,21 +7,6 @@
     document.documentElement.lang = 'en';
     document.querySelectorAll('[data-en]').forEach(function (node) { node.textContent = node.getAttribute('data-en'); });
     document.title = 'Notifications - ScrcpyGate';
-    document.querySelectorAll('.sidebar-group-label').forEach(function (node) {
-      node.textContent = ({ '工作台': 'Workspace', '资源管理': 'Resources', '系统': 'System' })[node.textContent] || node.textContent;
-    });
-    var labels = {
-      '仪表盘': 'Dashboard', '概览统计': 'Overview', '设备管理': 'Devices', '投屏与状态': 'Mirroring and status',
-      '用户与权限': 'Users and access', '角色与到期': 'Roles and expiry', '投屏管理': 'Mirror settings',
-      '菜单与控件': 'Menus and controls', 'ALAS 管理': 'ALAS', '配置与绑定': 'Profiles and bindings',
-      '画质与传输': 'Video quality', '分辨率与码率': 'Resolution and bitrate', '安全机制': 'Security',
-      '登录防护': 'Login protection', '日志审计': 'Audit logs', '记录与追踪': 'Events and traces',
-      '返回投屏工作台': 'Back to workbench', '前往画面与控制': 'View and control',
-      '首页': 'Home', '管理后台': 'Administration', '退出登录': 'Sign out'
-    };
-    document.querySelectorAll('.admin-rail .menu-text b, .admin-rail .menu-text small, .breadcrumb a, .menu-item span').forEach(function (node) {
-      node.textContent = labels[node.textContent] || node.textContent;
-    });
     document.getElementById('push-url').placeholder = 'https://example.com/notify';
     document.getElementById('push-token').placeholder = 'Leave blank to keep the saved token';
     var refresh = document.getElementById('push-deliveries-refresh');

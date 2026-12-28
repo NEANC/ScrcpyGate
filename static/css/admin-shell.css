@@ -533,10 +533,10 @@ html, body { margin:0; height:100%; }
     .side-item:hover { background:var(--c-hover); }
     .side-item:hover b { color:var(--side-text-hover); }
     .side-item:hover small { color:var(--side-sub-hover); }
-    .side-item.active { background:var(--side-active-bg); }
-    .side-item.active [data-lucide] { color:var(--side-active-icon); }
-    .side-item.active b { color:var(--side-active-text); }
-    .side-item.active small { color:var(--side-active-sub); }
+    .side-item[aria-current="page"] { background:var(--side-active-bg); }
+    .side-item[aria-current="page"] [data-lucide] { color:var(--side-active-icon); }
+    .side-item[aria-current="page"] b { color:var(--side-active-text); }
+    .side-item[aria-current="page"] small { color:var(--side-active-sub); }
     .sidebar-divider { height:1px; flex:0 0 auto; margin:12px 4px 10px; background:var(--side-hover-bg); }
     .sidebar-group-label { flex:0 0 auto; height:16px; line-height:16px; overflow:hidden; margin:0 0 6px 10px; color:var(--side-sub); font-size:11px; font-weight:600; white-space:nowrap; }
     .side-badge { display:inline-grid; place-items:center; min-width:16px; height:16px; margin-left:auto; padding:0 5px; border-radius:999px; background:var(--btn-cut-bg); color:var(--btn-cut); font-size:9px; font-weight:600; line-height:1; white-space:nowrap; }
