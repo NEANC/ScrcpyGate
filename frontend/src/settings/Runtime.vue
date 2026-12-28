@@ -73,7 +73,7 @@ const visibleFields = computed(
 const header = computed(
   () =>
     ({
-      quality: t('画质与传输', 'Video & transport'),
+      quality: t('运行设置', 'Runtime settings'),
       site: t('登录页', 'Login page'),
       logs: t('日志与记录', 'Logs & history'),
       security: t('登录与会话', 'Login & sessions'),
@@ -193,7 +193,7 @@ onMounted(() => {
 });
 </script>
 <template>
-  <section class="card stack">
+  <section class="card stack runtime" :class="{ site: area === 'site' }">
     <header v-if="!compact" class="page-head">
       <div>
         <h2>{{ header }}</h2>
@@ -218,21 +218,21 @@ onMounted(() => {
         {{ t('全局上限', 'Global ceiling') }} · {{ data.ceiling }} Mbps
       </small>
     </div>
-    <nav v-if="groups.length > 1" class="tabs" aria-label="Settings groups">
+    <nav v-if="groups.length > 1" class="tabs" :aria-label="t('设置分组', 'Settings groups')">
       <button
         type="button"
         v-for="name in groups"
         :key="name"
         :class="{ active: (selectedGroup || groups[0]) === name }"
+        :aria-pressed="(selectedGroup || groups[0]) === name"
         @click="selectGroup(name)"
       >
         {{ groupName(name) }}
         <span class="muted">{{ data?.fields.filter((f) => f.group === name).length }}</span>
       </button>
     </nav>
-    <label v-if="data?.fields.length && data.fields.length > 8" class="field">
-      {{ t('筛选设置', 'Filter settings') }}
-      <input v-model="search" type="search" autocomplete="off" />
+    <label v-if="data?.fields.length && data.fields.length > 8">
+      <input v-model="search" type="search" autocomplete="off" :placeholder="t('筛选设置', 'Filter settings')" :aria-label="t('筛选设置', 'Filter settings')" />
     </label>
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
     <div v-if="!data && !failure" class="empty" role="status">{{ t('正在加载设置…', 'Loading settings…') }}</div>
@@ -240,14 +240,18 @@ onMounted(() => {
       {{ t('没有匹配的设置', 'No matching settings') }}
     </div>
     <form v-else-if="data" class="stack" @submit.prevent="save">
-      <div class="form-grid">
-        <label v-for="field in visibleFields" :key="field.name" class="field">
-          <span>
+      <div>
+        <div v-for="field in visibleFields" :key="field.name" class="runtime-row" :class="{ changed: dirty.has(field.name) }">
+          <label :for="`runtime-${area}-${field.name}`">
             {{ t(field.zh, field.en) }}
-            <code class="muted">{{ field.name }}</code>
-          </span>
+
+            <small class="muted">
+              {{ t('默认', 'Default') }} · {{ String(field.default) }}
+            </small>
+          </label>
           <input
             v-if="field.kind === 'bool'"
+            :id="`runtime-${area}-${field.name}`"
             v-model="draft[field.name]"
             class="switch"
             role="switch"
@@ -257,6 +261,7 @@ onMounted(() => {
           />
           <textarea
             v-else-if="field.name === 'login_notice'"
+            :id="`runtime-${area}-${field.name}`"
             :value="String(draft[field.name])"
             :maxlength="Number(field.rule) || 240"
             rows="3"
@@ -268,6 +273,7 @@ onMounted(() => {
           />
           <input
             v-else-if="field.kind === 'int' || field.kind === 'float'"
+            :id="`runtime-${area}-${field.name}`"
             v-model.number="draft[field.name]"
             type="number"
             :min="Array.isArray(field.rule) ? Number(field.rule[0]) : undefined"
@@ -279,6 +285,7 @@ onMounted(() => {
           />
           <select
             v-else-if="Array.isArray(field.rule)"
+            :id="`runtime-${area}-${field.name}`"
             v-model="draft[field.name]"
             :disabled="busy"
             @change="change(field)"
@@ -289,16 +296,17 @@ onMounted(() => {
           </select>
           <input
             v-else
+            :id="`runtime-${area}-${field.name}`"
             v-model="draft[field.name]"
             :maxlength="Number(field.rule) || undefined"
             :required="field.name === 'site_title'"
             :disabled="busy"
             @change="change(field)"
           />
-          <small class="muted">
-            {{ t('来源', 'Source') }} · {{ field.source }} · {{ t('默认', 'Default') }} ·
-            {{ String(field.default) }}
-          </small>
+          <button v-if="overrides.has(field.name)" type="button" class="btn icon" :disabled="busy" @click="inherit(field)"
+            :title="t('恢复默认', 'Reset') + ' · ' + field.source" :aria-label="t('恢复默认', 'Reset') + ' · ' + t(field.zh, field.en)">
+            <RotateCcw />
+          </button>
           <span v-if="field.name === 'SG_RTC_ENABLED' && data.ws_only" class="muted">
             {{ t('部署模式已禁用 WebRTC', 'WebRTC is disabled by deployment') }}
           </span>
@@ -319,11 +327,7 @@ onMounted(() => {
           <span v-else-if="field.name === 'login_notice'" class="muted">
             {{ t('公告公开可见，请勿填写敏感信息。', 'This notice is public. Do not enter sensitive information.') }}
           </span>
-          <button type="button" class="btn" :disabled="busy || !overrides.has(field.name)" @click="inherit(field)">
-            <RotateCcw />
-            {{ t('继承默认值', 'Inherit default') }}
-          </button>
-        </label>
+        </div>
       </div>
       <div class="actions">
         <button
@@ -343,8 +347,9 @@ onMounted(() => {
         </button>
       </div>
     </form>
-    <details v-if="area === 'site' && data?.diagnostics?.length" class="card">
+    <details v-if="area === 'site' && data?.diagnostics?.length">
       <summary>{{ t('部署诊断 · 只读', 'Deployment diagnostics · Read only') }}</summary>
+      <div class="diagnostics">
       <p>
         {{ t('浏览器安全环境', 'Browser security context') }} ·
         {{ secureContext ? t('可用', 'Available') : t('建议 HTTPS 或 localhost', 'HTTPS or localhost recommended') }}
@@ -353,6 +358,42 @@ onMounted(() => {
         <code>{{ row[0] }}</code>
         · {{ row[1] }}
       </p>
+      </div>
     </details>
   </section>
 </template>
+<style scoped>
+.runtime { container-type: inline-size; gap: 14px; }
+.runtime-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(128px, 32%, 300px) auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.site .runtime-row { grid-template-columns: minmax(0, 1fr) minmax(200px, 56%) auto; }
+.runtime-row.changed label { color: var(--primary); }
+.runtime-row small { display: block; font-size: 12px; margin-top: 3px; }
+.runtime-row > span { grid-column: 1 / -1; font-size: 12px; }
+.runtime-row .btn { font-size: 12px; padding-inline: 10px; }
+
+.runtime .actions, .runtime details { border-top: 1px solid var(--border); padding-top: 12px; justify-content: flex-end; }
+.runtime form { gap: 0; }
+summary { cursor: pointer; font-weight: 600; }
+.diagnostics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 8px 16px;
+  padding-top: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 520px) {
+  .runtime-row, .site .runtime-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; }
+  .runtime-row label, .runtime-row:not(:has(.btn)) :is(input, select, textarea) { grid-column: 1 / -1; }
+
+}
+</style>

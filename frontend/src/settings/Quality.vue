@@ -18,7 +18,27 @@ interface Preset {
   enabled: boolean;
   fullscreen_only: boolean;
 }
-interface Catalog {
+// These names and units come from the gateway's viewer policy, not the device encoder.
+const policyFields = {
+  max_session_minutes: ['单次观看上限（分钟）', 'Session limit (min)'],
+  control_idle_minutes: ['空闲释放控制权（分钟）', 'Release idle control (min)'],
+  viewer_idle_minutes: ['无操作停止观看（分钟）', 'Stop idle viewing (min)'],
+  viewer_grid_idle_enabled: ['总控台应用空闲限制', 'Apply idle limit in console'],
+  viewer_hidden_stop_enabled: ['页面隐藏后停止观看', 'Stop when hidden'],
+  viewer_hidden_stop_minutes: ['隐藏等待（分钟）', 'Hidden delay (min)'],
+  viewer_stop_settings_synced: ['失焦时沿用隐藏策略', 'Use hidden policy when unfocused'],
+  viewer_blur_stop_enabled: ['窗口失焦后停止观看', 'Stop when unfocused'],
+  viewer_blur_stop_minutes: ['失焦等待（分钟）', 'Unfocused delay (min)'],
+  viewer_focus_enabled: ['启用焦点检测', 'Track focus'],
+  viewer_focus_grace_seconds: ['焦点宽限（秒）', 'Focus grace (s)'],
+  viewer_focus_reset_seconds: ['焦点重置（秒）', 'Focus reset (s)'],
+  viewer_focus_timeout_seconds: ['焦点超时（秒）', 'Focus timeout (s)'],
+  viewer_control_renew_enabled: ['控制操作续期', 'Renew on input'],
+  viewer_warning_seconds: ['提前提醒（秒）', 'Warning lead time (s)'],
+} as const;
+type PolicyKey = keyof typeof policyFields;
+const policyKeys = Object.keys(policyFields) as PolicyKey[];
+interface Catalog extends Partial<Record<PolicyKey, boolean | number>> {
   presets: Preset[];
   default_preset_id: string;
   fullscreen_profile: string;
@@ -48,17 +68,23 @@ interface Status {
   deferred?: { device_id: string; viewer_count?: number }[];
   failed?: { device_id: string }[];
 }
+const tab = ref(new URLSearchParams(location.search).has('group') ? 'runtime' : ({ '#transport': 'transport', '#stop': 'stop', '#runtime': 'runtime' } as Record<string, string>)[location.hash] ?? 'quality');
+const tabs = computed(() => ({ quality: t('画质档位', 'Video presets'), transport: t('传输链路', 'Transport'), stop: t('自动停止策略', 'Auto-stop'), runtime: t('运行设置', 'Runtime settings') }));
 const data = ref<Catalog>();
 const status = ref<Status>();
 const statusError = ref('');
 const statusBusy = ref(false);
 const original = ref('');
+const initialPolicy = ref<Partial<Record<PolicyKey, boolean | number>>>({});
+const policyChanges = computed(() => Object.fromEntries(
+  policyKeys.filter(key => data.value?.[key] !== initialPolicy.value[key]).map(key => [key, data.value?.[key]]),
+));
 const busy = ref(false);
 const failure = ref('');
 const edit = ref<Preset>();
 const creating = ref(false);
 const form = ref({ name: '', width: 1280, height: 720, max_fps: 30, bitrate_mbps: 3, fullscreen_only: false });
-const changed = computed(() => !!data.value && JSON.stringify(settings()) !== original.value);
+const changed = computed(() => !!data.value && (JSON.stringify(settings()) !== original.value || Object.keys(policyChanges.value).length > 0));
 const editable = computed(() => data.value?.presets.filter((p) => !p.builtin) ?? []);
 const enabledModes = computed(() => data.value?.stream_modes ?? []);
 
@@ -82,6 +108,7 @@ async function load() {
   try {
     data.value = await request<Catalog>('/api/admin/video/presets');
     original.value = JSON.stringify(settings());
+    initialPolicy.value = Object.fromEntries(policyKeys.map(key => [key, data.value?.[key]]));
   } catch (e) {
     failure.value = errorText(e);
   } finally {
@@ -145,8 +172,10 @@ async function save() {
   busy.value = true;
   failure.value = '';
   try {
-    data.value = await request<Catalog>('/api/admin/video/presets', { method: 'PUT', body: settings() });
+    const catalog = JSON.stringify(settings()) !== original.value ? settings() : {};
+    data.value = await request<Catalog>('/api/admin/video', { method: 'PUT', body: { ...catalog, ...policyChanges.value } });
     original.value = JSON.stringify(settings());
+    initialPolicy.value = Object.fromEntries(policyKeys.map(key => [key, data.value?.[key]]));
     toast(t('画质设置已保存', 'Video settings saved'), 'success');
   } catch (e) {
     failure.value = errorText(e);
@@ -215,6 +244,7 @@ async function resetPreset(preset: Preset) {
       method: 'POST',
     });
     original.value = JSON.stringify(settings());
+    initialPolicy.value = Object.fromEntries(policyKeys.map(key => [key, data.value?.[key]]));
     toast(t('预设已恢复默认值', 'Preset defaults restored'), 'success');
   } catch (e) {
     failure.value = errorText(e);
@@ -240,7 +270,10 @@ onMounted(() => {
       </button>
     </header>
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
-    <section class="card stack">
+    <nav class="tabs" :aria-label="t('画质与传输','Video & transport')">
+      <button v-for="(title, id) in tabs" :key="id" :aria-pressed="tab === id" @click="tab = id">{{ title }}</button>
+    </nav>
+    <section v-show="tab === 'transport'" class="card stack">
       <header class="page-head">
         <div>
           <h2>{{ t('传输状态', 'Transport status') }}</h2>
@@ -295,7 +328,21 @@ onMounted(() => {
       </div>
       <p v-else class="muted">{{ t('当前没有活动观看端。', 'No active viewers.') }}</p>
     </section>
-    <form v-if="data" class="card stack" @submit.prevent="save">
+    <div v-if="data" v-show="tab === 'quality' || tab === 'stop'" class="catalog" :class="{ policy: tab === 'stop' }">
+    <form class="card stack" @submit.prevent="save">
+      <template v-if="tab === 'stop'">
+        <h2>{{ tabs.stop }}</h2>
+        <p class="muted">{{ t('观看上限设为 0 表示不限时。停止观看不会停止 ALAS。', 'A session limit of 0 is unlimited. Ending a viewer does not stop ALAS.') }}</p>
+        <template v-for="key in policyKeys" :key="key">
+          <label v-if="data[key] != null && !(data.viewer_stop_settings_synced && key.startsWith('viewer_blur_'))" class="field">
+            {{ t(policyFields[key][0], policyFields[key][1]) }}
+            <input v-if="typeof data[key] === 'boolean'" v-model="data[key]" type="checkbox" role="switch" class="switch" :name="key" />
+            <input v-else v-model.number="data[key]" type="number" min="0" max="86400" step="1" required :name="key" />
+          </label>
+        </template>
+      </template>
+      <template v-else>
+      <h2>{{ t('参数配置', 'Parameters') }}</h2>
       <div class="form-grid">
         <label class="field">
           {{ t('默认预设', 'Default preset') }}
@@ -350,14 +397,15 @@ onMounted(() => {
           {{ mode }}
         </label>
       </fieldset>
+      </template>
       <div class="actions">
         <button class="btn primary" type="submit" :disabled="busy || !changed">
           <Save />
-          {{ t('保存目录设置', 'Save catalog settings') }}
+          {{ t('保存设置', 'Save settings') }}
         </button>
       </div>
     </form>
-    <section v-if="data" class="card stack">
+    <section v-show="tab === 'quality'" class="card stack presets">
       <header class="page-head">
         <div>
           <h2>{{ t('画质预设', 'Video presets') }}</h2>
@@ -375,51 +423,23 @@ onMounted(() => {
           {{ t('新增预设', 'Add preset') }}
         </button>
       </header>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>{{ t('名称', 'Name') }}</th>
-              <th>{{ t('分辨率', 'Resolution') }}</th>
-              <th>FPS</th>
-              <th>{{ t('码率', 'Bitrate') }}</th>
-              <th>{{ t('类型', 'Type') }}</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="p in data.presets" :key="p.id">
-              <td>{{ p.display_name || p.name }}</td>
-              <td>{{ p.width }} × {{ p.height }}</td>
-              <td>{{ p.max_fps }}</td>
-              <td>{{ p.bitrate_mbps }} Mbps</td>
-              <td>
-                {{ p.builtin ? t('内置', 'Built in') : t('自定义', 'Custom') }} ·
-                {{ p.enabled ? t('启用', 'Enabled') : t('停用', 'Disabled') }}
-              </td>
-              <td>
-                <div class="actions">
-                  <button v-if="p.builtin" class="btn" :disabled="busy" @click="resetPreset(p)">
-                    <RotateCcw />
-                    {{ t('恢复默认', 'Reset') }}
-                  </button>
-                  <template v-else>
-                    <button class="btn" :disabled="busy" @click="openPreset(p)">
-                      {{ t('编辑', 'Edit') }}
-                    </button>
-                    <button class="btn danger" :disabled="busy" @click="removePreset(p)">
-                      <Trash2 />
-                      {{ t('删除', 'Delete') }}
-                    </button>
-                  </template>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+      <div v-for="p in data.presets" :key="p.id" class="preset" :class="{ active: p.id === data.default_preset_id }">
+        <strong>{{ p.display_name || p.name }}</strong>
+        <small class="muted">{{ p.width }} × {{ p.height }} · {{ p.max_fps }} fps · {{ p.bitrate_mbps }} Mbps</small>
+        <div class="actions">
+          <button class="btn" :disabled="busy || p.fullscreen_only || !data.enabled_presets.includes(p.id) || p.id === data.default_preset_id" @click="data.default_preset_id = p.id">
+            {{ p.id === data.default_preset_id ? t('已选择','Selected') : t('设为默认','Set default') }}
+          </button>
+          <button v-if="p.builtin" class="btn" :disabled="busy" @click="resetPreset(p)"><RotateCcw />{{ t('重置','Reset') }}</button>
+          <template v-else>
+            <button class="btn" :disabled="busy" @click="openPreset(p)">{{ t('编辑', 'Edit') }}</button>
+            <button class="btn danger" :disabled="busy" @click="removePreset(p)"><Trash2 />{{ t('删除', 'Delete') }}</button>
+          </template>
+        </div>
       </div>
     </section>
-    <Runtime area="quality" />
+    </div>
+    <Runtime v-show="tab === 'runtime'" area="quality" />
     <Dialog
       v-if="edit || creating"
       :title="creating ? t('新增画质预设', 'Create preset') : t('编辑画质预设', 'Edit preset')"
@@ -462,3 +482,22 @@ onMounted(() => {
     </Dialog>
   </div>
 </template>
+<style scoped>
+.catalog { display: grid; grid-template-columns: minmax(275px, 29%) minmax(0, 1fr); gap: 16px; align-items: start; }
+.catalog.policy { grid-template-columns: 1fr; }
+.policy .field { grid-template-columns: 1fr minmax(80px, 25%); }
+.presets { grid-row: 1; gap: 9px; padding: 14px; }
+.preset { display: grid; gap: 6px; background: var(--bg); padding: 10px; border: 1px solid transparent; border-radius: 11px; }
+.preset.active { border-color: var(--blue); background: var(--soft); }
+.preset .actions { gap: 5px; }
+.preset .btn { font-size: 12px; min-height: 30px; padding: 4px 7px; }
+.catalog .field { display: grid; grid-template-columns: 1fr 55%; align-items: center; border-top: 1px solid var(--border); padding-top: 12px; }
+.catalog .form-grid { grid-template-columns: 1fr; }
+.catalog fieldset { display: flex; flex-direction: row; flex-wrap: wrap; padding-block: 10px; }
+legend { font-weight: 600; }
+@media (max-width: 760px) {
+  .catalog { grid-template-columns: minmax(0, 1fr); }
+  .presets { grid-row: auto; }
+  .preset .btn { min-height: 40px; }
+}
+</style>

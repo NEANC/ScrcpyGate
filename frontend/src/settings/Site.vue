@@ -125,7 +125,7 @@ onMounted(() => {
 });
 </script>
 <template>
-  <div class="page">
+  <div class="page site-settings">
     <header class="page-head">
       <div>
         <h1>{{ t('站点设置', 'Site settings') }}</h1>
@@ -138,13 +138,13 @@ onMounted(() => {
     </header>
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
     <Runtime area="site" />
-    <form v-if="data" class="card stack" @submit.prevent="save">
+    <form v-if="data" class="card retention" @submit.prevent="save">
       <h2>{{ t('记录保留', 'Record retention') }}</h2>
       <label class="toolbar">
-        <input v-model="data.settings.accessLogEnabled" type="checkbox" class="switch" />
         {{ t('记录访问明细', 'Record access details') }}
+        <input v-model="data.settings.accessLogEnabled" type="checkbox" role="switch" class="switch" />
       </label>
-      <div class="form-grid">
+      <div>
         <label class="field">
           {{ t('访问记录保留', 'Access record retention') }}
           <select v-model.number="data.settings.accessRetentionDays" :disabled="!data.settings.accessLogEnabled">
@@ -181,7 +181,7 @@ onMounted(() => {
         </button>
       </div>
     </form>
-    <section class="card stack">
+    <section class="card stack maintenance">
       <h2>{{ t('配置维护', 'Configuration maintenance') }}</h2>
       <p class="muted">
         {{
@@ -207,6 +207,8 @@ onMounted(() => {
           accept="application/json,.json"
           @change="importFile(($event.target as HTMLInputElement).files?.[0])"
         />
+      </div>
+      <div class="actions">
         <button class="btn" :disabled="busy" @click="maintenance('reload-config')">
           <Wrench />
           {{ t('重新加载运行配置', 'Reload runtime settings') }}
@@ -225,3 +227,25 @@ onMounted(() => {
     </section>
   </div>
 </template>
+<style scoped>
+.page.site-settings { max-width: 1024px; }
+.retention { container-type: inline-size; }
+.retention h2 { margin-bottom: 14px; }
+.retention label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56%;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  font-size: 14px;
+  font-weight: 400;
+}
+.retention .actions, .maintenance .actions + .actions { padding-top: 12px; border-top: 1px solid var(--border); }
+.retention .actions { justify-content: flex-end; }
+.maintenance { gap: 12px; }
+@container (max-width: 520px) {
+  .retention .field { grid-template-columns: 1fr; gap: 6px; }
+  .retention .toolbar { grid-template-columns: 1fr auto; }
+}
+</style>

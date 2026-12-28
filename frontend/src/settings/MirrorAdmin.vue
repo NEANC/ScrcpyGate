@@ -166,10 +166,27 @@ onMounted(() => {
           @click="role = item.id"
         >
           {{ t(item.label, item.id === 'admin' ? 'Administrator' : 'User') }}
+          <small>{{ model.layout[item.id]?.level1.length }} / {{ model.layout[item.id]?.level2.length }}</small>
         </button>
       </nav>
-      <div class="grid gap-4 md:grid-cols-2">
-        <section v-for="group in model.groups" :key="group.id" class="card stack">
+      <section v-if="dock.length" class="card stack">
+        <h2>{{ t('菜单预览', 'Menu preview') }}</h2>
+        <div class="preview">
+          <span v-for="id in model.layout[role]?.level1" :key="id" class="item">
+            {{ t(dock.find((item) => item.id === id)?.label || id) }}
+          </span>
+        </div>
+        <details>
+          <summary>{{ t('更多菜单', 'More menu') }} · {{ model.layout[role]?.level2.length }}</summary>
+          <div class="toolbar pt-3">
+            <span v-for="id in model.layout[role]?.level2" :key="id" class="item">
+              {{ t(dock.find((item) => item.id === id)?.label || id) }}
+            </span>
+          </div>
+        </details>
+      </section>
+      <div class="stack">
+        <section v-for="group in model.groups" :key="group.id" class="card options">
           <header>
             <h2>{{ t(group.label) }}</h2>
             <p v-if="group.hint" class="muted">{{ t(group.hint) }}</p>
@@ -177,7 +194,7 @@ onMounted(() => {
           <div
             v-for="item in group.items"
             :key="item.id"
-            class="flex flex-wrap items-center justify-between gap-3 border-b border-line py-3"
+            class="setting"
           >
             <div>
               <b>{{ t(item.label) }}</b>
@@ -228,22 +245,6 @@ onMounted(() => {
           </div>
         </section>
       </div>
-      <section v-if="dock.length" class="card stack">
-        <h2>{{ t('菜单预览', 'Menu preview') }}</h2>
-        <div class="toolbar">
-          <span v-for="id in model.layout[role]?.level1" :key="id" class="tag">
-            {{ t(dock.find((item) => item.id === id)?.label || id) }}
-          </span>
-        </div>
-        <details>
-          <summary>{{ t('更多菜单', 'More menu') }} · {{ model.layout[role]?.level2.length }}</summary>
-          <div class="toolbar pt-3">
-            <span v-for="id in model.layout[role]?.level2" :key="id" class="tag">
-              {{ t(dock.find((item) => item.id === id)?.label || id) }}
-            </span>
-          </div>
-        </details>
-      </section>
       <footer class="card flex flex-wrap items-center justify-end gap-3">
         <span class="muted mr-auto" role="status">
           {{ changed ? t('有未保存的修改', 'Unsaved changes') : t('设置已同步', 'Up to date') }}
@@ -262,3 +263,15 @@ onMounted(() => {
     <div v-else-if="!failure" class="card empty" role="status">{{ t('正在加载设置…', 'Loading settings…') }}</div>
   </div>
 </template>
+<style scoped>
+.preview, .setting { display: flex; align-items: center; gap: 8px; }
+.preview { background: var(--bg); padding: 20px 10px; border-radius: 12px; justify-content: center; flex-wrap: wrap; }
+.item { background: var(--panel); padding: 7px 10px; border-radius: 8px; box-shadow: var(--shadow); font-weight: 550; }
+.options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 410px), 1fr)); column-gap: 24px; }
+.options header { grid-column: 1/-1; margin-bottom: 12px; }
+.setting { padding: 12px 0; justify-content: space-between; border-top: 1px solid var(--border); flex-wrap: wrap; }
+.setting > div:first-child { flex: 1 1 190px; }
+.setting .actions { gap: 4px; }
+.setting select { width: auto; padding: 5px 8px; min-height: 34px; }
+summary { cursor: pointer; }
+</style>
