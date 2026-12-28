@@ -64,6 +64,10 @@ func TestAccessAdministration(t *testing.T) {
 	if len(rows) != 1 || rows[0].(M)["status"] != float64(403) || export["exported_count"] != float64(1) || export["truncated"] != false {
 		t.Fatalf("unexpected export: %v", export)
 	}
+	// A historical window must not fall back to the most recent month.
+	if op("POST", "access/export", `{"from_ts":1700000000,"to_ts":1700003600}`, 200)["exported_count"] != float64(0) {
+		t.Fatal("access export ignored the selected time range")
+	}
 	if w := call(s, "POST", "/api/admin/access/export", "{}", sid, ""); w.Code != 400 {
 		t.Fatalf("export without CSRF token: %d", w.Code)
 	}

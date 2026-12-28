@@ -78,6 +78,15 @@ func TestDashboardAndAudit(t *testing.T) {
 	if read("POST", "logs/export", `{"format":"json","actor":"viewer","category":"dev"}`)["exported_count"] != float64(1) {
 		t.Fatal("export")
 	}
+	// Browser filters carry epoch seconds as JSON numbers, including both range boundaries.
+	ts := logs["logs"].([]any)[0].(M)["ts"]
+	body, err := json.Marshal(M{"format": "json", "actor": "viewer", "category": "dev", "from_ts": ts, "to_ts": ts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := read("POST", "logs/export", string(body)); out["exported_count"] != float64(1) || out["events"].([]any)[0].(M)["event_id"] != id {
+		t.Fatal("time-filtered audit export", out)
+	}
 	if out := read("POST", "logs/integrity-check", "{}"); out["ok"] != true {
 		t.Fatal(out)
 	}

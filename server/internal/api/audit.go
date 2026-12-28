@@ -106,6 +106,10 @@ func exportFilters(payload M) url.Values {
 	q := url.Values{}
 	for k, v := range payload {
 		if v != nil && k != "before" && k != "before_id" {
+			// JSON numbers decode as float64. ParseInt needs decimal seconds, not exponent notation.
+			if n, ok := v.(float64); ok {
+				v = strconv.FormatFloat(n, 'f', -1, 64)
+			}
 			q.Set(k, fmt.Sprint(v))
 		}
 	}
