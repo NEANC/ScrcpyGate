@@ -97,6 +97,49 @@ describe('Raw v2 video', () => {
 });
 
 describe('Viewer lifecycle and input', () => {
+  it('makes a single reservation for a repeated grid start and reports measured video RTT',async()=>{
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket',FakeSocket);
+    const fetcher=vi.fn(async(_url:string,_params:RequestInit)=>Response.json({ok:true,viewer_token:'one'}));
+    vi.stubGlobal('fetch',fetcher);
+    const {video}=setup();
+    const stats=vi.fn();
+    const viewer=createViewer(video,{grid:true,fps:5,deviceId:'dev-1',onStats:stats,onState:vi.fn(),onControl:vi.fn(),onNotice:vi.fn()});
+    try {
+      await Promise.all([viewer.start(),viewer.start()]);
+      await viewer.start();
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toEqual({profile:'grid',max_fps:5});
+      const socket=sockets[0];
+      socket.open();
+      socket.message(JSON.stringify({type:'hello',client_id:'a',video_transport:'raw-v2',rtc:true}));
+      socket.message(packet(1));
+      expect(viewer.clientId).toBe('a');
+      expect(socket.url).toContain('view=grid');
+      await vi.advanceTimersByTimeAsync(1100);
+      const ping=socket.sent.map(x=>JSON.parse(String(x))).find(x=>x.type==='video_ping');
+      expect(ping.token).toBeGreaterThan(0);
+      socket.message(JSON.stringify({type:'video_pong',token:ping.token}));
+      expect(stats).toHaveBeenCalledWith(expect.objectContaining({rttMs:expect.any(Number)}));
+    } finally {viewer.destroy();vi.useRealTimers()}
+  });
+
+  it('stops a late reservation without reviving a stopped viewer',async()=>{
+    vi.stubGlobal('WebSocket',FakeSocket);
+    let ready!:(value:Response)=>void;
+    const fetcher=vi.fn().mockReturnValueOnce(new Promise<Response>(resolve=>{ready=resolve})).mockResolvedValueOnce(Response.json({ok:true}));
+    vi.stubGlobal('fetch',fetcher);
+    const {viewer,state}=setup();
+    const start=viewer.start();
+    await viewer.stop();
+    ready(Response.json({ok:true,viewer_token:'late'}));
+    await start;
+    expect(sockets).toHaveLength(0);
+    expect(state.mock.calls.at(-1)?.[0]).toBe('idle');
+    expect(fetcher.mock.calls[1][0]).toContain('/mirror/stop-self');
+    viewer.destroy();
+  });
+
   it('coalesces a pending acquire and releases it even before the socket has opened', async () => {
     vi.stubGlobal('WebSocket', FakeSocket);
     const {viewer}=setup();
@@ -202,7 +245,8 @@ describe('Viewer lifecycle and input', () => {
     expect(new DataView(textPacket).getUint8(0)).toBe(9);
     viewer.text('a'.repeat(4095)+'中');
     const chunks=socket.sent.filter((entry): entry is ArrayBuffer => entry instanceof ArrayBuffer).slice(-2);
-    expect(chunks.map(entry=>entry.byteLength)).toEqual([4100,17]);
+    expect(chunks.map(entry=>entry.byteLength)).toEqual([4109,17]);
+    expect(chunks.map(entry=>new DataView(entry).getUint8(0))).toEqual([9,9]);
     viewer.release();
     expect(document.querySelector('textarea')).toBeNull();
     expect(control).toHaveBeenLastCalledWith(false, undefined);

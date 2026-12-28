@@ -1,4 +1,5 @@
 import { isNewerSequence, parseRawPacket, RawStartupQueue, type JMuxerPlayer } from './raw-v2';
+import { errorText, t } from '../app';
 import { request, wsUrl } from '../api';
 import { attachKeyboard } from './keyboard';
 import JMuxer from 'jmuxer';
@@ -29,6 +30,7 @@ export interface Viewer {
   keyboard?():void;
   readonly owned: boolean;
   readonly protocol: string;
+  readonly clientId?:string;
 }
 
 interface StartResponse { ok?: boolean; viewer_token?: string }
@@ -45,6 +47,8 @@ export function setTargets(targets: () => Viewer[]): void {
 /** 创建管理单个设备视频、控制租约和触控输入的 Viewer。 */
 export function createViewer(video: HTMLVideoElement, options: ViewerOptions): Viewer {
   let videoSocket: WebSocket | null = null;
+  let starting:Promise<void>|undefined;
+  let sampleAt=0,sampleBytes=0,sampleFrames=0,probe=0,probeAt=0,frameTimeout=0;
   let controlSocket: WebSocket | null = null;
   let player: JMuxerPlayer | null = null;
   let owned = false;
@@ -180,6 +184,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   /** 关闭当前视频 socket、RTC peer 和 MSE 解码器。 */
   function closeVideo(): void {
     const socket = videoSocket;
+    clearTimeout(frameTimeout);
     watches.get(viewer)?.leave();
     watches.delete(viewer);
     viewerId = '';
@@ -345,19 +350,39 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   /** 阻止浏览器菜单覆盖设备右键操作。 */
   function preventContextMenu(event: Event): void { event.preventDefault(); }
 
+  // Measure WS only while it is the active transport. A static screen has no frame traffic.
+  function measure() {
+    if(!videoSocket||rtcActive||!options.onStats) return;
+    const now=performance.now(),elapsed=now-sampleAt;
+    if(elapsed<800) return;
+    const frames=video.getVideoPlaybackQuality?.().totalVideoFrames;
+    options.onStats({protocol,kbps:Math.round(sampleBytes*8/elapsed),
+      fps:frames===undefined?undefined:Math.max(0,Math.round((frames-sampleFrames)*1000/elapsed))});
+    sampleAt=now;
+    sampleBytes=0;
+    sampleFrames=frames??0;
+    if(document.hidden) return;
+    probeAt=now;
+    probe=probe>=2147483647?1:probe+1;
+    sendToSocket(videoSocket,JSON.stringify({type:'video_ping',token:probe}));
+  }
+
   /** 处理服务端会话信令、Raw v2 帧和旧 Annex-B 数据。 */
   function handleVideoMessage(data: string | ArrayBuffer): void {
     if (typeof data === 'string') {
       let message: Record<string, unknown>;
       try { message = JSON.parse(data) as Record<string, unknown>; } catch { return; }
-      if (message.type === 'rate_probe') {
+      if (message.type==='video_pong' && probeAt && message.token===probe && !rtcActive) {
+        options.onStats?.({rttMs:Math.round(performance.now()-probeAt)});
+        probeAt=0;
+      } else if (message.type === 'rate_probe') {
         sendToSocket(videoSocket, JSON.stringify({type:'rate_ack',token:message.token,media:receiver?.feedback()}));
       } else if (message.type==='viewer_limit'||message.type==='viewer_policy') {
         watches.get(viewer)?.update(message.policy as Record<string,number|boolean>,Number(message.limit_seconds||0));
       } else if (message.type === 'hello') {
         if(!videoSocket||watches.has(viewer)) return;
         const watch=joinWatch({
-          grid:!!options.grid,
+          grid:!!options.grid,tick:measure,
           send:data=>sendToSocket(videoSocket,JSON.stringify(data)),
           stop:()=>void viewer.stop().catch(()=>{ /* socket already closed */ }),
         });
@@ -382,6 +407,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       return;
     }
     if (!player || rtcActive) return;
+    sampleBytes+=data.byteLength;
     if (protocol === 'legacy-annexb') {
       player.feed({ video: new Uint8Array(data), duration: Math.round(1000 / (options.fps || 30)), isLastVideoFrameComplete: true });
       if (video.readyState >= 2) reportFrameOnce();
@@ -424,6 +450,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   // Do not wait for another packet after the only frame of a static screen.
   function reportFrameOnce() {
     if (frameReported) return;
+    clearTimeout(frameTimeout);
     frameReported=true;
     retryCount=0;
     options.onState('playing');
@@ -439,17 +466,24 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     awaitingKeyframe = true;
     frameReported = false;
     options.onState('starting');
-    const started = await apiRequest<StartResponse>(`/api/devices/${encodeURIComponent(options.deviceId)}/mirror/start`, {});
+    const body=options.grid?{profile:'grid',max_fps:options.fps||1}:{};
+    const started = await apiRequest<StartResponse>(`/api/devices/${encodeURIComponent(options.deviceId)}/mirror/start`,body);
     if (destroyed || current !== generation) {
       if (started.viewer_token) void apiRequest(`/api/devices/${encodeURIComponent(options.deviceId)}/mirror/stop-self`, { viewer_token: started.viewer_token }).catch(()=>{ /* Reservation expires server-side. */ });
       return;
     }
-    if (!started.ok || !started.viewer_token) throw new Error('设备无法启动投屏');
+    if (!started.ok || !started.viewer_token) throw new Error(t('设备无法启动投屏','Could not start mirroring'));
     viewerToken = started.viewer_token;
     const query = new URLSearchParams({ viewer_token: started.viewer_token });
     if (!options.grid) query.set('rtc', '1'); else query.set('view', 'grid');
     const socket = new WebSocket(wsUrl(`/ws/devices/${encodeURIComponent(options.deviceId)}/video?${query}`));
     videoSocket = socket;
+    sampleBytes=sampleFrames=probe=probeAt=0;
+    sampleAt=performance.now();
+    // A successful handshake without a playable frame must not leave a permanent spinner.
+    frameTimeout=window.setTimeout(()=>{
+      if(socket===videoSocket&&!frameReported) socket.close(4000,'frame timeout');
+    },18000);
     socket.binaryType = 'arraybuffer';
     socket.onmessage = event => { if (videoSocket === socket) handleVideoMessage(event.data as string | ArrayBuffer); };
     socket.onclose = event => {
@@ -472,9 +506,18 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       }
       options.onState('retrying');
       const delay = Math.round(delays[retryCount++] * (0.8 + Math.random() * 0.4));
-      retryTimer = window.setTimeout(() => { void connectVideo().catch(error => options.onState('error', String(error))); }, delay);
+      retryTimer = window.setTimeout(()=>{void scheduleStart()},delay);
     };
     socket.onerror = () => socket.close();
+  }
+
+  // Only the current reservation can surface a failure or clear the pending operation.
+  function scheduleStart() {
+    const job=connectVideo().catch(error=>{
+      if(starting===job&&!destroyed) options.onState('error',errorText(error));
+    }).finally(()=>{if(starting===job) starting=undefined});
+    starting=job;
+    return job;
   }
 
   // Link the authenticated video client to its control socket in either handshake order.
@@ -537,6 +580,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     const token=viewerToken;
     viewerToken='';
     generation++;
+    starting=undefined;
     window.clearTimeout(retryTimer);
     release();
     closeVideo();
@@ -547,10 +591,11 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
 
   const viewer: Viewer = {
     async start() {
-      if (destroyed) return;
+      if(destroyed||videoSocket) return;
+      if(starting) return starting;
       window.clearTimeout(retryTimer);
-      retryCount = 0;
-      await connectVideo();
+      retryCount=0;
+      return scheduleStart();
     },
     async stop() {
       const done=retire();
@@ -606,7 +651,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       if (chunk) chunks.push(chunk);
       for (const part of chunks) {
         const bytes = encoder.encode(part);
-        const clipboard = [...part].some(character => {
+        const clipboard = bytes.length>300 || [...part].some(character => {
           const code = character.codePointAt(0) || 0;
           return code < 32 || code > 126;
         });
@@ -622,6 +667,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         if (!viewer.send(packet)) return;
       }
     },
+    get clientId() {return viewerId},
     get owned() { return owned; },
     get protocol() { return rtcActive?'webrtc':protocol; },
   };

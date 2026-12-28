@@ -2,6 +2,7 @@ import { shallowRef } from 'vue'
 
 type Mode='idle'|'hidden'|'blur'|'control'|'limit'
 interface Tile {
+  tick?:()=>void
   grid:boolean
   send:(data:Record<string,unknown>)=>void
   stop:(reason:Mode|'manual')=>void
@@ -115,7 +116,10 @@ export function joinWatch(tile:Tile) {
     window.addEventListener('focus',()=>{focused=true;evaluate(true)},{signal})
     window.addEventListener('blur',()=>{focused=false;evaluate(true)},{signal})
     document.addEventListener('visibilitychange',()=>evaluate(true),{signal})
-    clock=window.setInterval(evaluate,1000)
+    clock=window.setInterval(()=>{
+      evaluate()
+      for(const item of tiles) item.tick?.()
+    },1000)
   }
   tiles.add(tile)
   return {
