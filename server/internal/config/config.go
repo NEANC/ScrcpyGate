@@ -41,6 +41,14 @@ func Load() (*Config, error) {
 				}
 			}
 		}
+		// Only deployment addresses identify the host. The container gateway and viewer IP do not.
+		for _, host := range []string{environment("WEB_SCRCPY_BIND"), c.file["SG_RTC_PUBLIC_HOST"]} {
+			if ip, err := netip.ParseAddr(host); err == nil && ip.Is4() && ip.IsPrivate() {
+				c.file["SG_RTC_LAN_IP"] = host
+				c.sources["SG_RTC_LAN_IP"] = "compose"
+				break
+			}
+		}
 	}
 	path := os.Getenv("SCRCPYGATE_CONFIG_FILE")
 	if path == "" {

@@ -77,9 +77,10 @@ class ComposeTests(unittest.TestCase):
 
     def test_same_gateway(self):
         """Both files accept the same port and transport overrides without a sibling YAML file."""
-        env = {"SG_RTC_UDP_PORT": "16500", "SCRCPYGATE_WS_ONLY": "true"}
+        env = {"SG_RTC_UDP_PORT": "16500", "SCRCPYGATE_WS_ONLY": "true", "WEB_SCRCPY_BIND": "10.0.0.8"}
         gateway = self.render("compose.full.yaml", **env)["services"]["scrcpygate"]
         del gateway["environment"]["SCRCPYGATE_FULL"]
         self.assertEqual(gateway, self.render("compose.yaml", **env)["services"]["scrcpygate"])
         self.assertEqual(gateway["ports"][1]["target"], 16500)
+        self.assertEqual(gateway["environment"]["WEB_SCRCPY_BIND"], gateway["ports"][0]["host_ip"])
         self.assertEqual(gateway["environment"]["SCRCPYGATE_WS_ONLY"], "true")

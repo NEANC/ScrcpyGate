@@ -95,6 +95,38 @@ func TestComposePublicHost(t *testing.T) {
 	}
 }
 
+// TestComposeLANAddress selects only a configured private host address, independently of public UDP mapping.
+func TestComposeLANAddress(t *testing.T) {
+	t.Setenv("SCRCPYGATE_COMPOSE_DEFAULTS", "true")
+	t.Setenv("SCRCPYGATE_CONFIG_FILE", "")
+	t.Setenv("SG_RTC_LAN_IP", "")
+	t.Setenv("SG_RTC_PUBLIC_PORT", "15501")
+	for _, tc := range []struct{ bind, url, want string }{
+		{"192.168.1.12", "https://gate.example.org", "192.168.1.12"},
+		{"10.0.2.4", "http://192.168.2.4:8080", "10.0.2.4"},
+		{"127.0.0.1", "http://192.168.2.4:8080", "192.168.2.4"},
+		{"0.0.0.0", "https://gate.example.org", ""},
+		{"203.0.113.20", "http://localhost:8080", ""},
+		{"fd00::1", "http://[::1]", ""},
+	} {
+		t.Setenv("WEB_SCRCPY_BIND", tc.bind)
+		t.Setenv("PUBLIC_BASE_URL", tc.url)
+		c, err := Load()
+		if err != nil || c.String("SG_RTC_LAN_IP", "") != tc.want {
+			t.Fatalf("bind %q url %q: %v, %v", tc.bind, tc.url, c, err)
+		}
+	}
+	t.Setenv("WEB_SCRCPY_BIND", "10.0.2.4")
+	t.Setenv("SG_RTC_LAN_IP", "10.0.2.5")
+	c, err := Load()
+	if err != nil || c.String("SG_RTC_LAN_IP", "") != "10.0.2.5" {
+		t.Fatal("explicit LAN address ignored")
+	}
+	if err := c.Apply([]byte(`{"SG_RTC_LAN_IP":"10.0.2.6"}`)); err != nil || c.String("SG_RTC_LAN_IP", "") != "10.0.2.6" {
+		t.Fatal("runtime override ignored")
+	}
+}
+
 // TestComposeSources keeps derived Compose values distinct from legacy YAML.
 func TestComposeSources(t *testing.T) {
 	t.Setenv("SCRCPYGATE_COMPOSE_DEFAULTS", "true")

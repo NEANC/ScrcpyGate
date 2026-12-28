@@ -24,7 +24,9 @@ PUBLIC_BASE_URL=https://gate.example.com
 | `ALAS_IMAGE` | `ghcr.io/neanc/scrcpygate:alas` | 指定整套版的 amd64 ALAS 镜像 |
 | `SCRCPYGATE_WS_ONLY` | `false` | 设为 `true` 强制使用 WebSocket 投屏。无需 UDP 时也可删除端口映射 |
 | `SG_RTC_UDP_PORT` | `5001` | 同时更改宿主机和容器的 [WebRTC](../../rtc/README.md) UDP 端口 |
+| `SG_RTC_LAN_IP` | 优先取 `WEB_SCRCPY_BIND`，其次取 `PUBLIC_BASE_URL` 中的私网 IPv4 | 自动值为空或指向另一台代理时，填设备和内网浏览器可达的 Docker 宿主机 IPv4 |
 | `SG_RTC_PUBLIC_HOST` | `PUBLIC_BASE_URL` 中可用的主机名 | 媒体入口与网页分开时，填写可接收 UDP 的 IPv4 或域名 |
+| `SG_RTC_PUBLIC_PORT` | 跟随 `SG_RTC_UDP_PORT` | 仅在公网 UDP 端口映射不同时修改，网页端口不会用于投屏 |
 | `ADB_SERVER_SOCKET` | 网关自己的 ADB 服务 | 复用已受保护且可达的 ADB 服务 |
 | `ALAS_ALLOWED_HOSTS` / `ALAS_ALLOWED_CIDRS` | 允许本地和指定的私网范围 | 按实际 ALAS 地址收窄或指定可信目标 |
 

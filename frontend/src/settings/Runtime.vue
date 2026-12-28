@@ -158,6 +158,17 @@ function change(field: Field) {
   overrides.value.add(field.name);
 }
 
+/** 粘贴网页链接时只提取主机，保留独立的 UDP 映射。 */
+function pasteAddress(event: ClipboardEvent, field: Field) {
+  if (field.name !== 'SG_RTC_LAN_IP' && field.name !== 'SG_RTC_PUBLIC_HOST') return;
+  const text = event.clipboardData?.getData('text/plain').trim();
+  if (!text || !/^https?:\/\//i.test(text)) return;
+  event.preventDefault();
+  if (!URL.canParse(text)) return toast(t('网页地址无效', 'Invalid URL'), 'error');
+  draft.value[field.name] = new URL(text).hostname;
+  change(field);
+}
+
 // Reset the visible group to the current server defaults, leaving other groups intact.
 function resetGroup() {
   const group = selectedGroup.value || groups.value[0];
@@ -293,6 +304,7 @@ onMounted(() => {
             :maxlength="Number(field.rule) || undefined"
             :required="field.name === 'site_title'"
             :disabled="busy"
+            @paste="pasteAddress($event, field)"
             @change="change(field)"
           />
           <small class="muted">
@@ -303,18 +315,23 @@ onMounted(() => {
             {{ t('部署模式已禁用 WebRTC', 'WebRTC is disabled by deployment') }}
           </span>
           <span v-else-if="field.name === 'SG_RTC_LAN_IP'" class="muted">
+            <strong v-if="draft.SG_RTC_LAN_IP" class="block">UDP {{ draft.SG_RTC_LAN_IP }}:{{ data.rtc_udp_port }}</strong>
             {{
               t(
-                'Docker 桥接时填写宿主机内网地址，直连可留空。',
-                'For Docker bridge enter the host LAN address. Optional on a direct connection.',
+                '可粘贴内网网页链接。Docker 桥接时请确认这里是宿主机的内网 IPv4。',
+                'Paste a LAN URL or enter the Docker host’s LAN IPv4 address.',
               )
             }}
           </span>
           <span v-else-if="field.name === 'SG_RTC_PUBLIC_HOST'" class="muted">
-            {{ t('直达网关的 IPv4 或域名，不含协议和端口。', 'Gateway IPv4 or hostname without scheme or port.') }}
+            <strong v-if="draft.SG_RTC_PUBLIC_HOST" class="block break-all">
+              UDP {{ draft.SG_RTC_PUBLIC_HOST }}:{{ draft.SG_RTC_PUBLIC_PORT }}
+            </strong>
+            {{ t('可粘贴网页链接。仅有 HTTP 反代时，请另填能接收 UDP 的地址或留空。',
+                 'Paste a URL or enter a host that accepts UDP. Leave empty for HTTP-only proxies.') }}
           </span>
           <span v-else-if="field.name === 'SG_RTC_PUBLIC_PORT'" class="muted">
-            {{ t('新连接使用，默认监听 UDP ', 'Used for new connections. Gateway UDP port ') }}{{ data.rtc_udp_port }}
+            {{ t('仅在端口映射不同时修改。网关 UDP ', 'Change only for an external port mapping. Gateway UDP ') }}{{ data.rtc_udp_port }}
           </span>
           <span v-else-if="field.name === 'login_notice'" class="muted">
             {{ t('公告公开可见，请勿填写敏感信息。', 'This notice is public. Do not enter sensitive information.') }}
