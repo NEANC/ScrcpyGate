@@ -147,12 +147,11 @@ const settleStats = () => new Promise(resolve => setImmediate(resolve));
 
 async function playing({rows = r => [r], receiverRows, receiverRead} = {}) {
   const f = fixture();
-  const fallbacks = [], rates = [], health = [], receivedStats = [];
+  const fallbacks = [], rates = [], health = [];
   f.opts.fallback = (reason, active) => fallbacks.push([reason, active]);
   f.opts.rate = (mbps, fps, report, loss, interval) =>
     rates.push({mbps, fps, id:report.id, timestamp:report.timestamp, loss, interval});
   f.opts.statsHealth = status => health.push(status);
-  f.opts.receivedStats = snapshot => receivedStats.push(snapshot);
   const v = f.api.create(f.opts);
   await v.start();
   let report = {id:'video-in', kind:'video', type:'inbound-rtp', ssrc:7, timestamp:1000,
@@ -174,7 +173,7 @@ async function playing({rows = r => [r], receiverRows, receiverRead} = {}) {
   function ingress(extra = {}) {
     return tick({bytesReceived:report.bytesReceived+2400, packetsReceived:report.packetsReceived+3, ...extra});
   }
-  return {...f, v, track, fallbacks, rates, health, receivedStats, tick, ingress, report:() => report};
+  return {...f, v, track, fallbacks, rates, health, tick, ingress, report:() => report};
 }
 
 test('a viewer starts one direct offer without external ICE servers', async () => {
@@ -390,7 +389,7 @@ test('regular 1–3s report refresh detects only a real stall on the receiver it
     assert.equal(peerReads, 0, 'periodic reports are not a receiver outage');
     assert.deepEqual(p.health, ['receiver']);
     assert.ok(p.rates.every(s => s.interval.intervalMs === period*1000));
-    assert.equal(new Set(p.receivedStats.map(s => s.sourceEpoch)).size, 1);
+    assert.ok(p.rates.length > 0);
     p.v.close();
   }
 });
@@ -610,31 +609,25 @@ test('diagnostics recover via peer and then receiver, with disjoint comparable e
     }
   });
   await p.ingress({framesDecoded:2});
-  assert.ok(p.v.inboundSnapshot());
-  const firstEpoch = p.v.inboundSnapshot().sourceEpoch, observedAt = p.v.inboundSnapshot().observedAt;
+  assert.equal(p.rates.length,1);
   stage = 'unavailable';
   for (let i=1;i<=10;i++) {
     await p.ingress({packetsLost:i*100});
-    assert.equal(p.v.inboundSnapshot(), null);
   }
   assert.deepEqual(p.health, ['receiver','unavailable']);
   assert.equal(p.rates.length, 1); // no rate, loss or fallback from missing stats
   assert.deepEqual(p.fallbacks, []); assert.ok(p.video.parentNode);
   stage = 'peer';
   await p.ingress({framesDecoded:30}); await p.ingress({framesDecoded:31});
-  assert.equal(p.health.at(-1), 'peer'); assert.notEqual(p.v.inboundSnapshot().sourceEpoch, firstEpoch);
-  const backedUp = p.v.inboundSnapshot();
-  assert.ok(backedUp.observedAt>observedAt);
+  assert.equal(p.health.at(-1), 'peer');
+  assert.ok(p.rates.length > 1);
   stage = 'recovered';
   for (let i=0;i<10;i++) await p.ingress({framesDecoded:32+i});
   assert.deepEqual(p.health, ['receiver','unavailable','peer','receiver']);
-  assert.notEqual(p.v.inboundSnapshot().sourceEpoch, backedUp.sourceEpoch);
   assert.ok(receiverReads < 20, 'degraded receiver is probed, not polled on every sample');
   assert.ok(p.rates.every(v => v.mbps < 0.1 && !v.loss && v.interval.intervalMs===1000));
-  assert.equal(p.receivedStats.length, p.rates.length);
   assert.deepEqual(p.fallbacks, []);
   p.v.close();
-  assert.equal(p.v.inboundSnapshot(), null);
 });
 
 test('one hung getStats call does not latch receiver stats or queue duplicate reads', async () => {
@@ -658,7 +651,7 @@ test('one hung getStats call does not latch receiver stats or queue duplicate re
   assert.equal(p.rates.length, 12);
 });
 
-test('selected transport RTT and accepted snapshots are scoped and reset cleanly', async () => {
+test('selected transport RTT and rates remain scoped without an extra diagnostic snapshot', async () => {
   const p = await playing({rows(r) {
     return [{...r, transportId:'active-transport'},
       {id:'active-transport',type:'transport',selectedCandidatePairId:'current-pair'},
@@ -667,10 +660,8 @@ test('selected transport RTT and accepted snapshots are scoped and reset cleanly
       {id:'l',type:'local-candidate',candidateType:'host',address:'private-address'},
       {id:'r',type:'remote-candidate',candidateType:'srflx',url:'private-url'}];
   }});
-  assert.equal(p.v.inboundSnapshot(), null);
+  assert.equal(p.v.inboundSnapshot, undefined);
   await p.ingress();
-  const first = p.v.inboundSnapshot();
-  assert.equal(p.receivedStats.at(-1), first);
   assert.equal(p.rates[0].interval.rttSeconds, 0.127);
   const {localType,remoteType}=p.rates[0].interval;
   assert.deepEqual([localType,remoteType],['host','srflx']);
@@ -678,16 +669,14 @@ test('selected transport RTT and accepted snapshots are scoped and reset cleanly
   assert.equal(p.rates[0].interval.previous.bytesReceived, 2000);
   assert.equal(p.rates[0].interval.intervalMs, 1000);
   await p.tick({timestamp:p.report().timestamp});
-  assert.equal(p.v.inboundSnapshot(), first);
+  assert.equal(p.rates.length, 1);
   await p.tick({bytesReceived:30});
-  assert.equal(p.v.inboundSnapshot(), null);
+  assert.equal(p.rates.length, 1);
   await p.ingress();
-  assert.notEqual(p.v.inboundSnapshot().sourceEpoch, first.sourceEpoch);
+  assert.equal(p.rates.at(-1).interval.previous.bytesReceived, 30);
   p.document.hidden=true; p.document.dispatchEvent(new Event('visibilitychange'));
-  assert.equal(p.v.inboundSnapshot(), null);
-  const n = p.receivedStats.length;
   await p.ingress();
-  assert.equal(p.receivedStats.length, n);
+  assert.equal(p.rates.at(-1).interval.fresh, false);
   p.v.close();
 });
 

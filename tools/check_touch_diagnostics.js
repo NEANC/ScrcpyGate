@@ -172,7 +172,7 @@ test('playback health records interval freezes, recovery and clears ICE on fallb
   const m=rows[1].data;
   assert.deepEqual([m.issue,m.jitterMs,m.bufferMs,m.rttMs,m.ice_path],['freeze',12,50,40,'host/srflx']);
   assert.deepEqual([m.freezeMs,m.decodeMs],[600,4]);
-  assert.ok(f.videoRecord.text().includes('host/srflx'));
+  assert.equal(f.exportJson().media_route.ice_path, 'host/srflx');
   f.rtc().fallback('decoder_stall');
   assert.equal(f.exportJson().media_route.ice_path,undefined);
 });
@@ -243,14 +243,14 @@ test('normal WebSocket playback and unrecognized reasons are not RTC failures',a
   }
 });
 
-test('JSON/text differentiate WebRTC, compatibility, upstream and control; history survives MSE fallback', async () => {
+test('JSON keeps media and control routes distinct through MSE fallback', async () => {
   const f=fixture(), v=await f.open({upstream:'webrtc-helper'}), el=f.display(), c=await f.control();
   const rtc = f.exportJson();
   assert.equal(rtc.transport,'webrtc');
   assert.deepEqual([rtc.media_route.compatibility_video, rtc.media_route.device_to_gateway_video,
     rtc.media_route.browser_to_gateway_control, rtc.media_route.gateway_to_device_control, rtc.media_route.local_control_lease],
     ['raw-v2','webrtc-helper','websocket','scrcpy-adb-forward', true]);
-  assert.ok(f.videoRecord.text().includes('媒体（网关 → 浏览器）: webrtc'));
+  assert.equal(f.videoRecord.text, undefined);
   f.rtc().fallback('decoder_stall');
   assert.equal(el.parentNode,null);
   assert.equal(f.exportJson().transport,'','waiting is not falsely labeled as playback');
@@ -264,7 +264,7 @@ test('JSON/text differentiate WebRTC, compatibility, upstream and control; histo
   assert.ok(history.some(x=>x.media==='webrtc'));
   assert.ok(history.some(x=>x.event==='rtc_fallback' && x.rtc_fallback_reason==='decoder_stall'));
   assert.ok(history.some(x=>x.media==='raw-v2'));
-  assert.ok(f.videoRecord.text().includes('WebRTC 回退原因: decoder_stall'));
+  assert.equal(f.videoRecord.line, undefined);
   assert.equal(c.out.some(x=>typeof x==='string' && x.includes('rtc_fallback')),false);
   assert.equal(v.out.some(x=>typeof x==='string' && x.includes('rtc_fallback')),true);
 });

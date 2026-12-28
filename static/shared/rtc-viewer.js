@@ -81,7 +81,7 @@
     var statsTrack = freshStatsTrack(), statsHealth = null, statsPending = false, finishIce = null;
     var receiverProbe = null, receiverRetry = 0, receiverProbePolls = 0, receiverProbeDeltas = 0;
     var pendingStatsReads = new Set(), cancelStatsRead = null;
-    var latestInbound = null, sourceEpoch = 0, refreshSent = false;
+    var refreshSent = false;
     var stallAt = null, lastIngressAt = null, ingressSamples = 0, visibilityChanged = false;
     var sparseAt = null, lastFrameAt = null, sparseSamples = 0;
     var timer = root.setTimeout(function () { fallback('startup_timeout'); }, 6000);
@@ -119,7 +119,6 @@
     function close() {
       if (closed) return;
       closed = true;
-      latestInbound = null;
       root.clearTimeout(timer);
       root.clearTimeout(disconnected);
       root.clearTimeout(restartTimer);
@@ -147,8 +146,6 @@
     }
     function resetEpoch() {
       refreshSent = false;
-      latestInbound = null;
-      sourceEpoch++;
       resetStall();
     }
     function resetForVisibility() {
@@ -356,23 +353,12 @@
         // report to discard the interval across that boundary.
         if (!root.document.hidden && b) visibilityChanged = false;
         if (result.reset || result.unusable || (b && !b.continuous)) resetEpoch();
-        if (!checkStall) {
-          latestInbound = null;
-          resetStall();
-        }
+        if (!checkStall) resetStall();
         if (!b) {
           if (result.unusable) publishStatsHealth('unavailable');
           return;
         }
         publishStatsHealth(useReceiver ? 'receiver' : 'peer');
-        if (!valid()) return;
-        if (checkStall) {
-          latestInbound = {report:b.r, sourceEpoch:sourceEpoch,
-            observedAt:root.performance ? root.performance.now() : null};
-          if (typeof opts.receivedStats === 'function') {
-            try { opts.receivedStats(latestInbound); } catch (_) {}
-          }
-        }
         if (!valid()) return;
         var lost = Math.max(0, b.r.packetsLost - b.last.packetsLost);
         var received = Math.max(0, b.r.packetsReceived - b.last.packetsReceived);
@@ -493,7 +479,6 @@
       } catch (_) { fallback('offer_failed'); }
     }
     return { pc: pc, start: start, close: close, fallback: fallback,
-      inboundSnapshot: function () { return valid() && !root.document.hidden ? latestInbound : null; },
       answer: function (sdp, restart) {
         if (!valid() || !!restart !== restarting || pc.signalingState !== 'have-local-offer') return;
         pc.setRemoteDescription({type:'answer', sdp:sdp}).then(function () {

@@ -1907,7 +1907,7 @@
 
   const media = window.ScrcpyGateMirrorTransport?.({
     Api, state, apiPost, apiRequest, requireSuccessful, unsupportedError, httpStatus, wsBase,
-    currentUserIsAdmin, pad2, browserDeviceId, adaptQuality, adoptViewerStopSettings, currentLatencyTuning,
+    currentUserIsAdmin, adaptQuality, adoptViewerStopSettings, currentLatencyTuning,
     PROFILE_LATENCY_TUNING, profileWidth, profileHeight, targetVideoMbps
   });
   const shared = { state, apiGet, apiPost, apiPut, apiRequest, requireSuccessful, settingBoolean, userStatusOf, dateStr, deviceConnection };

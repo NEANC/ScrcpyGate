@@ -3,7 +3,7 @@
 // 投屏、控制和诊断共享同一条观看会话，离开工作台时由此模块释放。
 window.ScrcpyGateMirrorTransport = function createMirrorTransport({
     Api, state, apiPost, apiRequest, requireSuccessful, unsupportedError, httpStatus, wsBase,
-    currentUserIsAdmin, pad2, browserDeviceId, adaptQuality, adoptViewerStopSettings, currentLatencyTuning,
+    currentUserIsAdmin, adaptQuality, adoptViewerStopSettings, currentLatencyTuning,
     PROFILE_LATENCY_TUNING, profileWidth, profileHeight, targetVideoMbps
 }) {
 
@@ -1692,81 +1692,6 @@ window.ScrcpyGateMirrorTransport = function createMirrorTransport({
     return stats;
   }
 
-  function videoRecordTime(ms) {
-    var date = new Date(Number(ms) || Date.now());
-    return pad2(date.getHours()) + ':' + pad2(date.getMinutes()) + ':' + pad2(date.getSeconds())
-      + '.' + String(1000 + date.getMilliseconds()).slice(1);
-  }
-
-  // 一行文本：「时间 [级别/类型] 说明（附加字段）」，方便直接粘贴到 issue。
-  function videoRecordLine(entry) {
-    var extra = '';
-    if (entry.data) {
-      var parts = [];
-      Object.keys(entry.data).forEach(function (key) {
-        var value = entry.data[key];
-        if (value === undefined || value === null || value === '') return;
-        parts.push(key + '=' + String(value));
-      });
-      if (parts.length) extra = '（' + parts.join(' ') + '）';
-    }
-    return videoRecordTime(entry.t) + ' [' + entry.level + '/' + entry.kind + '] ' + entry.text + extra;
-  }
-
-  function mediaRouteText(route) {
-    return '媒体（网关 → 浏览器）: ' + (route.media || '-')
-      + '  状态: ' + (route.phase || '-')
-      + '  兼容协议: ' + (route.compatibility_video || '-')
-      + '  上游视频（设备 → 网关）: ' + (route.device_to_gateway_video || '-')
-      + '  控制链路（不代表已送达）: ' + (route.browser_to_gateway_control || '-') + ' → ' + (route.gateway_to_device_control || '-')
-      + '  本端有控制权: ' + (typeof route.local_control_lease === 'boolean' ? (route.local_control_lease ? '是' : '否') : '-')
-      + '  ICE: ' + (route.ice_path || '-')
-      + '  WebRTC 回退原因: ' + (route.rtc_fallback_reason || '-');
-  }
-
-  function recordTextScalar(value, fallback) {
-    return typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))
-      ? String(value) : fallback;
-  }
-
-  function recordTimelineText(timeline, device) {
-    var entries = Array.isArray(timeline.entries) ? timeline.entries : [];
-    var route = timeline.media_route;
-    var lines = [
-      'ScrcpyGate 投屏记录',
-      '设备: ' + (device || '-') + '  条数: ' + entries.length + '  导出时间: ' + new Date().toISOString()
-    ];
-    if (route && typeof route === 'object') {
-      // Remote timeline fields are data, not trusted formatters or labels.
-      var safeRoute = {};
-      ['media','phase','compatibility_video','device_to_gateway_video','browser_to_gateway_control',
-        'gateway_to_device_control','rtc_fallback_reason','ice_path'].forEach(function (key) {
-        safeRoute[key] = recordTextScalar(route[key], '');
-      });
-      if (typeof route.local_control_lease === 'boolean') safeRoute.local_control_lease = route.local_control_lease;
-      lines.push(mediaRouteText(safeRoute));
-    } else lines.push('旧版记录通道（不保证当前播放协议）: ' + recordTextScalar(timeline.transport, '-'));
-    entries.forEach(function (entry) {
-      if (!entry || typeof entry !== 'object') return;
-      var t = typeof entry.t === 'number' ? entry.t : Date.parse(recordTextScalar(entry.time, ''));
-      var extra = entry.data && typeof entry.data === 'object' ? Object.keys(entry.data).map(function (key) {
-        var value = entry.data[key];
-        if (value == null || value === '') return '';
-        try { return key + '=' + recordTextScalar(value, JSON.stringify(value) || '-'); }
-        catch (e) { return ''; }
-      }).filter(Boolean).join(' ') : '';
-      lines.push((Number.isFinite(t) && Math.abs(t) <= 8640000000000000 ? videoRecordTime(t) : '-')
-        + ' [' + recordTextScalar(entry.level, 'info') + '/' + recordTextScalar(entry.kind, 'event') + '] '
-        + recordTextScalar(entry.text, '') + (extra ? '（' + extra + '）' : ''));
-    });
-    return lines.join('\n');
-  }
-
-  function videoRecordText() {
-    var timeline = videoRecordJson();
-    return recordTimelineText(timeline, timeline.device_id);
-  }
-
   function emptyLocalRecord(deviceId) {
     return {
       device_id: deviceId,
@@ -2707,9 +2632,7 @@ window.ScrcpyGateMirrorTransport = function createMirrorTransport({
       clear: videoRecordClear,
       setPaused: setRecordPaused,
       stats: videoRecordStats,
-      text: videoRecordText,
       json: videoRecordJson,
-      line: videoRecordLine,
       push: videoRecord,
       limit: VIDEO_RECORD_LIMIT
     },
