@@ -24,7 +24,7 @@ const EDIT_KEYS: Record<string, number> = {
 };
 
 /** 将聚焦的视频键盘、IME 和粘贴输入限制在当前已授权 Viewer。 */
-export function attachKeyboard(video: HTMLVideoElement, viewer: Viewer) {
+export function attachKeyboard(video: HTMLElement, viewer: Viewer) {
   const pressed = new Set<number>();
   const proxy = document.createElement('textarea');
   proxy.setAttribute('aria-label', 'IME');

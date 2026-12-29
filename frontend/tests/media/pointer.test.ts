@@ -80,6 +80,24 @@ afterEach(() => {
 });
 
 describe('pointer input', () => {
+  it.each([0, 90, 180, 270])('maps the current screen exactly once at %i degrees', (angle) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 720;
+    canvas.height = 1280;
+    canvas.getBoundingClientRect = () => new DOMRect(0, 0, 500, 500);
+    const viewer = createViewer();
+    const cleanup = attachPointer(canvas, viewer, 'test', () => angle);
+    for (const pos of [1, 250]) {
+      for (const action of ['pointerdown', 'pointerup'])
+        canvas.dispatchEvent(event(action, { pointerId: 1, clientX: pos, clientY: pos }));
+    }
+    cleanup();
+    const touches = packets(viewer, 2);
+    expect(touches.map((packet) => new DataView(packet).getUint8(1))).toEqual([0, 1]);
+    expect(new DataView(touches[0]).getInt32(10)).toBe(360);
+    expect(new DataView(touches[0]).getInt32(14)).toBe(640);
+  });
+
   it('tracks multiple touch pointers independently and releases them on cleanup', () => {
     const { video, viewer, cleanup } = setup();
     video.dispatchEvent(

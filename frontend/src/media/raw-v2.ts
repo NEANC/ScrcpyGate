@@ -57,42 +57,46 @@ export class RawStartupQueue {
   private bytes = 0;
   private startedAt = 0;
 
-  feed(player: JMuxerPlayer, video: HTMLVideoElement, packet: RawPacket): void {
-    if (!player.mseReady) {
-      if (!this.frames.length || packet.keyframe) {
-        this.frames = [];
-        this.bytes = 0;
-        this.startedAt = performance.now();
-      }
-      const previous = this.frames.at(-1);
-      this.bytes += packet.payload.byteLength;
-      if (
-        this.bytes > 4_194_304 ||
-        this.frames.length >= 24 ||
-        performance.now() - this.startedAt > 350 ||
-        (!packet.keyframe &&
-          (!previous ||
-            packet.discontinuity ||
-            previous.configGeneration !== packet.configGeneration ||
-            (previous.sequence + 1) >>> 0 !== packet.sequence))
-      ) {
-        this.clear();
-        return;
-      }
-      this.frames.push(packet);
+  /** 加载和探测期间只保留从关键帧开始的一条连续链。 */
+  keep(packet: RawPacket): void {
+    if (packet.keyframe) {
+      this.clear();
+      this.startedAt = performance.now();
+    }
+    const previous = this.frames.at(-1);
+    this.bytes += packet.payload.byteLength;
+    if (
+      this.bytes > 4_194_304 || this.frames.length >= 24 || performance.now() - this.startedAt > 350 ||
+      (!packet.keyframe && (!previous || packet.discontinuity ||
+        previous.configGeneration !== packet.configGeneration || (previous.sequence + 1) >>> 0 !== packet.sequence))
+    ) {
+      this.clear();
       return;
     }
-    this.push(player, video, packet);
+    this.frames.push(packet);
   }
 
+  /** 只有一张完整静止画面时，即使加载缓慢也不能等待下一帧。 */
+  take(): RawPacket[] {
+    const frames = this.frames;
+    const still = frames.length === 1 && frames[0].containsConfig;
+    const valid = still || performance.now() - this.startedAt <= 350;
+    this.clear();
+    return valid ? frames : [];
+  }
+
+  /** MSE 就绪后直接按源时间送帧。 */
+  feed(player: JMuxerPlayer | null, video: HTMLVideoElement, packet: RawPacket): void {
+    if (player?.mseReady) this.push(player, video, packet);
+    else this.keep(packet);
+  }
+
+  /** 一次消费启动缓存，并由调用方在缺帧时请求刷新。 */
   flush(player: JMuxerPlayer, video: HTMLVideoElement): boolean {
     if (!player.mseReady) return true;
-    const frames = this.frames;
-    const valid = !!frames.length && performance.now() - this.startedAt <= 350;
-    this.clear();
-    if (!valid) return false;
+    const frames = this.take();
     for (const frame of frames) this.push(player, video, frame);
-    return true;
+    return frames.length > 0;
   }
 
   clear(player?: JMuxerPlayer): void {

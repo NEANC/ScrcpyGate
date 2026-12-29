@@ -163,6 +163,23 @@ describe('Raw v2 video', () => {
     queue.clear(player);
   });
 
+  it('keeps a single keyframe during lazy loading', () => {
+    vi.useFakeTimers();
+    try {
+      const queue = new RawStartupQueue();
+      const player: JMuxerPlayer = { mseReady: false, feed: vi.fn(), destroy: vi.fn() };
+      const video = document.createElement('video');
+      queue.feed(player, video, { ...parseRawPacket(packet(1)), containsConfig: true });
+      vi.advanceTimersByTime(800);
+      player.mseReady = true;
+      expect(queue.flush(player, video)).toBe(true);
+      expect(player.feed).toHaveBeenCalledOnce();
+      queue.clear(player);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('drops expired and oversized startup queues and cancels pending IDR retries on disposal', () => {
     vi.useFakeTimers();
     try {
@@ -206,6 +223,7 @@ describe('Viewer lifecycle and input', () => {
         socket.open();
         socket.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2' }));
         socket.message(packet(1));
+        await vi.dynamicImportSettled();
         expect(frame).toHaveBeenCalledTimes(i + 1);
         socket.onclose!(new CloseEvent('close', { code: 1012 }));
         expect(state).toHaveBeenLastCalledWith('retrying');
@@ -385,6 +403,7 @@ describe('Viewer lifecycle and input', () => {
     const videoSocket = sockets[0];
     videoSocket.open();
     videoSocket.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2' }));
+    await vi.dynamicImportSettled();
     videoSocket.message(packet(2));
     videoSocket.message(packet(1));
     videoSocket.message(packet(4, false));
@@ -394,6 +413,24 @@ describe('Viewer lifecycle and input', () => {
     expect(muxerFeed).toHaveBeenCalledTimes(2);
     expect(videoSocket.sent).toContain(JSON.stringify({ type: 'player_reset' }));
     viewer.destroy();
+  });
+
+  it('buffers legacy parameter sets while loading and ignores a retired import', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('fetch', async () => Response.json({ ok: true, viewer_token: 'one' }));
+    muxerFeed.mockReset();
+    for (const stop of [true, false]) {
+      const { viewer } = setup();
+      await viewer.start();
+      const socket = sockets.at(-1)!;
+      socket.open();
+      socket.message(JSON.stringify({ type: 'hello', video_transport: 'legacy-annexb' }));
+      for (const nal of [7, 8, 5]) socket.message(Uint8Array.of(0, 0, 1, nal).buffer);
+      if (stop) viewer.destroy();
+      await vi.dynamicImportSettled();
+      expect(muxerFeed.mock.calls.map(([frame]) => frame.video[3])).toEqual(stop ? [] : [7, 8, 5]);
+      if (!stop) viewer.destroy();
+    }
   });
 
   it('blocks stale local and synchronized input until a new frame', async () => {

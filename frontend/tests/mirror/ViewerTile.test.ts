@@ -118,6 +118,25 @@ it('uses only the active decoder dimensions and preserves manual input rotation 
   tile.unmount();
 });
 
+it('exposes only the drawn canvas for input until RTC takes over', async () => {
+  const tile = mountTile();
+  const canvas = (await media.options.mountCanvas!(true))!;
+  canvas.width = 720;
+  canvas.height = 1280;
+  media.options.onStats?.({ protocol: 'raw-v2', player: 'webcodecs' });
+  media.options.onState('playing');
+  await nextTick();
+  expect(tile.get('[aria-label^="设备画面"]').element).toBe(canvas);
+  expect(tile.get('video').attributes('tabindex')).toBe('-1');
+  const rtc = await media.options.mountRtc!(true);
+  media.options.onStats?.({ protocol: 'webrtc' });
+  await nextTick();
+  expect(tile.get('[aria-label^="设备画面"]').element).toBe(rtc);
+  await media.options.mountCanvas!(false);
+  expect(tile.find('canvas').exists()).toBe(false);
+  tile.unmount();
+});
+
 it('gates direct navigation on this lease and keeps the same video when hiding the dock', async () => {
   const tile = mountTile();
   const video = tile.get('video').element;

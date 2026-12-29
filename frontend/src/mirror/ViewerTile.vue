@@ -22,6 +22,7 @@ import {
   Square,
   X,
 } from '@lucide/vue';
+import { screenSize, type Screen } from '../media/pointer';
 import { createViewer, type Viewer, type ViewerState } from '../media';
 import { request } from '../api';
 import { errorText, t, toast } from '../app';
@@ -56,8 +57,9 @@ const emit = defineEmits<{
   toggleAuto: [];
   ratio: [value: number];
 }>();
-const screens: Record<string, HTMLVideoElement | null> = {};
+const screens: Record<string, Screen | null> = {};
 const rtcMounted = ref(false);
+const canvasMounted = ref(false);
 const tile = ref<HTMLElement>(),
   stage = ref<HTMLElement>(),
   viewer = shallowRef<Viewer>();
@@ -76,7 +78,11 @@ const fullscreen = ref(false),
 const stats = ref<Record<string, unknown>>({});
 const compact = computed(() => props.grid && !fullscreen.value);
 watch(() => props.hideHeader, () => { menu.value = ''; });
-const activeScreen = computed(() => rtcMounted.value && stats.value.protocol === 'webrtc' ? 'rtc' : 'ws');
+const activeScreen = computed(() => {
+  if (rtcMounted.value && stats.value.protocol === 'webrtc') return 'rtc';
+  return canvasMounted.value && stats.value.player === 'webcodecs' ? 'canvas' : 'ws';
+});
+const screenKinds = computed(() => [...(rtcMounted.value ? ['rtc'] : []), 'ws', ...(canvasMounted.value ? ['canvas'] : [])]);
 const playing = computed(() => state.value === 'playing');
 const live = computed(() => playing.value || state.value === 'starting' || state.value === 'retrying');
 const allowed = computed(() => canControlDevice(props.device) && (!props.grid || props.controlMode));
@@ -148,6 +154,7 @@ const diagnostics = computed(() => {
   const s = stats.value;
   return [
     s.protocol,
+    s.player,
     s.width && s.height ? s.width + '×' + s.height : '',
     s.kbps != null ? s.kbps + ' kbps' : '',
     s.fps != null ? s.fps + ' fps' : '',
@@ -203,7 +210,9 @@ async function acquire() {
 // Keep the last known dimensions while a decoder is idle or switching transports.
 function measureSource() {
   const v = screens[activeScreen.value];
-  if (v?.videoHeight && v.videoWidth) sourceRatio.value = v.videoWidth / v.videoHeight;
+  if (!v) return;
+  const { width, height } = screenSize(v);
+  if (width && height) sourceRatio.value = width / height;
 }
 
 const rotation = computed(() => manualAngle.value ?? displayAngle(props.orientation, sourceRatio.value, viewportRatio.value));
@@ -250,10 +259,12 @@ async function syncFullscreen() {
 // Fall back to downloading the frame when clipboard writes are unavailable on HTTP.
 async function screenshot() {
   const v = screens[activeScreen.value];
-  if (!v?.videoWidth) return;
+  if (!v || !playing.value) return;
+  const { width, height } = screenSize(v);
+  if (!width || !height) return;
   const canvas = document.createElement('canvas');
-  canvas.width = v.videoWidth;
-  canvas.height = v.videoHeight;
+  canvas.width = width;
+  canvas.height = height;
   canvas.getContext('2d')?.drawImage(v, 0, 0);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error(t('截图失败', 'Screenshot failed'));
@@ -343,14 +354,23 @@ async function mountRtc(mount: boolean) {
   rtcMounted.value = mount;
   if (!mount) return;
   await nextTick();
-  return screens.rtc ?? undefined;
+  return screens.rtc as HTMLVideoElement;
+}
+
+/** Canvas 仅在原生解码期间挂载，出图前继续显示原来的画面。 */
+async function mountCanvas(mount: boolean) {
+  canvasMounted.value = mount;
+  if (!mount) return;
+  await nextTick();
+  return screens.canvas as HTMLCanvasElement;
 }
 
 watch(allowed, (ok) => {
   if (!ok) viewer.value?.release();
 });
 onMounted(() => {
-  viewer.value = createViewer(screens.ws!, {
+  viewer.value = createViewer(screens.ws as HTMLVideoElement, {
+    mountCanvas,
     mountRtc,
     deviceId: props.device.id,
     grid: props.grid,
@@ -411,13 +431,12 @@ onBeforeUnmount(() => {
     </header>
     <div ref="stage" class="stage" @pointerdown="menu = ''">
       <div class="screen">
-        <video
-          v-for="kind in rtcMounted ? ['rtc', 'ws'] : ['ws']"
+        <component
+          v-for="kind in screenKinds"
+          :is="kind === 'canvas' ? 'canvas' : 'video'"
           :key="kind"
-          :ref="node => { screens[kind] = node as HTMLVideoElement | null }"
-          autoplay
-          muted
-          playsinline
+          :ref="(node: unknown) => { screens[kind] = node as Screen | null }"
+          v-bind="kind === 'canvas' ? {} : { autoplay: true, muted: true, playsinline: true }"
           :tabindex="kind === activeScreen ? 0 : -1"
           :aria-hidden="kind !== activeScreen"
           :aria-label="kind === activeScreen ? t('设备画面', 'Device screen') + ' ' + device.name : undefined"
@@ -622,7 +641,7 @@ header button {
   background: #000;
   color: #fff;
 }
-video {
+:is(video, canvas) {
   display: block;
   position: absolute;
   max-width: none;
@@ -633,15 +652,15 @@ video {
   outline: none;
 }
 /* The input handler owns touch gestures only while the device is under control. */
-.compact:not(.owned) video { touch-action: auto !important; }
-.tile:not(.playing) video {
+.compact:not(.owned) :is(video, canvas) { touch-action: auto !important; }
+.tile:not(.playing) :is(video, canvas) {
   opacity: 0;
 }
-video:focus-visible {
+:is(video, canvas):focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
-video.turned {
+:is(video, canvas).turned {
   width: 100cqh;
   height: 100cqw;
 }

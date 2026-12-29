@@ -20,16 +20,25 @@ interface WheelDrag extends Point {
   timer: number;
 }
 
+export type Screen = HTMLVideoElement | HTMLCanvasElement;
+
+/** 统一使用媒体的原始像素尺寸，避免把 CSS 缩放带进触控坐标。 */
+export function screenSize(screen: Screen) {
+  return screen instanceof HTMLCanvasElement
+    ? { width: screen.width, height: screen.height }
+    : { width: screen.videoWidth, height: screen.videoHeight };
+}
+
 /** 将触控或滚轮坐标包换算到目标视频尺寸，目标尺寸无效时丢弃坐标包。 */
-export function remapInput(data: ArrayBuffer, target: HTMLVideoElement): ArrayBuffer | undefined {
+export function remapInput(data: ArrayBuffer, target: Screen): ArrayBuffer | undefined {
   const view = new DataView(data);
   const type = view.getUint8(0);
   const touch = type === 2 && data.byteLength === 32;
   const scroll = type === 3 && data.byteLength === 21;
   if (!touch && !scroll) return data;
 
-  const width = Math.min(MAX_DIMENSION, Math.floor(target.videoWidth));
-  const height = Math.min(MAX_DIMENSION, Math.floor(target.videoHeight));
+  const width = Math.min(MAX_DIMENSION, Math.floor(screenSize(target).width));
+  const height = Math.min(MAX_DIMENSION, Math.floor(screenSize(target).height));
   if (width <= 0 || height <= 0) return undefined;
 
   const xOffset = touch ? 10 : 1;
@@ -52,7 +61,7 @@ export function remapInput(data: ArrayBuffer, target: HTMLVideoElement): ArrayBu
 }
 
 /** 将当前授权 Viewer 的指针、鼠标和滚轮事件绑定到视频表面。 */
-export function attachPointer(video: HTMLVideoElement, viewer: Viewer, deviceId: string, rotation: () => number) {
+export function attachPointer(video: Screen, viewer: Viewer, deviceId: string, rotation: () => number) {
   const pointers = new Map<number, PointerState>();
   let rightButton = false;
   let middleButton = false;
@@ -69,8 +78,8 @@ export function attachPointer(video: HTMLVideoElement, viewer: Viewer, deviceId:
 
   /** 生成 scrcpy 触控包，浏览器触点使用无符号 ID，鼠标使用 -2。 */
   function touchPacket(action: number, point: Point, id: number): ArrayBuffer {
-    const width = Math.max(1, Math.min(MAX_DIMENSION, Math.floor(video.videoWidth)));
-    const height = Math.max(1, Math.min(MAX_DIMENSION, Math.floor(video.videoHeight)));
+    const width = Math.max(1, Math.min(MAX_DIMENSION, Math.floor(screenSize(video).width)));
+    const height = Math.max(1, Math.min(MAX_DIMENSION, Math.floor(screenSize(video).height)));
     const packet = new ArrayBuffer(32);
     const view = new DataView(packet);
     view.setUint8(0, 2);
@@ -97,8 +106,7 @@ export function attachPointer(video: HTMLVideoElement, viewer: Viewer, deviceId:
 
   /** 将 client 坐标映射到设备画面，处理 contain 黑边和显示旋转。 */
   function mapPoint(clientX: number, clientY: number, clamp: boolean): Point | null {
-    const width = Math.floor(video.videoWidth);
-    const height = Math.floor(video.videoHeight);
+    const { width, height } = screenSize(video);
     if (width <= 0 || height <= 0) return null;
     const rect = video.getBoundingClientRect();
     const rectWidth = rect.width || rect.right - rect.left;
@@ -175,8 +183,8 @@ export function attachPointer(video: HTMLVideoElement, viewer: Viewer, deviceId:
     view.setUint8(0, 3);
     view.setInt32(1, point.x);
     view.setInt32(5, point.y);
-    view.setUint16(9, Math.min(MAX_DIMENSION, Math.max(1, Math.floor(video.videoWidth))));
-    view.setUint16(11, Math.min(MAX_DIMENSION, Math.max(1, Math.floor(video.videoHeight))));
+    view.setUint16(9, Math.min(MAX_DIMENSION, Math.max(1, Math.floor(screenSize(video).width))));
+    view.setUint16(11, Math.min(MAX_DIMENSION, Math.max(1, Math.floor(screenSize(video).height))));
     view.setInt16(13, fixedScroll(clamp(dx)));
     view.setInt16(15, fixedScroll(clamp(-dy)));
     send(packet);
@@ -236,7 +244,7 @@ export function attachPointer(video: HTMLVideoElement, viewer: Viewer, deviceId:
   function queueWheelDrag(point: Point, delta: number): void {
     const angle = normalizeRotation(rotation());
     const axis: 'x' | 'y' = Math.abs(angle) === 90 ? 'x' : 'y';
-    const extent = axis === 'x' ? video.videoWidth : video.videoHeight;
+    const extent = axis === 'x' ? screenSize(video).width : screenSize(video).height;
     const direction = Math.sign(delta) * (angle === -90 || angle === 180 ? 1 : -1);
     if (!Number.isFinite(delta) || extent < 16) return;
     const distance = Math.min(0.38, Math.abs(delta) * 0.065) * extent;
@@ -407,36 +415,36 @@ export function attachPointer(video: HTMLVideoElement, viewer: Viewer, deviceId:
     if (document.hidden) releaseAll();
   };
 
-  const wheelSurface = video;
+  const surface: HTMLElement = video;
   video.style.touchAction = 'none';
   const observer = window.ResizeObserver ? new ResizeObserver(releaseAll) : undefined;
   observer?.observe(video);
-  video.addEventListener('lostpointercapture', onPointerCancel);
-  video.addEventListener('pointerdown', onPointerDown);
-  video.addEventListener('pointermove', onPointerMove);
-  video.addEventListener('pointerup', onPointerUp);
-  video.addEventListener('pointercancel', onPointerCancel);
+  surface.addEventListener('lostpointercapture', onPointerCancel);
+  surface.addEventListener('pointerdown', onPointerDown);
+  surface.addEventListener('pointermove', onPointerMove);
+  surface.addEventListener('pointerup', onPointerUp);
+  surface.addEventListener('pointercancel', onPointerCancel);
   window.addEventListener('blur', onFocusLoss);
   document.addEventListener('visibilitychange', onVisibilityChange);
-  wheelSurface.addEventListener('wheel', onWheel as EventListener, { capture: true, passive: false });
-  video.addEventListener('contextmenu', onContextMenu);
+  surface.addEventListener('wheel', onWheel as EventListener, { capture: true, passive: false });
+  surface.addEventListener('contextmenu', onContextMenu);
 
   // Release the old gesture before tearing down its socket.
   function dispose() {
     if (disposed) return;
     observer?.disconnect();
     video.style.touchAction = '';
-    video.removeEventListener('lostpointercapture', onPointerCancel);
+    surface.removeEventListener('lostpointercapture', onPointerCancel);
     releaseAll();
     disposed = true;
-    video.removeEventListener('pointerdown', onPointerDown);
-    video.removeEventListener('pointermove', onPointerMove);
-    video.removeEventListener('pointerup', onPointerUp);
-    video.removeEventListener('pointercancel', onPointerCancel);
+    surface.removeEventListener('pointerdown', onPointerDown);
+    surface.removeEventListener('pointermove', onPointerMove);
+    surface.removeEventListener('pointerup', onPointerUp);
+    surface.removeEventListener('pointercancel', onPointerCancel);
     window.removeEventListener('blur', onFocusLoss);
     document.removeEventListener('visibilitychange', onVisibilityChange);
-    wheelSurface.removeEventListener('wheel', onWheel as EventListener, true);
-    video.removeEventListener('contextmenu', onContextMenu);
+    surface.removeEventListener('wheel', onWheel as EventListener, true);
+    surface.removeEventListener('contextmenu', onContextMenu);
   }
   return Object.assign(dispose, { cancel: releaseAll });
 }
