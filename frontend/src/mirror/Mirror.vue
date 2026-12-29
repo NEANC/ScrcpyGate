@@ -29,6 +29,7 @@ import Divider from './Divider.vue';
 import ViewerTile from './ViewerTile.vue';
 import {
   fitGrid,
+  minTileWidth,
   type Orientation,
   alasStatus,
   normalizeDevice,
@@ -108,7 +109,8 @@ const visibleTiles = computed(() => {
     return linked.value.map((id) => devices.value.find((d) => d.id === id)).filter((d): d is MirrorDevice => !!d);
   return sessionDevice.value ? [sessionDevice.value] : [];
 });
-const narrow = ref(window.innerWidth <= 900);
+const viewportWidth = ref(window.innerWidth);
+const narrow = computed(() => viewportWidth.value <= 900);
 const touch = window.matchMedia?.('(pointer: coarse)').matches;
 const directionKey = computed(() => previews.value ? 'scrcpygate-grid-orientation' : 'scrcpygate-view-orientation');
 const directions = ref<Record<string, Orientation>>({
@@ -127,12 +129,14 @@ const portrait = computed(() => orientation.value === 'portrait');
 const aspects = computed(() => visibleTiles.value.map(d =>
   (isSplit.value && ratios.value.get(d.id)) || (portrait.value ? 9 / 16 : 16 / 9),
 ));
-const tileWidth = computed(() => automatic.value ? 0 : (portrait.value ? 720 : 1280) * zoom.value / 100 + 10);
+const manualWidth = computed(() => (portrait.value ? 720 : 1280) * zoom.value / 100 + 10);
 const gap = computed(() => narrow.value ? 8 : 12);
 // Header, footer, padding, border and gaps of a compact tile.
-const chrome = computed(() => narrow.value || touch ? 96 : 77);
-const paneWidth = ref(0);
-const grid = computed(() => fitGrid(bounds.value.width, bounds.value.height, aspects.value, tileWidth.value, gap.value, chrome.value));
+const chrome = computed(() => viewportWidth.value <= 720 || touch ? 96 : 77);
+const paneSize = ref({ width: window.innerWidth - side.value, height: window.innerHeight });
+const grid = computed(() => fitGrid(
+  bounds.value.width, bounds.value.height, aspects.value, automatic.value ? 0 : manualWidth.value, gap.value, chrome.value,
+));
 const tileStyles = computed(() => {
   if (!previews.value) return;
   const { widths, height } = grid.value;
@@ -147,26 +151,27 @@ const tileStyles = computed(() => {
     gridTemplateColumns: widths.map(w => `${Math.floor(w)}px`).join(' '),
   };
 });
+// Keep room for one usable preview and the editor. Resizing never overwrites the user's other axis.
+const splitMin = computed(() => stacked.value ? 200 : minTileWidth + 2 * gap.value);
+const splitMax = computed(() => Math.max(splitMin.value, stacked.value
+  ? paneSize.value.height - 200 - 20
+  : paneSize.value.width - 320 - (narrow.value ? 12 : 28)));
 const suggestedSplit = computed(() => {
-  if (stacked.value) return 50;
-  if (!previews.value) return 46;
-  const n = aspects.value.length;
-  const width = paneWidth.value;
-  if (!width || !n) return 32;
+  const { width, height } = paneSize.value;
+  if (stacked.value) return Math.round((height - 20) / 2);
+  if (!previews.value) return Math.round(width * 0.46);
+  if (!aspects.value.length) return Math.round(width * 0.32);
+  const padding = 2 * gap.value;
   const limit = width - 20 - Math.min(520, width / 2);
-  const { widths } = fitGrid(limit - 36, bounds.value.height, aspects.value, 0, gap.value, chrome.value);
-  const fitted = widths.reduce((sum, w) => sum + w, 36 + gap.value * (widths.length - 1));
-  return Math.max(28, Math.ceil(100 * fitted / width));
+  const { widths } = fitGrid(limit - padding, height - padding, aspects.value, 0, gap.value, chrome.value);
+  // Base the initial pane on the saved scale, independently of the auto-fit toggle.
+  const cards = widths.reduce((sum, w) => sum + Math.min(w, manualWidth.value), 0);
+  return Math.ceil(cards + padding + gap.value * (widths.length - 1));
 });
 const division = computed({
-  get: () => split.value[axis.value] ?? suggestedSplit.value,
+  get: () => Math.min(splitMax.value, Math.max(splitMin.value, split.value[axis.value] ?? suggestedSplit.value)),
   set: (value: number) => { split.value[axis.value] = value; },
 });
-
-function autoArrange() {
-  automatic.value = !automatic.value;
-  if (automatic.value && isSplit.value) split.value = {};
-}
 
 function resizePreview(event: Event) {
   automatic.value = false;
@@ -483,9 +488,9 @@ onMounted(() => {
     observe = new ResizeObserver((entries) => {
       for (const { target, contentRect } of entries) {
         if (target === panes.value) {
-          paneWidth.value = contentRect.width;
+          paneSize.value = { width: contentRect.width, height: contentRect.height };
           stacked.value = contentRect.width < 720;
-          narrow.value = window.innerWidth <= 900;
+          viewportWidth.value = window.innerWidth;
         } else if (contentRect.width) bounds.value = { width: contentRect.width, height: contentRect.height };
       }
     });
@@ -506,7 +511,7 @@ onBeforeUnmount(() => {
 <template>
   <main
     class="workbench h-dvh overflow-hidden bg-surface"
-    :style="{ '--side': side + 'px', '--split': division + '%' }"
+    :style="{ '--side': side + 'px', '--split': division + 'px' }"
     @keydown.esc="sidebarOpen = false"
   >
     <header class="bar" :class="{ console: previews, linked: isSplit }">
@@ -532,7 +537,7 @@ onBeforeUnmount(() => {
       </select>
       <div v-if="previews" class="grid-tools">
         <div class="grouped sizing">
-          <button :aria-pressed="automatic" :title="t('自动排列', 'Auto fit')" :aria-label="t('自动排列', 'Auto fit')" data-grid="fit" @click="autoArrange">
+          <button :aria-pressed="automatic" :title="t('自动排列', 'Auto fit')" :aria-label="t('自动排列', 'Auto fit')" data-grid="fit" @click="automatic = !automatic">
             <Grid2X2 /><span>{{ t('自动排列', 'Auto fit') }}</span>
           </button>
           <span>{{ t('缩放', 'Zoom') }}</span>
@@ -686,10 +691,10 @@ onBeforeUnmount(() => {
             v-model="division"
             :stacked="stacked"
             :label="t('调整联动分区', 'Resize panes')"
-            :min="28"
-            :max="75"
+            :min="splitMin"
+            :max="splitMax"
             :initial="suggestedSplit"
-            percent
+            pane
           />
           <section class="edit-area">
             <h2 class="mb-3 truncate">{{ current || t('选择 ALAS 实例', 'Select an ALAS instance') }}</h2>
@@ -908,7 +913,7 @@ onBeforeUnmount(() => {
   overscroll-behavior: contain;
   padding: 10px 18px 16px;
 }
-.workspace.previews { padding-block: 12px; }
+.workspace.previews { padding: 12px; }
 .workspace.split {
   flex: 0 0 var(--split);
 }
@@ -920,7 +925,7 @@ onBeforeUnmount(() => {
 .stacked .edit-area {
   min-height: 200px;
 }
-.previews .tiles { place-content: start safe center; }
+.previews .tiles { place-content: start; }
 .tiles {
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
@@ -950,7 +955,7 @@ onBeforeUnmount(() => {
   background: var(--panel);
 }
 @media (max-width: 900px) {
-  .workspace { padding: 8px; }
+  .workspace, .workspace.previews { padding: 8px; }
   .tiles { gap: 8px; }
   .edit-area { margin: 6px; }
 }

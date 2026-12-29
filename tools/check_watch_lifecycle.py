@@ -363,6 +363,40 @@ def check_mirror(page, url):
     expect(page.locator("video")).to_have_count(2)
     for v in video[1:]:
         v.send(packet(frame, 1))
+    # A manual split belongs to the user, even when a preview changes size.
+    field = page.locator(".edit-area .field-row input").first
+    field.fill("pending")
+    fit = page.locator("[data-grid=fit]")
+    divider.press("Home")
+    assert pane.bounding_box()["width"] < page.locator(".panes").bounding_box()["width"] * 0.28
+    zoom = page.locator(".bar .zoom")
+    zoom.press("Home")
+    expect(zoom).to_have_value("25")
+    drag(divider, dx=354 - pane.bounding_box()["width"])
+    page.wait_for_function("document.querySelector('.tile').offsetWidth === 330")
+    tiles = pane.locator(".tile")
+    assert tiles.first.bounding_box()["x"] == tiles.last.bounding_box()["x"] == pane.bounding_box()["x"] + 12
+    drag(divider, dx=286)
+    fixed = pane.bounding_box()["width"]
+    assert fixed == 640
+    editor = page.locator(".edit-area")
+    editor_box = editor.bounding_box()
+    for pressed in ("true", "false"):
+        fit.click()
+        expect(fit).to_have_attribute("aria-pressed", pressed)
+        assert pane.bounding_box()["width"] == fixed
+        assert editor.bounding_box() == editor_box
+        page.wait_for_function("auto => (document.querySelector('.tile').offsetWidth > 330) === auto",
+                               arg=pressed == "true")
+    expect(zoom).to_have_value("25")
+    drag(divider, dx=56)
+    page.wait_for_function("() => document.querySelectorAll('.tile')[1].offsetTop === document.querySelector('.tile').offsetTop")
+    zoom.evaluate("""el => { el.value = '40'; el.dispatchEvent(new Event('input', { bubbles: true })); }""")
+    expect(field).to_have_value("pending")
+    divider.press("End")
+    assert page.locator(".edit-area").evaluate("el => el.scrollWidth <= el.clientWidth")
+    expect(field).to_have_value("pending")
+    divider.dblclick()
     page.locator("[data-grid=control]").click()
     sync = page.locator("[data-grid=sync]")
     buttons = page.locator("[data-action=acquire]")
@@ -391,13 +425,13 @@ def check_mirror(page, url):
     assert page.evaluate("document.body.scrollWidth<=innerWidth")
     page.set_viewport_size({"width": 1440, "height": 900})
     page.locator('[data-layout="grid"]').click()
-    fit = page.locator('[data-grid="fit"]')
     expect(fit).to_have_attribute("aria-pressed", "false")
     expect(page.locator(".zoom")).to_have_value("40")
     tiles = page.locator(".tiles .tile")
     expect(tiles).to_have_count(3)  # Two playing devices and one idle slot.
     page.wait_for_function("document.querySelector('.tile').offsetWidth === 522")
     before = tiles.first.bounding_box()
+    assert before["x"] == pane.bounding_box()["x"] + 12
     assert before["y"] == page.locator(".bar").bounding_box()["height"] + 12
     assert tiles.nth(1).bounding_box()["x"] - before["x"] == 534
     assert tiles.last.bounding_box()["y"] - before["y"] == before["height"] + 12

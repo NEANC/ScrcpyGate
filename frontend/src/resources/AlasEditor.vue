@@ -188,6 +188,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .alas-editor {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
@@ -272,7 +273,7 @@ fieldset {
   padding: 0;
   border: 0;
 }
-@media (max-width: 560px) {
+@container (max-width: 560px) {
   .field-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;

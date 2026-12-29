@@ -92,11 +92,13 @@ export function displayAngle(direction: Orientation, source: number, viewport: n
   return Math.min(source, 1 / viewport) ** 2 > 1.2 ? 90 : 0;
 }
 
+// Compact headers and icon-only actions still fit when a full-size column would force scrolling.
+export const minTileWidth = 128;
+
 // Each column accommodates its widest screen. Maximize the common picture height, not the card area.
 export function fitGrid(width: number, height: number, ratios: number[], zoom = 0, gap = 12, chrome = 77) {
   const inset = 10; // Two 4px paddings and two 1px borders.
-  const limit = Math.max(1, Math.min(ratios.length, Math.floor((width + gap) / ((zoom || 158) + gap))));
-  const minWidth = Math.min(158, width) - inset;
+  const limit = Math.max(1, Math.min(ratios.length, Math.floor((width + gap) / ((zoom || minTileWidth) + gap))));
   const minHeight = ratios.reduce((min, r) => Math.max(min, 44 / r), 44);
   let best = 0;
   let widths: number[] = [];
@@ -108,6 +110,7 @@ export function fitGrid(width: number, height: number, ratios: number[], zoom = 
       const columns = Array<number>(n).fill(0);
       ratios.forEach((r, i) => { columns[i % n] = Math.max(columns[i % n], r); });
       let space = width - (n - 1) * gap - n * inset;
+      const minWidth = Math.min(158 - inset, space / n);
       let sum = columns.reduce((a, b) => a + b, 0);
       // Freeze undersized columns at their minimum, then redistribute the remaining width.
       const sorted = [...columns].sort((a, b) => a - b);

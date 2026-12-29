@@ -5,20 +5,18 @@ const props = defineProps<{
   min: number;
   max: number;
   initial: number;
-  percent?: boolean;
+  pane?: boolean;
   stacked?: boolean;
 }>();
 let origin = 0,
-  start = 0,
-  scale = 1;
+  start = 0;
 
-// Calculate a percentage from the actual split panel, independent of sidebar width.
+// Track the pointer in CSS pixels, independent of the sidebar and panel sizes.
 function begin(event: PointerEvent) {
   if (event.button !== 0 || !event.isPrimary) return;
   const bar = event.currentTarget as HTMLElement;
   origin = props.stacked ? event.clientY : event.clientX;
   start = value.value;
-  scale = props.percent ? 100 / (props.stacked ? bar.parentElement!.clientHeight : bar.parentElement!.clientWidth) : 1;
   bar.setPointerCapture(event.pointerId);
 }
 
@@ -30,13 +28,13 @@ function resize(current: number) {
 // Pointer capture continues across embedded video and editor surfaces.
 function move(event: PointerEvent) {
   if ((event.currentTarget as HTMLElement).hasPointerCapture(event.pointerId))
-    resize(start + ((props.stacked ? event.clientY : event.clientX) - origin) * scale);
+    resize(start + (props.stacked ? event.clientY : event.clientX) - origin);
 }
 </script>
 <template>
   <div
     class="divider"
-    :class="{ stacked, percent }"
+    :class="{ stacked, pane }"
     role="separator"
     tabindex="0"
     :aria-orientation="stacked ? 'horizontal' : 'vertical'"
@@ -48,10 +46,10 @@ function move(event: PointerEvent) {
     @pointermove="move"
     @pointerup="move"
     @dblclick="resize(initial)"
-    @keydown.left.prevent="!stacked && resize(value - (percent ? 3 : 16))"
-    @keydown.right.prevent="!stacked && resize(value + (percent ? 3 : 16))"
-    @keydown.up.prevent="stacked && resize(value - 3)"
-    @keydown.down.prevent="stacked && resize(value + 3)"
+    @keydown.left.prevent="!stacked && resize(value - 16)"
+    @keydown.right.prevent="!stacked && resize(value + 16)"
+    @keydown.up.prevent="stacked && resize(value - 16)"
+    @keydown.down.prevent="stacked && resize(value + 16)"
     @keydown.home.prevent="resize(min)"
     @keydown.end.prevent="resize(max)"
   />
@@ -66,7 +64,7 @@ function move(event: PointerEvent) {
   margin-inline: -5px;
   touch-action: none;
 }
-.divider:not(.percent)::before {
+.divider:not(.pane)::before {
   content: '';
   position: absolute;
   inset: 0 auto 0 4px;
@@ -99,7 +97,7 @@ function move(event: PointerEvent) {
   border-radius: 4px;
 }
 @media (max-width: 900px) {
-  .divider:not(.percent) {
+  .divider:not(.pane) {
     display: none;
   }
 }
