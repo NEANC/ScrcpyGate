@@ -9,7 +9,7 @@ vi.mock('../../src/api', async (importOriginal) => ({
 }));
 
 describe('Devices', () => {
-  beforeEach(() => request.mockReset());
+  beforeEach(() => { request.mockReset(); });
 
   it('shows the live device state and refreshes the selected device status', async () => {
     request.mockResolvedValueOnce({
@@ -181,28 +181,43 @@ describe('Devices', () => {
     wrapper.unmount();
   });
 
-  it('deletes a device only after the in-app confirmation dialog is accepted', async () => {
-    request.mockImplementation((path: string, options?: { method?: string }) => {
-      if (path === '/api/admin/devices' && options?.method === 'DELETE') return Promise.resolve({});
-      if (path === '/api/admin/devices')
-        return Promise.resolve({
-          devices: [{ id: 'phone-1', name: 'Phone', address: '10.0.0.1:5555', enabled: true, state: 'device' }],
-        });
-      return Promise.resolve({});
-    });
+  it('keeps the confirmed device on failure, then applies the returned inventory without a second read', async () => {
+    const phone = { id: 'phone-1', name: 'Phone', enabled: true };
+    const other = { id: 'tablet', name: 'Tablet', enabled: false };
+    request.mockResolvedValueOnce({ devices: [phone, other] })
+      .mockRejectedValueOnce(new Error('删除失败'))
+      .mockResolvedValueOnce({ devices: [other] });
     const wrapper = mount(Devices);
     await flushPromises();
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text().trim() === '删除')!
-      .trigger('click');
+    const remove = () => wrapper.get('.detail-actions .danger').trigger('click');
+    await remove();
+    await wrapper.get('dialog footer button').trigger('click');
+    expect(request).toHaveBeenCalledTimes(1);
+    await remove();
+    expect(wrapper.get('dialog').text()).toContain('Phone');
+    await wrapper.get('dialog .danger').trigger('click');
     await flushPromises();
-    expect(wrapper.get('dialog').text()).toContain('确定删除设备');
-    await wrapper
-      .findAll('dialog button')
-      .find((button) => button.text().includes('确认删除'))!
-      .trigger('click');
+    expect(wrapper.get('dialog [role=alert]').text()).toBe('删除失败');
+    await wrapper.get('dialog .danger').trigger('click');
     await flushPromises();
-    expect(request).toHaveBeenCalledWith('/api/admin/devices/phone-1', expect.objectContaining({ method: 'DELETE' }));
+    expect(request).toHaveBeenLastCalledWith('/api/admin/devices/phone-1', { method: 'DELETE' });
+    expect(wrapper.find('dialog').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Phone');
+    expect(wrapper.get('.detail-panel h2').text()).toBe('Tablet');
+    wrapper.unmount();
+  });
+
+  it('does not send a second delete while the first is pending', async () => {
+    request.mockResolvedValueOnce({ devices: [{ id: 'a', name: 'A' }] }).mockReturnValue(new Promise(() => {}));
+    const wrapper = mount(Devices);
+    await flushPromises();
+    await wrapper.get('.detail-actions .danger').trigger('click');
+    const button = wrapper.get('dialog .danger');
+    await button.trigger('click');
+    await button.trigger('click');
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(wrapper.get('dialog .danger').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('dialog .danger').text()).toContain('删除中');
+    wrapper.unmount();
   });
 });
