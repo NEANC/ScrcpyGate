@@ -31,6 +31,14 @@ func TestRateEvidence(t *testing.T) {
 			t.Errorf("missing or stale controller ignored congestion: %v, %d", f, got)
 		}
 	}
+	// A socket ACK cannot replace a missing RTC media interval.
+	s := &Session{source: &Source{rate: &r}, viewers: viewers}
+	token := s.Probe(owner, now)
+	s.Dispatched(owner, token, now)
+	s.Ack(owner, token, now.Add(time.Millisecond), true, nil)
+	if got := r.evaluate(now.Add(time.Millisecond), 0, viewers, "user", "a"); got != 2800000 {
+		t.Errorf("RTC socket ACK hid spectator congestion: %d", got)
+	}
 	owner.feedback = feedback{received: now}
 	other.Frames <- nil
 	if r.evaluate(now, 0, viewers, "user", "a") != 2800000 {

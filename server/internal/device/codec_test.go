@@ -195,6 +195,19 @@ func TestCodecDiscovery(t *testing.T) {
 			t.Fatal("invalid list or duplicate discovery", encoders, lists)
 		}
 	}
+	expires := time.Now().Unix() + 30
+	if _, err := db.Exec("UPDATE codec_cache SET expires=?", expires); err != nil {
+		t.Fatal(err)
+	}
+	m = makeMonitor()
+	m.Check(t.Context(), "dev", false)
+	if got := m.lists["dev"].expires; got != expires {
+		t.Errorf("extended persistent list expiry from %d to %d", expires, got)
+	}
+	m.lists["dev"].expires = time.Now().Unix()
+	if m.VideoEncoders("dev") != nil {
+		t.Error("expired encoder report remains visible")
+	}
 	t.Setenv("SCRCPY_CODEC_PROBE", "false")
 	m.Check(t.Context(), "dev", true)
 	if m.VideoEncoders("dev") != nil || lists != 2 {

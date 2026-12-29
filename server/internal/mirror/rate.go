@@ -58,16 +58,15 @@ func (s *Session) Ack(v *Viewer, token string, now time.Time, rtc bool, media ma
 	}
 	f.token = ""
 	f.received = now
-	using := rtc && media != nil
-	if f.media != using {
-		f.media = using
+	if f.media != rtc {
+		f.media = rtc
 		f.bad = 0
 		f.baseline = 0
 		f.floor = 0
 		f.mediaAt = time.Time{}
 	}
 	var bad bool
-	if using {
+	if rtc {
 		if now.Sub(f.mediaAt) >= evidenceAge {
 			f.bad = 0
 		}

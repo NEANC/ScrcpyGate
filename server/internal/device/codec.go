@@ -60,12 +60,13 @@ func probeKey(d Device, fingerprint, jar string, ttl int) string {
 }
 
 // cachedProbe reads successful reports only for a known device build.
-func (m *Manager) cachedProbe(ctx context.Context, key string, force bool) string {
+func (m *Manager) cachedProbe(ctx context.Context, key string, force bool) (string, int64) {
 	var raw string
+	var expires int64
 	if key != "" && !force {
-		m.DB.QueryRowContext(ctx, "SELECT report FROM codec_cache WHERE id=? AND expires>?", key, time.Now().Unix()).Scan(&raw)
+		m.DB.QueryRowContext(ctx, "SELECT report,expires FROM codec_cache WHERE id=? AND expires>?", key, time.Now().Unix()).Scan(&raw, &expires)
 	}
-	return raw
+	return raw, expires
 }
 
 // saveProbe shares the existing bounded-lifetime SQLite cache between both reports.
@@ -87,7 +88,8 @@ func (m *Manager) codec(ctx context.Context, d Device, fingerprint string, force
 	jar := filepath.Join(m.root, "app", "codec", "codec-probe.jar")
 	ttl := m.cfg.Int("cache_seconds", 86400)
 	key := probeKey(d, fingerprint, jar, ttl)
-	if cached := parseCodec(m.cachedProbe(ctx, key, force)); cached != nil {
+	raw, _ := m.cachedProbe(ctx, key, force)
+	if cached := parseCodec(raw); cached != nil {
 		return cached
 	}
 	result := parseCodec(m.runProbe(ctx, d, jar, "CodecProbe"))
@@ -154,7 +156,7 @@ func (m *Manager) VideoEncoders(id string) map[string][]string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st, list := m.status[id], m.lists[id]
-	if list == nil || !st.OK || !st.probeEnabled || st.address != list.address || st.fingerprint != list.fingerprint {
+	if list == nil || list.expires <= time.Now().Unix() || !st.OK || !st.probeEnabled || st.address != list.address || st.fingerprint != list.fingerprint {
 		return nil
 	}
 	return list.names
@@ -181,7 +183,8 @@ func (m *Manager) listEncoders(ctx context.Context, id string, st Status, force 
 	ttl := m.cfg.Int("cache_seconds", 86400)
 	key := probeKey(d, st.fingerprint, jar, ttl)
 	var names map[string][]string
-	if raw := m.cachedProbe(ctx, key, force); raw == "" || json.Unmarshal([]byte(raw), &names) != nil || names == nil {
+	raw, expires := m.cachedProbe(ctx, key, force)
+	if raw == "" || json.Unmarshal([]byte(raw), &names) != nil || names == nil {
 		out := m.runProbe(ctx, d, jar, "com.genymobile.scrcpy.Server", "5.1", "list_encoders=true", "cleanup=false")
 		var err error
 		names, err = parseVideoEncoders(out)
@@ -190,6 +193,7 @@ func (m *Manager) listEncoders(ctx context.Context, id string, st Status, force 
 		} else {
 			m.saveProbe(ctx, key, names, ttl)
 		}
+		expires = time.Now().Unix() + int64(ttl)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -201,7 +205,7 @@ func (m *Manager) listEncoders(ctx context.Context, id string, st Status, force 
 		return
 	}
 	list.names = names
-	list.expires = time.Now().Unix() + int64(ttl)
+	list.expires = expires
 }
 
 // Limits downgrades after explicit rejections in both orientations or an actual startup failure.
