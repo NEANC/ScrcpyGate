@@ -31,6 +31,42 @@ const payload = {
   ],
 };
 
+it('shows the automatic budget and its scope', async () => {
+  const key = 'SG_AUTO_UPLINK_MBPS';
+  const values: Record<string, Record<string, number>> = { global: { max_mbps: 9 }, dev: {} };
+  const fetcher = vi.fn(async (url: string, opts: RequestInit) => {
+    const scope = url.includes('device_id=dev') ? 'dev' : 'global';
+    if (opts.method === 'PUT') values[scope] = JSON.parse(String(opts.body)).values;
+    return Response.json({
+      area: 'quality', revision: scope, devices: [{ id: 'dev', name: 'Device' }], values: values[scope],
+      fields: [{ name: key, group: 'encoder', zh: '上行预算', kind: 'float', rule: [0.5, 1000],
+        default: scope === 'dev' ? values.global[key] : 10 },
+        { name: 'max_mbps', group: 'encoder', zh: '上限', kind: 'float', rule: [0.5, 1000], default: 10 }],
+    });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const page = mount(Runtime, { props: { area: 'quality' } });
+  await flushPromises();
+  expect(page.text()).toContain('预留 20%');
+  expect(page.text()).toContain('下次起流');
+  for (const [scope, value] of [['global', 12.5], ['dev', 6.5]] as const) {
+    if (scope === 'dev') await page.get('select').setValue('dev');
+    await flushPromises();
+    await page.get('input[type=number]').setValue(String(value));
+    await page.get('form').trigger('submit');
+    await flushPromises();
+    expect(values[scope][key]).toBe(value);
+  }
+  await page.get('button[aria-label*="恢复默认"]').trigger('click');
+  expect((page.get('input').element as HTMLInputElement).value).toBe('12.5');
+  await page.get('form').trigger('submit');
+  await flushPromises();
+  expect(values.dev).toEqual({});
+  expect(values.global.max_mbps).toBe(9);
+  expect(fetcher.mock.calls.some(([url]) => url.includes('/restart'))).toBe(false);
+  page.unmount();
+});
+
 it('shows the UDP endpoints and takes only the hostname from pasted web URLs', async () => {
   const model = {
     area: 'quality',

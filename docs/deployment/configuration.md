@@ -74,7 +74,11 @@ Unlinking ends all OIDC sessions for the account. An administrator password rese
 
 ## Automatic bitrate feedback
 
-The Auto preset shares one encoder per device. `SG_AUTO_UPLINK_MBPS` defaults to 10 Mbps with 20% reserved. All viewers count toward the budget. The default `SG_AUTO_RATE_POLICY=shared` lets sustained high delay or loss reduce the shared target. `controller_first` prioritizes a uniquely matched controller's feedback and falls back to shared behavior when unavailable. Both policies respect queue congestion and measured output. Changes apply when the device starts its next stream. Set `shared` to restore default behavior.
+Auto is enabled by default. In **Video & transport → Adjust uplink budget**, set `SG_AUTO_UPLINK_MBPS` (0.5–1000 Mbps) globally or per device. Device overrides take precedence over global settings, environment, YAML and the 10 Mbps default, in that order. Reset removes the override. Changes apply on the next capture. Joining a running stream keeps its current settings.
+
+Each device reserves 20% and shares the remaining budget across viewers. Three viewers on 10 Mbps can target up to 2.6 Mbps each. Keyframes and retransmissions may exceed that target briefly. The fixed 10 Mbps preset caps each stream at 6.5 Mbps. The default `SG_AUTO_RATE_POLICY=controller_first` uses a uniquely matched controller's feedback from the last 2.5 seconds, otherwise it uses `shared` feedback. Both policies respect gateway queue congestion and measured output.
+
+Upgrades keep explicit presets, budgets and policies. Older releases stored both the default and Custom as blank. The first upgrade enables Auto once for blank settings. To turn it off, save Custom or a fixed preset. This choice persists across restarts.
 
 ## Legacy runtime YAML and secrets
 

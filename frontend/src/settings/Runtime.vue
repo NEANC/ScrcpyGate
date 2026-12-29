@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { RefreshCw, RotateCcw, Save } from '@lucide/vue';
 import { request } from '../api';
 import { errorText, t, toast } from '../app';
@@ -185,6 +185,15 @@ function selectGroup(name: string) {
   history.replaceState(history.state, '', url);
 }
 
+// Reveal the existing field without reloading the editor or losing pending changes.
+async function showBudget() {
+  search.value = '';
+  selectGroup('encoder');
+  await nextTick();
+  document.getElementById('runtime-quality-SG_AUTO_UPLINK_MBPS')?.focus();
+}
+defineExpose({ showBudget });
+
 // Keep route changes reflected when this editor is reused in a parent view.
 watch(
   () => props.group,
@@ -226,7 +235,7 @@ onMounted(() => {
         </select>
       </label>
       <small v-if="device && data.ceiling" class="muted">
-        {{ t('全局上限', 'Global ceiling') }} · {{ data.ceiling }} Mbps
+        {{ t('全局单路码率上限', 'Global per-stream ceiling') }} · {{ data.ceiling }} Mbps
       </small>
     </div>
     <nav v-if="groups.length > 1" class="tabs" :aria-label="t('设置分组', 'Settings groups')">
@@ -319,7 +328,10 @@ onMounted(() => {
             :title="t('恢复默认', 'Reset') + ' · ' + field.source" :aria-label="t('恢复默认', 'Reset') + ' · ' + t(field.zh, field.en)">
             <RotateCcw />
           </button>
-          <span v-if="field.name === 'SG_RTC_ENABLED' && data.ws_only" class="muted">
+          <span v-if="field.name === 'SG_AUTO_UPLINK_MBPS'" class="muted">
+            {{ t('自动档预留 20%，其余由同一设备的所有观看端共享。下次起流生效。', 'Auto reserves 20% and shares the rest across all viewers of this device. Applies on the next capture.') }}
+          </span>
+          <span v-else-if="field.name === 'SG_RTC_ENABLED' && data.ws_only" class="muted">
             {{ t('部署模式已禁用 WebRTC', 'WebRTC is disabled by deployment') }}
           </span>
           <span v-else-if="field.name === 'SG_RTC_LAN_IP'" class="muted">

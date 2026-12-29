@@ -64,6 +64,12 @@ it('loads the video catalog and saves supported defaults and transport modes', a
   const rates = page.get('select[name=bandwidth]');
   expect(rates.findAll('option').map((o) => o.text())).toEqual(['自定义', '自动', '标准 · 5 Mbps']);
   expect((rates.element as HTMLSelectElement).value).toBe('');
+  expect(page.text()).toContain('自动预算未启用');
+  await rates.setValue('auto');
+  expect(page.text()).toContain('保存后启用');
+  await page.get('button[name=budget]').trigger('click');
+  expect(page.get('nav button[aria-pressed=true]').text()).toBe('运行设置');
+  await page.get('nav button').trigger('click');
   await rates.setValue('5mbps');
   await page.get('select[name=default]').setValue('sharp');
   await page.get('form').trigger('submit');

@@ -100,7 +100,7 @@ The server starts scrcpy on the device over ADB and shares the H.264 stream with
 
 ### Automatic network preset
 
-Select **Auto** in the network presets and save before starting a new stream.
+The **Auto** network preset is enabled by default.
 Set the per-device upload budget in the encoder settings or with
 `SG_AUTO_UPLINK_MBPS` (default 10). For example, three viewers share 80% of
 10 Mbps, giving a target of up to 2.6 Mbps each. Divide a shared uplink among
@@ -116,10 +116,9 @@ viewer has fresh, healthy feedback. Measured congestion still applies and
 recovery is gradual. No playback buffering, resolution or frame-rate changes are
 requested. Some hardware encoders may ignore runtime bitrate requests.
 
-By default (`SG_AUTO_RATE_POLICY=shared`), a viewer with sustained high RTT
-or reported WebRTC loss can lower the shared target. With `controller_first`,
-a uniquely bound, probe-capable controller's feedback takes precedence over
-spectators' network reports. All viewers still count toward the budget and
+By default (`SG_AUTO_RATE_POLICY=controller_first`), fresh feedback from a
+uniquely matched controller takes precedence over spectators' network reports.
+Otherwise the gateway uses shared feedback. All viewers still count toward the budget and
 server queue/drop checks. See [configuration and rollback](docs/deployment/configuration.md#automatic-bitrate-feedback).
 Select a fixed network preset or follow the quality target to disable automatic
 bitrate on the next stream. Go raw streams and Go WebRTC keep keyframe requests enabled.
