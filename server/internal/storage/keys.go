@@ -3,6 +3,7 @@ package storage
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -13,7 +14,7 @@ import (
 
 const keyEnv = "ALAS_TOKEN_ENCRYPTION_KEY"
 
-var purpose = map[string]string{"a1:": "scrcpygate:alas-password:v1", "p1:": "scrcpygate:push-config:v1"}
+var purpose = map[string]string{"a1:": "scrcpygate:alas-password:v1", "p1:": "scrcpygate:push-config:v1", "r1:": "scrcpygate:alas-relay:v1"}
 var errKey = errors.New("invalid or missing ALAS encryption key")
 
 // keyPath locates the shared on-disk key used by the legacy application.
@@ -42,7 +43,7 @@ func (s *Store) Provision() error {
 		return e
 	}
 	var count int
-	if e := s.QueryRow("SELECT count(*) FROM settings WHERE key IN ('alas_password','push_onepush_config') AND value<>''").Scan(&count); e != nil {
+	if e := s.QueryRow("SELECT count(*) FROM settings WHERE (key IN ('alas_password','push_onepush_config') OR key GLOB 'alas_relay_backup:*') AND value<>''").Scan(&count); e != nil {
 		return e
 	}
 	if count != 0 || filepath.Clean(s.keyPath()) != filepath.Join(s.Dir, ".alas-token-encryption-key") {
@@ -130,7 +131,27 @@ func (s *Store) unseal(prefix, value string) (string, bool, error) {
 	return "", false, errKey
 }
 
-// RotateCredentials reseals both settings atomically before the previous key can be retired.
+// encryptedSettings collects all credential records from one SQLite snapshot.
+func encryptedSettings(db interface {
+	Query(string, ...any) (*sql.Rows, error)
+}) (map[string]string, error) {
+	rows, err := db.Query("SELECT key,value FROM settings WHERE value<>'' AND (key IN ('alas_password','push_onepush_config') OR key GLOB 'alas_relay_backup:*')")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	values := map[string]string{}
+	for rows.Next() {
+		var key, value string
+		if err = rows.Scan(&key, &value); err != nil {
+			return nil, err
+		}
+		values[key] = value
+	}
+	return values, rows.Err()
+}
+
+// RotateCredentials reseals settings atomically before the previous key can be retired.
 func (s *Store) RotateCredentials() error {
 	if _, err := s.aead(false); err != nil {
 		return err
@@ -140,26 +161,30 @@ func (s *Store) RotateCredentials() error {
 		return err
 	}
 	defer tx.Rollback()
-	for _, item := range []struct{ key, prefix string }{{"alas_password", "a1:"}, {"push_onepush_config", "p1:"}} {
-		var raw string
-		if err := tx.QueryRow("SELECT coalesce((SELECT value FROM settings WHERE key=?),'')", item.key).Scan(&raw); err != nil {
-			return err
+	values, err := encryptedSettings(tx)
+	if err != nil {
+		return err
+	}
+	for key, raw := range values {
+		prefix := "r1:"
+		switch key {
+		case "alas_password":
+			prefix = "a1:"
+		case "push_onepush_config":
+			prefix = "p1:"
 		}
-		if raw == "" {
-			continue
-		}
-		clear, old, err := s.unseal(item.prefix, raw)
+		clear, old, err := s.unseal(prefix, raw)
 		if err != nil {
 			return err
 		}
 		if !old {
 			continue
 		}
-		sealed, err := s.Seal(item.prefix, clear)
+		sealed, err := s.Seal(prefix, clear)
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec("UPDATE settings SET value=? WHERE key=?", sealed, item.key); err != nil {
+		if _, err = tx.Exec("UPDATE settings SET value=? WHERE key=?", sealed, key); err != nil {
 			return err
 		}
 	}

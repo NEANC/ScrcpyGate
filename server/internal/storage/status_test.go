@@ -37,7 +37,8 @@ func TestRotation(t *testing.T) {
 	t.Setenv(keyEnv, old)
 	token, _ := s.Seal("a1:", "sample-token")
 	push, _ := s.Seal("p1:", "sample-push")
-	if err := s.Save(map[string]string{"alas_password": token, "push_onepush_config": push}); err != nil {
+	backup, _ := s.Seal("r1:", "sample-original")
+	if err := s.Save(map[string]string{"alas_password": token, "push_onepush_config": push, "alas_relay_backup:demo": backup}); err != nil {
 		t.Fatal(err)
 	}
 	check("current", false)
@@ -66,7 +67,7 @@ func TestRotation(t *testing.T) {
 	}
 	t.Setenv(keyEnv+"_PREVIOUS", "")
 	check("current", false)
-	for k, want := range map[string]string{"alas_password": "sample-token", "push_onepush_config": "sample-push"} {
+	for k, want := range map[string]string{"alas_password": "sample-token", "push_onepush_config": "sample-push", "alas_relay_backup:demo": "sample-original"} {
 		v := s.Setting(k, "")
 		if clear, e := s.Unseal(v[:3], v); e != nil || clear != want {
 			t.Fatal("rotation lost a setting", k)

@@ -10,6 +10,8 @@ interface Notice {
   kind: string;
   data: {
     config?: string;
+    title?: string;
+    message?: string;
     device?: string;
     actor?: string;
     scope?: string;
@@ -35,6 +37,7 @@ function describe({ kind, data }: Notice) {
     account_expiring: t('账户即将到期，请联系管理员续期', 'Account expiring soon. Contact an administrator.'),
     account_expired: t('账户已到期，设备与 ALAS 权限已失效', 'Account expired. Device and ALAS access stopped.'),
     alas_guard_failed: t('ALAS 实例恢复失败', 'ALAS instance recovery failed'),
+    alas_message: data.title || t('ALAS 通知', 'ALAS notification'),
     login_environment_changed: t(
       '登录环境发生变化，如非本人操作请修改密码',
       'New sign-in environment. Change your password if unexpected.',
@@ -48,6 +51,7 @@ function describe({ kind, data }: Notice) {
     labels[kind] ?? t('新通知', 'Notification'),
     data.config,
     typeof data.device === 'string' && data.device,
+    data.message,
     data.actor,
     data.expires_at && dateTime(data.expires_at),
     data.fields?.map((f) => t(f)).join(', '),

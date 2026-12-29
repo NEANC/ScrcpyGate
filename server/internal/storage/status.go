@@ -40,10 +40,11 @@ func CredentialStatus(dir string) error {
 
 // rotationStatus reads one SQLite snapshot and never returns either setting's contents.
 func (s *Store) rotationStatus() (map[string]any, error) {
-	var password, push string
-	if err := s.QueryRow("SELECT coalesce((SELECT value FROM settings WHERE key='alas_password'),''),coalesce((SELECT value FROM settings WHERE key='push_onepush_config'),'')").Scan(&password, &push); err != nil {
+	values, err := encryptedSettings(s.DB)
+	if err != nil {
 		return nil, err
 	}
+	password, push := values["alas_password"], values["push_onepush_config"]
 	key := s.CurrentKeyStatus()
 	previous := strings.TrimSpace(os.Getenv(keyEnv+"_PREVIOUS")) != ""
 	_, prevErr := s.aead(true)
@@ -76,6 +77,18 @@ func (s *Store) rotationStatus() (map[string]any, error) {
 		_, old, err := s.unseal("p1:", push)
 		if err != nil {
 			return failed("push_unreadable")
+		}
+		if old {
+			status["needs_rotation"] = true
+		}
+	}
+	for k, raw := range values {
+		if !strings.HasPrefix(k, "alas_relay_backup:") {
+			continue
+		}
+		_, old, err := s.unseal("r1:", raw)
+		if err != nil {
+			return failed("relay_unreadable")
 		}
 		if old {
 			status["needs_rotation"] = true

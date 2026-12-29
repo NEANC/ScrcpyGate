@@ -227,6 +227,7 @@ func (s *Server) workbenchAlas(w http.ResponseWriter, r *http.Request) {
 			s.armALASGuard(v, a.Name, u.Name)
 		} else if result["action"] == "stop" {
 			s.clearALASGuard(v, a.Name)
+			s.wakeRelay()
 		}
 		status["guard_enabled"] = s.alasGuardEnabled(v, a.Name)
 		status["can_run"] = a.Run

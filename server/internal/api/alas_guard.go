@@ -146,10 +146,7 @@ WHERE config_key=lower(?) AND client_key=? AND owner=? AND enabled=1 AND attempt
 	if s.events != nil {
 		s.events.Write(audit.Event{User: owner, Action: "alas_guard_restart_failed", Target: name, Status: 502, Method: "SYSTEM", Reason: "restart_failed"})
 	}
-	var admin string
-	if s.db.QueryRow("SELECT username FROM users WHERE role='admin' AND enabled=1 ORDER BY username LIMIT 1").Scan(&admin) == nil {
-		s.notice(admin, "alas_guard_failed", "warning", "/", "alas_guard_failed:"+strings.ToLower(name), M{"config": name})
-	}
+	_ = s.alasAlert(name, "alas_guard_failed", "ALAS 恢复失败", "自动重启失败", true, "")
 	return false
 }
 

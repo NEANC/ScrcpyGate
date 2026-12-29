@@ -247,6 +247,15 @@ func (s *Server) updateAlas(w http.ResponseWriter, r *http.Request) bool {
 		fail(w, 400, "Invalid ALAS URL or password")
 		return false
 	}
+	if c.Base != v.base || !enabled && v.enabled {
+		s.relayMu.Lock()
+		defer s.relayMu.Unlock()
+		var managed bool
+		if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM settings WHERE key GLOB 'alas_relay:*' OR key=? AND value<>'')", relayURL).Scan(&managed); err != nil || managed {
+			fail(w, 409, "Disable ALAS relay and finish restoring configurations first")
+			return false
+		}
+	}
 	if p.Password == nil && (v.keyFailed && (enabled || p.URL != nil) || c.Base != v.base && password != "") {
 		fail(w, 400, "Enter the WebUI password for the new address")
 		return false
@@ -491,5 +500,8 @@ func (s *Server) alasSettings(w http.ResponseWriter, r *http.Request) {
 func (s *Server) connectionSettings(v alasSettingsSnapshot) M {
 	settings := v.public()
 	settings["password_key"] = s.db.CurrentKeyStatus()
+	if relay, err := s.relaySettings(); err == nil {
+		settings["relay"] = relay
+	}
 	return settings
 }

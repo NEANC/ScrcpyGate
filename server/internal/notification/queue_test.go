@@ -99,6 +99,27 @@ func TestDelivery(t *testing.T) {
 	if text := <-messages; !strings.Contains(text, "Device") || strings.Contains(text, "5555") {
 		t.Fatal("private endpoint")
 	}
+	conf.Events = append(conf.Events, "alas_error")
+	if e = q.Save(conf); e != nil {
+		t.Fatal(e)
+	}
+	tx, e := s.Begin()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	if e = q.QueueALASError(tx, "relay-test", "Phone", "Phone · Demo · ScriptError", now+132); e != nil {
+		t.Fatal(e)
+	}
+	if e = tx.Commit(); e != nil {
+		t.Fatal(e)
+	}
+	if e = q.Tick(context.Background(), now+132); e != nil || len(messages) != 1 {
+		t.Fatal("ALAS delivery", e)
+	}
+	if text := <-messages; !strings.Contains(text, "Phone · Demo · ScriptError") {
+		t.Fatal("missing instance or cause", text)
+	}
 	if e = q.Offline("dev", "Demo", now+1); e != nil {
 		t.Fatal(e)
 	}

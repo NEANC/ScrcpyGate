@@ -96,7 +96,14 @@ func (source pushSource) render(ctx context.Context, c alas.Client, qq string) (
 // pushTemplate verifies the remote mapping before publishing its field reference.
 func (s *Server) pushTemplate(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
-		reply(w, 200, s.templateSource())
+		source := s.templateSource()
+		reply(w, 200, M{"config_name": source.Name, "recipient_field": source.Path, "relay_enabled": s.db.Setting(relayURL, "") != ""})
+		return
+	}
+	s.relayMu.Lock()
+	defer s.relayMu.Unlock()
+	if s.db.Setting(relayURL, "") != "" {
+		fail(w, 409, "ALAS relay enabled")
 		return
 	}
 	var source pushSource
@@ -149,6 +156,12 @@ func (s *Server) userConfigNames(user string) ([]string, error) {
 func (s *Server) syncTemplate(ctx context.Context, user, name string, remove bool) M {
 	skip := func(reason string) M { return M{"status": "skipped", "reason": reason} }
 	failed := func(reason string) M { return M{"status": "error", "reason": reason} }
+	s.relayMu.Lock()
+	defer s.relayMu.Unlock()
+	if s.db.Setting(relayURL, "") != "" || s.db.Setting("alas_relay:"+strings.ToLower(name), "") != "" {
+		s.wakeRelay()
+		return skip("relay_managed")
+	}
 	key := "alas_push_managed:" + name
 	ownerKey := "alas_push_recipient_user:" + name
 	last := s.db.Setting(key, "")

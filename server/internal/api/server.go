@@ -42,6 +42,8 @@ type Server struct {
 	mirrors      *mirror.Manager
 	leaseMu      [64]sync.Mutex
 	alasWrite    sync.Mutex
+	relayMu      sync.Mutex
+	relayWake    chan struct{}
 	webUITickets sync.Map
 	settingsMu   sync.Mutex
 	alasStatusMu sync.Mutex
@@ -70,6 +72,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	if c.Bool("SESSION_COOKIE_SECURE", false) || strings.HasPrefix(c.String("PUBLIC_BASE_URL", ""), "https://") {
 		s.cookie = "__Host-wsid"
 	}
+	s.relayWake = make(chan struct{}, 1)
 	s.logs.server = s
 	s.live.init()
 	s.devices = device.New(db, c, root)
@@ -107,6 +110,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s.Head("/static/assets/*", web.Asset)
 	s.Get("/api/auth/challenge", s.challenge)
 	s.Post("/api/auth/login", s.login)
+	s.Post(relayPath, s.receiveALAS)
 	s.Get(webUIPath+"socket", s.webUISocket)
 	s.Group(func(r chi.Router) {
 		r.Use(s.authorize)
@@ -154,6 +158,8 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Post("/logout", s.logout)
 		r.Put("/api/account/password", s.password)
 		r.Post("/api/account/password-reminder/dismiss", s.dismiss)
+		r.Get("/api/admin/alas/relay", s.alasRelay)
+		r.Put("/api/admin/alas/relay", s.alasRelay)
 		r.Post("/api/admin/alas/check", s.alasCheck)
 		r.Get("/api/admin/alas/configs", s.alasCatalog)
 		r.Get("/api/admin/alas/menu", s.alasMenu)

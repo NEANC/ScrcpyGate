@@ -17,6 +17,8 @@ import { bindingConflict, configDevice, removeBinding as unlink, saveBinding as 
 import { dateTime, errorText, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
 import AlasEditor from './AlasEditor.vue';
+import AlasRelay from './AlasRelay.vue';
+import type { RelaySettings } from './AlasRelay.vue';
 
 interface User {
   username: string;
@@ -38,6 +40,7 @@ interface ConfigState {
   guard_enabled?: boolean;
 }
 interface Settings {
+  relay?: RelaySettings;
   enabled: boolean;
   base_url: string;
   workbench_alas_visible: boolean;
@@ -339,7 +342,7 @@ async function openConnection() {
   connectionOpen.value = true;
   connectionError.value = '';
   try {
-    const { settings } = overview.value ?? await request<{ settings: Settings }>('/api/admin/alas', {
+    const { settings } = await request<{ settings: Settings }>('/api/admin/alas', {
       query: { settings: 1 },
     });
     if (stamp === connectionRead) connection.value = { ...settings, password: '', clear_password: false };
@@ -882,6 +885,12 @@ onBeforeUnmount(() => {
           <input v-model="connection.clear_password" type="checkbox" />
           {{ t('清除已保存的密码', 'Clear saved password') }}
         </label>
+        <AlasRelay
+          v-if="connection.relay && connection.enabled"
+          :initial="connection.relay"
+          :disabled="busy"
+          @saved="connection.relay = $event"
+        />
         <p v-if="connection.password_key?.valid === false" class="error">
           {{ t('无法使用加密密钥，请检查数据卷或密钥配置。', 'Encryption key is unavailable.') }}
         </p>
