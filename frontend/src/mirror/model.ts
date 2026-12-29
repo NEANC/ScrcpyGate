@@ -124,10 +124,10 @@ export function pictureBox(width: number, ratio: number, zoom: number, chrome: n
   return { width: card, height: Math.min(rowHeight, height + chrome) };
 }
 
-// Extra linked devices scroll below the first four instead of shrinking every stream.
-export function linkedRowHeight(height: number, count: number, gap: number) {
-  const rows = Math.min(4, Math.max(1, count));
-  return Math.max(96, Math.floor((height + gap) / rows) - gap);
+// Keep fractional pixels so the last visible row reaches the bottom of the pane.
+export function linkedRowHeight(height: number, count: number, gap: number, maxRows = 4) {
+  const rows = Math.min(maxRows, Math.max(1, count));
+  return Math.max(96, (height + gap) / rows - gap);
 }
 
 // Each column accommodates its widest screen. Maximize the common picture height, not the card area.

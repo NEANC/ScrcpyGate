@@ -93,6 +93,7 @@ const automatic = computed({
   get: () => prefs.value.automatic,
   set: (value: boolean) => {
     prefs.value.automatic = value;
+    if (column.value) desktop.columnWidth = undefined;
     rememberView();
   },
 });
@@ -158,8 +159,24 @@ const autoGrid = computed(() => isGrid.value && automatic.value);
 const grid = computed(() => fitGrid(
   bounds.value.width, bounds.value.height, aspects.value, gap.value, chrome.value, inset.value,
 ));
+// A full desktop column has one size for both the divider and the cards.
+// Only an explicit minimum zoom can add a fifth row. Never reserve an empty slot.
+const column = computed(() => {
+  if (!isSplit.value || !previews.value || narrow.value || stacked.value || aspects.value.length < 4) return;
+  const maxRows = !automatic.value && zoom.value === previewZoom.min ? 5 : 4;
+  const ratio = Math.max(...aspects.value);
+  const height = linkedRowHeight(paneSize.value.height - 2 * gap.value, aspects.value.length, gap.value, maxRows);
+  const width = Math.max(minTileWidth, Math.ceil((height - chrome.value) * ratio) + inset.value);
+  return { width, height, ratio };
+});
 const boxes = computed(() => {
   if (!previews.value || autoGrid.value || paging.value) return [];
+  const fit = column.value;
+  if (fit) {
+    const width = division.value - 2 * gap.value;
+    const height = fit.height + Math.max(0, width - fit.width) / fit.ratio;
+    return aspects.value.map(() => ({ width, height }));
+  }
   const { width, height } = bounds.value;
   const limit = isSplit.value && automatic.value ? linkedRowHeight(height, aspects.value.length, gap.value) : Infinity;
   return aspects.value.map(ratio =>
@@ -169,7 +186,7 @@ const tileStyles = computed(() => {
   if (!previews.value) return;
   const common = { '--tile-header': headerHeight.value + 'px' };
   if (!autoGrid.value) {
-    if (!isSplit.value || boxes.value.length <= 4) return common;
+    if (column.value || !isSplit.value || boxes.value.length <= 4) return common;
     const firstFour = boxes.value.slice(0, 4).reduce((sum, box) => sum + box.height, 3 * gap.value);
     return { ...common, maxHeight: firstFour + 'px' };
   }
@@ -192,11 +209,18 @@ const cards = computed(() => visibleTiles.value.map((device, index) => {
   return { device, narrow: width < 200, style: box ? { width: box.width + 'px', height: box.height + 'px' } : undefined };
 }));
 
+// Reserve the editor's usable width, including its outer margins.
+const availableWidth = computed(() => Math.max(
+  minTileWidth + 2 * gap.value, paneSize.value.width - 320 - (narrow.value ? 12 : 28),
+));
+const splitMin = computed(() => {
+  if (stacked.value) return paging.value ? 108 : 156;
+  return Math.min(availableWidth.value, (column.value?.width ?? minTileWidth) + 2 * gap.value);
+});
 // Cap the phone strip at one complete picture, leaving the rest of the height to ALAS.
-const splitMin = computed(() => stacked.value ? (paging.value ? 108 : 156) : minTileWidth + 2 * gap.value);
 const splitMax = computed(() => {
   const { width, height } = paneSize.value;
-  if (!stacked.value) return Math.max(splitMin.value, width - 320 - (narrow.value ? 12 : 28));
+  if (!stacked.value) return availableWidth.value;
   let limit = height - 156 - 8;
   if (paging.value) {
     const ratio = Math.min(...(aspects.value.length ? aspects.value : [16 / 9]));
@@ -208,6 +232,7 @@ const splitMax = computed(() => {
 const suggestedSplit = computed(() => {
   const { width, height } = paneSize.value;
   if (stacked.value) return paging.value ? splitMax.value : Math.round((height - 8) / 2);
+  if (column.value) return splitMin.value;
   if (!previews.value) return Math.round(width * 0.46);
   if (!aspects.value.length) return Math.round(width * 0.32);
   const padding = 2 * gap.value;
@@ -219,12 +244,14 @@ const suggestedSplit = computed(() => {
 const division = computed({
   get: () => {
     const ratio = prefs.value[axis.value];
-    const size = ratio ? Math.round(ratio * paneSize.value[axis.value]) : suggestedSplit.value;
+    const size = column.value ? desktop.columnWidth ?? splitMin.value
+      : ratio ? Math.round(ratio * paneSize.value[axis.value]) : suggestedSplit.value;
     return Math.min(splitMax.value, Math.max(splitMin.value, size));
   },
   set: (value: number) => {
     const total = paneSize.value[axis.value];
-    if (total > 0) prefs.value[axis.value] = value / total;
+    if (column.value) desktop.columnWidth = value > splitMin.value ? value : undefined;
+    else if (total > 0) prefs.value[axis.value] = value / total;
     rememberView();
   },
 });
@@ -232,6 +259,15 @@ const division = computed({
 function resizePreview(event: Event) {
   automatic.value = false;
   prefs.value.zoom = Number((event.target as HTMLInputElement).value);
+  if (column.value && zoom.value > previewZoom.min) {
+    const card = pictureBox(splitMax.value - 2 * gap.value, column.value.ratio, zoom.value, chrome.value, inset.value);
+    division.value = card.width + 2 * gap.value;
+  }
+}
+
+function toggleHeaders() {
+  prefs.value.hideHeaders = !prefs.value.hideHeaders;
+  if (column.value) desktop.columnWidth = undefined;
 }
 
 const showEditor = computed(() => visibleAlas.value && (isSplit.value || mode.value === 'alas'));
@@ -653,7 +689,7 @@ onBeforeUnmount(() => {
             <Grid2X2 /><span>{{ t('自动排列', 'Auto fit') }}</span>
           </button>
           <button data-grid="headers" :aria-pressed="prefs.hideHeaders" :title="headerLabel" :aria-label="headerLabel"
-            @click="prefs.hideHeaders = !prefs.hideHeaders">
+            @click="toggleHeaders">
             <PanelTopOpen v-if="prefs.hideHeaders" /><PanelTopClose v-else />
           </button>
           <span>{{ t('投屏缩放', 'Preview zoom') }}</span>

@@ -314,6 +314,55 @@ describe('mirror workbench', () => {
     }
   });
 
+  it('stops at four full desktop rows, refits the headers and allows five only when zoomed out', async () => {
+    vi.stubGlobal('innerWidth', 1920);
+    vi.stubGlobal('innerHeight', 868); // Before the first resize, paneSize uses the window dimensions.
+    const linked = ['a', 'b', 'c', 'd', 'e', 'f'];
+    state.rows.push(...linked.slice(3).map(id => ({ ...state.rows[0], id })));
+    localStorage.setItem('scrcpygate-workspace:desktop:operator', JSON.stringify({
+      mode: 'split', linked, width: 0.6, gridDirection: 'landscape',
+    }));
+    const page = mountWorkbench();
+    try {
+      await flushPromises();
+      const bar = page.get('.divider.pane');
+      const width = () => Number(bar.attributes('aria-valuenow'));
+      const card = () => page.get<HTMLElement>('.tiles.column .tile').element.style;
+      expect(page.findAll('.tiles.column .tile')).toHaveLength(6);
+      expect(width()).toBe(317);
+      await bar.trigger('keydown', { key: 'Home' });
+      expect(width()).toBe(317);
+      expect(card().height).toBe('202px');
+      await bar.trigger('keydown', { key: 'ArrowRight' });
+      expect(width()).toBe(333);
+      expect(card().width).toBe('309px');
+      expect(parseFloat(card().height)).toBeGreaterThan(202);
+      const headers = page.get('[data-grid="headers"]');
+      await headers.trigger('click');
+      expect(width()).toBe(382);
+      expect(card().height).toBe('202px');
+      await headers.trigger('click');
+      expect(width()).toBe(317);
+      await page.get('.zoom').setValue('20');
+      expect(width()).toBe(241);
+      expect(parseFloat(card().height)).toBeCloseTo(159.2);
+      await bar.trigger('keydown', { key: 'ArrowLeft' });
+      expect(width()).toBe(241);
+      await page.get('[data-grid="fit"]').trigger('click');
+      expect(width()).toBe(317);
+      expect(card().height).toBe('202px');
+      await page.get('[data-device="f"]').trigger('click');
+      await page.get('[data-device="e"]').trigger('click');
+      await page.get('.zoom').setValue('20');
+      expect(page.findAll('.tiles.column .tile')).toHaveLength(4);
+      expect(width()).toBe(317);
+      expect(card().height).toBe('202px');
+    } finally {
+      page.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('restores split proportions and permitted cards without starting streams or control', async () => {
     const page = mountWorkbench();
     await flushPromises();
