@@ -28,6 +28,7 @@ import AlasTools from './AlasTools.vue';
 import DeviceSidebar from './DeviceSidebar.vue';
 import Divider from './Divider.vue';
 import ViewerTile from './ViewerTile.vue';
+import { layoutMemory } from './layoutMemory';
 import {
   fitGrid,
   minTileWidth,
@@ -56,9 +57,13 @@ interface Snapshot {
 const initialQuery = new URLSearchParams(location.search);
 const initialDevice = initialQuery.get('device');
 let initialAlas = initialQuery.get('alas');
-const mode = ref<Layout>(
-  !initialDevice && session.is_admin && preference('scrcpygate-view-mode') === 'grid' ? 'grid' : 'single',
-);
+const viewportWidth = ref(window.innerWidth);
+const narrow = computed(() => viewportWidth.value <= 900);
+const phone = layoutMemory(session.username, 'phone');
+const desktop = layoutMemory(session.username, 'desktop');
+const prefs = computed(() => narrow.value ? phone : desktop);
+let restore = !initialDevice && !initialAlas;
+const mode = ref<Layout>('single');
 const devices = ref<MirrorDevice[]>([]),
   selected = ref(initialDevice || ''),
   linked = ref<string[]>([]);
@@ -74,14 +79,15 @@ const configs = ref<Instance[]>([]),
   runtimeDevice = ref(''),
   configError = ref('');
 const sideKey = 'scrcpygate-sidebar-width:' + session.username;
-const side = ref(Math.min(440, Math.max(205, Number(preference(sideKey)) || 248))),
-  split = ref<{ width?: number; height?: number }>({});
+const side = ref(Math.min(440, Math.max(205, Number(preference(sideKey)) || 248)));
 const stacked = ref(false),
   panes = ref<HTMLElement>();
 const axis = computed(() => (stacked.value ? 'height' : 'width'));
-const scaleKey = 'scrcpygate-grid-scale';
-const zoom = ref(Number(preference(scaleKey)) || 40);
-const automatic = ref(false);
+const zoom = computed(() => prefs.value.zoom);
+const automatic = computed({
+  get: () => prefs.value.automatic,
+  set: (value: boolean) => { prefs.value.automatic = value; },
+});
 const fps = ref(Number(preference('scrcpygate-grid-fps')) || 1);
 const watchAuto = ref(preference('scrcpygate-watch-auto-control') === '1');
 const fullscreenAuto = ref(preference('scrcpygate-fullscreen-auto-control') !== '0');
@@ -117,21 +123,12 @@ const visibleTiles = computed(() => {
     return linked.value.map((id) => devices.value.find((d) => d.id === id)).filter((d): d is MirrorDevice => !!d);
   return sessionDevice.value ? [sessionDevice.value] : [];
 });
-const viewportWidth = ref(window.innerWidth);
-const narrow = computed(() => viewportWidth.value <= 900);
 const compactSync = computed(() => narrow.value || (isSplit.value && viewportWidth.value < 1840));
 const touch = window.matchMedia?.('(pointer: coarse)').matches;
-const directionKey = computed(() => previews.value ? 'scrcpygate-grid-orientation' : 'scrcpygate-view-orientation');
-const directions = ref<Record<string, Orientation>>({
-  'scrcpygate-grid-orientation': (preference('scrcpygate-grid-orientation') as Orientation) || 'device',
-  'scrcpygate-view-orientation': preference('scrcpygate-view-orientation') as Orientation,
-});
+const directionKey = computed(() => previews.value ? 'gridDirection' : 'singleDirection');
 const orientation = computed({
-  get: () => directions.value[directionKey.value] || (narrow.value || touch ? 'portrait' : 'auto'),
-  set(value: Orientation) {
-    directions.value[directionKey.value] = value;
-    preference(directionKey.value, value);
-  },
+  get: () => prefs.value[directionKey.value] || (narrow.value || touch ? 'portrait' : 'auto'),
+  set(value: Orientation) { prefs.value[directionKey.value] = value; },
 });
 // Console slots stay fixed while a decoder starts, stops or switches protocols.
 const portrait = computed(() => orientation.value === 'portrait');
@@ -179,13 +176,20 @@ const suggestedSplit = computed(() => {
   return Math.ceil(cards + padding + gap.value * (widths.length - 1));
 });
 const division = computed({
-  get: () => Math.min(splitMax.value, Math.max(splitMin.value, split.value[axis.value] ?? suggestedSplit.value)),
-  set: (value: number) => { split.value[axis.value] = value; },
+  get: () => {
+    const ratio = prefs.value[axis.value];
+    const size = ratio ? Math.round(ratio * paneSize.value[axis.value]) : suggestedSplit.value;
+    return Math.min(splitMax.value, Math.max(splitMin.value, size));
+  },
+  set: (value: number) => {
+    const total = paneSize.value[axis.value];
+    if (total > 0) prefs.value[axis.value] = value / total;
+  },
 });
 
 function resizePreview(event: Event) {
   automatic.value = false;
-  zoom.value = Number((event.target as HTMLInputElement).value);
+  prefs.value.zoom = Number((event.target as HTMLInputElement).value);
 }
 
 const showEditor = computed(() => visibleAlas.value && (isSplit.value || mode.value === 'alas'));
@@ -221,7 +225,10 @@ let timer = 0,
 let observe: ResizeObserver | undefined;
 const pendingCounts = new Map<string, number>();
 
-const collapsed = ref(false);
+const collapsed = computed({
+  get: () => !narrow.value && desktop.collapsed,
+  set: (value: boolean) => { if (!narrow.value) desktop.collapsed = value; },
+});
 const measurements = ref('');
 const boundStatus = computed(() =>
   features.value.status_alas !== false && selectedConfig.value?.device_id === selected.value
@@ -274,6 +281,17 @@ async function refresh() {
     devices.value = data.devices.map(normalizeDevice).filter((d) => d.id && d.permission);
     for (const d of devices.value) d.viewers = pendingCounts.get(d.id) ?? d.viewers;
     const ids = devices.value.map((d) => d.id);
+    // Restore once, after the first authorized snapshot. Explicit device links take precedence.
+    if (restore) {
+      restore = false;
+      const saved = prefs.value;
+      if (ids.includes(saved.selected)) selected.value = saved.selected;
+      if (saved.mode === 'grid' && session.is_admin) mode.value = 'grid';
+      if (visibleAlas.value && (saved.mode === 'split' || saved.mode === 'alas')) {
+        mode.value = saved.mode;
+        if (isSplit.value && session.is_admin) linked.value = saved.linked;
+      }
+    }
     linked.value = selectVisibleDevices(linked.value, ids);
     if (!ids.includes(selected.value)) selected.value = ids[0] || '';
     failure.value = '';
@@ -327,11 +345,14 @@ async function instances(reset = false, probe = reset) {
       const url = new URL(location.href);
       url.searchParams.delete('alas');
       history.replaceState(null, '', url);
-      if (requested && (session.is_admin || initialDevice === scope.value)) openConfig(requested);
-      else toast(t('没有访问权限', 'Access denied'), 'error');
+      if (requested && (session.is_admin || initialDevice === scope.value)) {
+        current.value = requested.config_name;
+        mode.value = 'alas';
+      } else toast(t('没有访问权限', 'Access denied'), 'error');
     }
     if (!selectedConfig.value)
       current.value =
+        (showEditor.value && configs.value.find(item => item.config_name === prefs.value.config)?.config_name) ||
         configs.value.find((item) => item.config_name === data.default_config)?.config_name ||
         configs.value[0]?.config_name ||
         '';
@@ -386,11 +407,21 @@ function layout(next: Layout) {
   if (previews.value && mode.value !== next) exitControl();
   if (next === 'split' && !isSplit.value) {
     keepLive.value = !isGrid.value && liveIds.value.includes(selected.value);
-    linked.value = [...liveIds.value];
+    const active = liveIds.value;
+    linked.value = session.is_admin && !active.length
+      ? selectVisibleDevices(prefs.value.linked, devices.value.map(d => d.id))
+      : [...active];
   }
   if (next === 'single' && isSplit.value && linked.value.length) selected.value = linked.value[0];
   mode.value = next;
-  if (next === 'grid' || next === 'single') preference('scrcpygate-view-mode', next);
+  prefs.value.mode = next;
+  if (next === 'single') prefs.value.selected = selected.value;
+  if (next === 'split' && session.is_admin) prefs.value.linked = linked.value;
+  if (next !== 'single' && location.search) {
+    const url = new URL(location.href);
+    url.searchParams.delete('device');
+    history.replaceState(history.state, '', url);
+  }
   runtimeDevice.value = '';
   if (next !== 'split' || !session.is_admin) sidebarOpen.value = false;
 }
@@ -399,6 +430,7 @@ function layout(next: Layout) {
 function openConfig(item: Instance) {
   if (!visibleAlas.value) return;
   current.value = item.config_name;
+  prefs.value.config = current.value;
   sidebarOpen.value = false;
   if (!showEditor.value) layout('alas');
 }
@@ -426,6 +458,7 @@ async function choose(id: string, open = false) {
   if (isSplit.value && session.is_admin && !open) {
     if (linked.value.includes(id)) {
       linked.value = linked.value.filter((x) => x !== id);
+      prefs.value.linked = linked.value;
       return;
     }
     if (!d.online || linked.value.length >= 12) {
@@ -435,12 +468,14 @@ async function choose(id: string, open = false) {
     const restart = keepLive.value;
     keepLive.value = false;
     linked.value = [...linked.value, id];
+    prefs.value.linked = linked.value;
     await start(restart ? linked.value : [id]);
     return;
   }
   sidebarOpen.value = false;
   if (open || isGrid.value || mode.value === 'alas') layout('single');
   selected.value = id;
+  prefs.value.selected = id;
   const url = new URL(location.href);
   url.searchParams.set('device', id);
   history.replaceState(null, '', url);
@@ -488,7 +523,6 @@ watch([visibleAlas, scope], () => {
 });
 watch(selected, () => { measurements.value = ''; });
 watch(side, (v) => preference(sideKey, String(v)));
-watch(zoom, (v) => preference(scaleKey, String(v)));
 watch(watchAuto, (v) => preference('scrcpygate-watch-auto-control', v ? '1' : '0'));
 watch(fullscreenAuto, (v) => preference('scrcpygate-fullscreen-auto-control', v ? '1' : '0'));
 watch(fps, async (value) => {

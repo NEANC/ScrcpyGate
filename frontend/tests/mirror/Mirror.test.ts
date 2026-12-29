@@ -209,7 +209,7 @@ describe('mirror workbench', () => {
     await fit.trigger('click');
     await slider.setValue('50');
     expect(fit.attributes('aria-pressed')).toBe('false');
-    expect(localStorage.getItem('scrcpygate-grid-scale')).toBe('50');
+    expect(JSON.parse(localStorage.getItem('scrcpygate-workspace:desktop:operator')!).zoom).toBe(50);
     await page.get('[data-device="b"]').trigger('click');
     await flushPromises();
     expect(page.findAll('video')).toHaveLength(1);
@@ -243,6 +243,66 @@ describe('mirror workbench', () => {
     await again.get('#alas-controls > button').trigger('click');
     expect(again.get('.alas-tools output').text()).toBe('100%');
     again.unmount();
+  });
+
+  it('restores split proportions and permitted cards without starting streams or control', async () => {
+    const page = mountWorkbench();
+    await flushPromises();
+    await page.get('[data-layout="split"]').trigger('click');
+    await page.get('[data-device="b"]').trigger('click');
+    await page.get('[data-device="a"]').trigger('click');
+    await page.get('[data-grid="fit"]').trigger('click');
+    const divider = page.get('.divider.pane');
+    await divider.trigger('keydown', { key: 'ArrowLeft' });
+    const width = divider.attributes('aria-valuenow');
+    await page.get('.close-side').trigger('click');
+    await page.get('[data-grid="control"]').trigger('click');
+    page.unmount();
+    state.viewers.clear();
+    state.rows = state.rows.filter(d => d.id !== 'a');
+
+    const restored = mountWorkbench();
+    await flushPromises();
+    expect(restored.get('.divider.pane').attributes('aria-valuenow')).toBe(width);
+    expect(restored.find('.sidebar.collapsed').exists()).toBe(true);
+    expect(restored.get('[data-grid="fit"]').attributes('aria-pressed')).toBe('true');
+    expect(restored.get('[data-grid="control"]').attributes('aria-pressed')).toBe('false');
+    expect(restored.findAll('.tile header strong').map(el => el.text())).toEqual(['Android b']);
+    expect(state.viewers.get('b')!.start).not.toHaveBeenCalled();
+    expect(state.controls()).toEqual([]);
+    restored.unmount();
+
+    history.replaceState(null, '', '/mirror?device=c');
+    const direct = mountWorkbench();
+    await flushPromises();
+    expect(direct.find('.divider.pane').exists()).toBe(false);
+    expect(direct.get('[data-device="c"]').attributes('aria-pressed')).toBe('true');
+    direct.unmount();
+  });
+
+  it('isolates layouts by account and screen and ignores invalid preferences', async () => {
+    const key = 'scrcpygate-workspace:phone:operator';
+    localStorage.setItem(key, JSON.stringify({ mode: 'grid', zoom: 5000, automatic: true, width: -1 }));
+    localStorage.setItem('scrcpygate-workspace:desktop:operator', '{broken');
+    const desktop = mountWorkbench();
+    await flushPromises();
+    expect(desktop.find('.grid-tools').exists()).toBe(false);
+    desktop.unmount();
+    vi.stubGlobal('innerWidth', 390);
+    try {
+      const phone = mountWorkbench();
+      await flushPromises();
+      expect(phone.get<HTMLInputElement>('.zoom').element.value).toBe('40');
+      expect(phone.get('[data-grid="fit"]').attributes('aria-pressed')).toBe('true');
+      phone.unmount();
+      session.username = 'another';
+      const other = mountWorkbench();
+      await flushPromises();
+      expect(other.find('.grid-tools').exists()).toBe(false);
+      other.unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('keeps the mobile split drawer open across selections until done or opening one device', async () => {
