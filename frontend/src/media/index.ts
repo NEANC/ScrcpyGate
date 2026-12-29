@@ -45,10 +45,10 @@ let synchronizedTargets: () => Viewer[] = () => [];
 const syncReceivers = new WeakMap<Viewer, (packet: ArrayBuffer) => void>();
 const watches = new WeakMap<Viewer, ReturnType<typeof joinWatch>>();
 
-/** 试验只对可用的安全上下文开启，禁用站点存储时继续兼容播放。 */
+/** 安全页面默认尝试 WebCodecs，显式关闭或无法读取会话设置时使用兼容播放。 */
 function nativePlayback() {
   try {
-    return window.isSecureContext && typeof VideoDecoder !== 'undefined' && sessionStorage.getItem('sg.webcodecs') === '1';
+    return window.isSecureContext && typeof VideoDecoder === 'function' && sessionStorage.getItem('sg.webcodecs') !== '0';
   } catch {
     return false;
   }

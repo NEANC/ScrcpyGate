@@ -72,6 +72,14 @@ Unlinking ends all OIDC sessions for the account. An administrator password rese
 - **Quality & transfer** manages device and global settings. Device overrides take precedence over global settings, then environment variables, legacy YAML and built-in defaults. Choose **Inherit** to clear an override. The editor shows where each value comes from and whether it overrides its parent.
 - **[Notifications](notifications.md)** offers all 18 OnePush providers. Use the channel-specific fields and test with a designated recipient.
 
+## Mirror playback
+
+WebRTC takes over once it displays a frame. While connecting or falling back to WebSocket, a secure page automatically tries WebCodecs for a single H.264 raw-v2 stream. The browser chooses a decoder first. On failure, the player retries once with a software preference, then loads JMuxer and MSE on demand. Switching players leaves the shared video quality unchanged.
+
+Use HTTPS for public access. Local browsers can also use WebCodecs on `http://localhost` or `http://127.0.0.1`. Plain HTTP over a LAN, grid views and legacy streams use the compatibility player. The same applies if the browser lacks decoder support or blocks access to session storage.
+
+To troubleshoot playback, run `sessionStorage.setItem('sg.webcodecs', '0')` in the current tab's console, then stop and reopen the mirror. Run `sessionStorage.removeItem('sg.webcodecs')` and reopen the mirror to restore automatic selection. WebRTC remains available in both cases.
+
 ## Automatic bitrate feedback
 
 Auto is enabled by default. In **Video & transport → Adjust uplink budget**, set `SG_AUTO_UPLINK_MBPS` (0.5–1000 Mbps) globally or per device. Device overrides take precedence over global settings, environment, YAML and the 10 Mbps default, in that order. Reset removes the override. Changes apply on the next capture. Joining a running stream keeps its current settings.

@@ -296,10 +296,9 @@ def await_count(page, items, n):
 
 
 def check_webcodecs(page, url):
-    """Verify real pixels, input, RTC takeover and fallback without downloading the muxer."""
+    """Verify default WebCodecs pixels, input and RTC round trip without downloading the muxer."""
     requests = []
     page.on("request", lambda r: requests.append(r.url))
-    page.add_init_script("sessionStorage.setItem('sg.webcodecs','1')")
     video, control, messages = cast_setup(page, url)
     frame = h264()
     video[0].send(packet(frame, 1))
@@ -317,11 +316,12 @@ def check_webcodecs(page, url):
     webrtc(page, video, messages, frame)
     expect(canvas).to_be_visible()
     assert not any("jmuxer" in path.lower() for path in requests)
-    print("WebCodecs pixels, touch and fallback OK")
+    print("Automatic WebCodecs pixels, touch and fallback OK")
 
 
 def check_mirror(page, url):
-    """Test video, linked views and input on a two-device preview."""
+    """Exercise the compatibility override, linked views and input on a two-device preview."""
+    page.add_init_script("sessionStorage.setItem('sg.webcodecs','0')")
     page.set_viewport_size({"width": 1440, "height": 900})
     frame = h264()
     video, control, messages = cast_setup(page, url)
