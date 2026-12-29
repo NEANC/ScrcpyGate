@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canControlDevice, displayAngle, fitGrid, normalizeDevice, previewStatuses, selectVisibleDevices } from '../../src/mirror/model';
+import { canControlDevice, displayAngle, fitGrid, linkedRowHeight, pictureBox, normalizeDevice, previewStatuses, selectVisibleDevices } from '../../src/mirror/model';
 
 describe('mirror device model', () => {
   it('prioritizes failures, preserves per-instance detail and skips unbound configs', () => {
@@ -48,18 +48,15 @@ describe('mirror device model', () => {
   it('optimizes common picture height within the available rows and columns', () => {
     expect(fitGrid(374, 720, Array(6).fill(9 / 16))).toEqual({ widths: [158, 158], height: 189 });
     expect(fitGrid(1000, 780, Array(4).fill(16 / 9))).toEqual({ widths: [494, 494], height: 272.25 });
-    expect(fitGrid(420, 250, [1, 1], 0, 20, 60)).toEqual({ widths: [200, 200], height: 190 });
+    expect(fitGrid(420, 250, [1, 1], 20, 60)).toEqual({ widths: [200, 200], height: 190 });
   });
 
-  it('wraps at the exact manual breakpoint and fits the same devices to the available shape', () => {
+  it('fits the same devices to the available shape', () => {
     const pair = [16 / 9, 16 / 9];
-    expect(fitGrid(671, 847, pair, 330).widths).toEqual([330]);
-    expect(fitGrid(672, 847, pair, 330).widths).toEqual([330, 330]);
     expect(fitGrid(320, 220, pair)).toEqual({ widths: [154, 154], height: 81 });
     expect(fitGrid(616, 847, pair).widths).toHaveLength(1);
     expect(fitGrid(616, 847, pair).height).toBeCloseTo(340.875);
     const four = Array(4).fill(16 / 9);
-    expect(fitGrid(1691, 847, four, 522).widths).toEqual([522, 522, 522]);
     expect(fitGrid(1691, 847, four).widths).toHaveLength(2);
     expect(fitGrid(1691, 300, four).widths).toHaveLength(4);
     expect(fitGrid(330, 1200, four).widths).toHaveLength(1);
@@ -73,9 +70,18 @@ describe('mirror device model', () => {
     expect(fitGrid(0, 0, [])).toEqual({ widths: [0], height: 0 });
   });
 
-  it('keeps manual zoom widths unless the viewport is narrower', () => {
-    expect(fitGrid(1100, 640, Array(4).fill(16 / 9), 450)).toEqual({ widths: [450, 450], height: 0 });
-    expect(fitGrid(302, 450, [1, 2], 450)).toEqual({ widths: [302], height: 0 });
+  it('uses actual screen orientation, caps the width and reclaims hidden header space', () => {
+    expect(pictureBox(1100, 16 / 9, 25, 43, 10)).toEqual({ width: 330, height: 223 });
+    expect(pictureBox(1100, 9 / 16, 25, 43, 10)).toEqual({ width: 190, height: 363 });
+    expect(pictureBox(266, 16 / 9, 150, 43, 10)).toEqual({ width: 266, height: 187 });
+    expect(pictureBox(2000, 16 / 9, 150, 2, 2)).toEqual({ width: 1922, height: 1082 });
+  });
+
+  it('fits one column of four linked cards and scrolls any additional rows', () => {
+    expect(linkedRowHeight(844, 4, 12)).toBe(202);
+    expect(linkedRowHeight(844, 12, 12)).toBe(202);
+    expect(linkedRowHeight(844, 2, 12)).toBe(416);
+    expect(pictureBox(650, 16 / 9, 0, 43, 10, 202)).toEqual({ width: 292, height: 201 });
   });
 
   it('keeps device orientation and rotates only mismatched forced directions', () => {

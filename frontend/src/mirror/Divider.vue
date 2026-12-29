@@ -85,15 +85,15 @@ function move(event: PointerEvent) {
   background: var(--primary);
 }
 .divider.stacked {
-  margin: 0;
+  margin: -6px 0;
   width: auto;
   height: 20px;
   cursor: row-resize;
 }
 .divider.stacked::after {
-  inset: 8px auto auto 45%;
-  width: 10%;
-  height: 4px;
+  inset: 8px auto auto calc(50% - 15px);
+  width: 30px;
+  height: 3px;
   border-radius: 4px;
 }
 @media (max-width: 900px) {

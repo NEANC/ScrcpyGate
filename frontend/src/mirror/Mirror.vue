@@ -33,6 +33,8 @@ import ViewerTile from './ViewerTile.vue';
 import { layoutMemory, previewZoom } from './layoutMemory';
 import {
   fitGrid,
+  pictureBox,
+  linkedRowHeight,
   minTileWidth,
   tileHeader,
   tileSpacing,
@@ -139,53 +141,80 @@ const orientation = computed({
     rememberView();
   },
 });
-// Console slots stay fixed while a decoder starts, stops or switches protocols.
+// Idle viewers retain their last measured orientation.
 const portrait = computed(() => orientation.value === 'portrait');
 const aspects = computed(() => visibleTiles.value.map(d =>
-  (isSplit.value && ratios.value.get(d.id)) || (portrait.value ? 9 / 16 : 16 / 9),
+  ratios.value.get(d.id) || (portrait.value ? 9 / 16 : 16 / 9),
 ));
 const headerLabel = computed(() => prefs.value.hideHeaders
   ? t('显示设备栏', 'Show device headers') : t('隐藏设备栏', 'Hide device headers'));
 const inset = computed(() => prefs.value.hideHeaders ? 2 : 10);
-const manualWidth = computed(() => (portrait.value ? 720 : 1280) * zoom.value / 100 + inset.value);
+const paging = computed(() => isSplit.value && previews.value && narrow.value && stacked.value);
 const gap = computed(() => narrow.value ? 8 : 12);
 const headerHeight = computed(() => viewportWidth.value <= 720 || touch ? 36 : tileHeader);
 const chrome = computed(() => prefs.value.hideHeaders ? 2 : headerHeight.value + tileSpacing);
 const paneSize = ref({ width: window.innerWidth - side.value, height: window.innerHeight });
+const autoGrid = computed(() => isGrid.value && automatic.value);
 const grid = computed(() => fitGrid(
-  bounds.value.width, bounds.value.height, aspects.value, automatic.value ? 0 : manualWidth.value, gap.value, chrome.value, inset.value,
+  bounds.value.width, bounds.value.height, aspects.value, gap.value, chrome.value, inset.value,
 ));
+const boxes = computed(() => {
+  if (!previews.value || autoGrid.value || paging.value) return [];
+  const { width, height } = bounds.value;
+  const limit = isSplit.value && automatic.value ? linkedRowHeight(height, aspects.value.length, gap.value) : Infinity;
+  return aspects.value.map(ratio =>
+    pictureBox(width, ratio, automatic.value ? 0 : zoom.value, chrome.value, inset.value, limit));
+});
 const tileStyles = computed(() => {
   if (!previews.value) return;
+  const common = { '--tile-header': headerHeight.value + 'px' };
+  if (!autoGrid.value) {
+    if (!isSplit.value || boxes.value.length <= 4) return common;
+    const firstFour = boxes.value.slice(0, 4).reduce((sum, box) => sum + box.height, 3 * gap.value);
+    return { ...common, maxHeight: firstFour + 'px' };
+  }
   const { widths, height } = grid.value;
   const rows = aspects.value.map((ratio, i) => (widths[i % widths.length] - inset.value) / ratio);
   const tracks = [];
   for (let i = 0; i < rows.length; i += widths.length) {
     const picture = height || Math.max(...rows.slice(i, i + widths.length));
-    tracks.push(`${Math.floor(picture + chrome.value)}px`);
+    tracks.push(Math.floor(picture + chrome.value) + 'px');
   }
   return {
-    '--tile-header': headerHeight.value + 'px',
+    ...common,
     gridTemplateRows: tracks.join(' '),
-    gridTemplateColumns: widths.map(w => `${Math.floor(w)}px`).join(' '),
+    gridTemplateColumns: widths.map(w => Math.floor(w) + 'px').join(' '),
   };
 });
-// Keep room for one usable preview and the editor. Resizing never overwrites the user's other axis.
-const splitMin = computed(() => stacked.value ? 200 : minTileWidth + 2 * gap.value);
-const splitMax = computed(() => Math.max(splitMin.value, stacked.value
-  ? paneSize.value.height - 200 - 20
-  : paneSize.value.width - 320 - (narrow.value ? 12 : 28)));
+const cards = computed(() => visibleTiles.value.map((device, index) => {
+  const box = boxes.value[index];
+  const width = box?.width ?? (paging.value ? bounds.value.width : grid.value.widths[index % grid.value.widths.length]);
+  return { device, narrow: width < 200, style: box ? { width: box.width + 'px', height: box.height + 'px' } : undefined };
+}));
+
+// Cap the phone strip at one complete picture, leaving the rest of the height to ALAS.
+const splitMin = computed(() => stacked.value ? (paging.value ? 108 : 156) : minTileWidth + 2 * gap.value);
+const splitMax = computed(() => {
+  const { width, height } = paneSize.value;
+  if (!stacked.value) return Math.max(splitMin.value, width - 320 - (narrow.value ? 12 : 28));
+  let limit = height - 156 - 8;
+  if (paging.value) {
+    const ratio = Math.min(...(aspects.value.length ? aspects.value : [16 / 9]));
+    const box = pictureBox(width - 8, ratio, automatic.value ? 0 : zoom.value, chrome.value, inset.value);
+    limit = Math.min(limit, box.height + 8);
+  }
+  return Math.max(splitMin.value, limit);
+});
 const suggestedSplit = computed(() => {
   const { width, height } = paneSize.value;
-  if (stacked.value) return Math.round((height - 20) / 2);
+  if (stacked.value) return paging.value ? splitMax.value : Math.round((height - 8) / 2);
   if (!previews.value) return Math.round(width * 0.46);
   if (!aspects.value.length) return Math.round(width * 0.32);
   const padding = 2 * gap.value;
-  const limit = width - 20 - Math.min(520, width / 2);
-  const { widths } = fitGrid(limit - padding, height - padding, aspects.value, 0, gap.value, chrome.value, inset.value);
-  // Base the initial pane on the saved scale, independently of the auto-fit toggle.
-  const cards = widths.reduce((sum, w) => sum + Math.min(w, manualWidth.value), 0);
-  return Math.ceil(cards + padding + gap.value * (widths.length - 1));
+  const limit = linkedRowHeight(height - padding, aspects.value.length, gap.value);
+  const ratio = Math.max(...aspects.value);
+  const box = pictureBox(width / 2, ratio, zoom.value, chrome.value, inset.value, limit);
+  return box.width + padding;
 });
 const division = computed({
   get: () => {
@@ -729,19 +758,21 @@ onBeforeUnmount(() => {
     <section class="content flex min-w-0 grow flex-col">
       <div v-if="failure || configError" class="error m-3" role="alert">{{ failure || configError }}</div>
       <div ref="panes" class="panes" :class="{ stacked }">
-        <section v-show="mode !== 'alas'" ref="workspace" class="workspace" :class="{ split: isSplit, previews }">
+        <section v-show="mode !== 'alas'" ref="workspace" class="workspace" :class="{ split: isSplit, previews, paging }">
           <div
             v-if="visibleTiles.length"
             class="tiles"
+            :class="{ flow: previews && !autoGrid, column: isSplit && previews && !paging, carousel: paging }"
             :style="tileStyles"
           >
             <ViewerTile
-              v-for="(device, index) in visibleTiles"
+              v-for="{ device, style, narrow: tight } in cards"
               :key="device.id + ':' + (previews ? fps : 0)"
               :device="device"
               :grid="previews"
               :hide-header="prefs.hideHeaders"
-              :narrow="previews && grid.widths[index % grid.widths.length] < 200"
+              :style="style"
+              :narrow="tight"
               :fps="fps"
               :orientation="orientation"
               :watch-auto="watchAuto && features.auto_control !== false"
@@ -1044,9 +1075,29 @@ onBeforeUnmount(() => {
   flex-direction: column;
   overflow: auto;
 }
-.stacked .workspace.split,
-.stacked .edit-area {
-  min-height: 200px;
+.stacked .edit-area { min-height: 150px; }
+.tiles.flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  align-content: flex-start;
+}
+.tiles.flow > .tile { flex: none; max-width: 100%; }
+.tiles.column, .tiles.carousel {
+  flex-wrap: nowrap;
+  overscroll-behavior: contain;
+}
+.tiles.column { flex-direction: column; overflow-y: auto; scrollbar-width: thin; }
+.tiles.carousel {
+  overflow: auto hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.tiles.carousel > .tile {
+  width: 100%;
+  height: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
 }
 .previews .tiles { place-content: start; }
 .tiles {
@@ -1081,5 +1132,7 @@ onBeforeUnmount(() => {
   .workspace, .workspace.previews { padding: 8px; }
   .tiles { gap: 8px; }
   .edit-area { margin: 6px; }
+  .workspace.previews.paging { padding: 4px; overflow: hidden; }
+  .stacked .edit-area { margin: 2px 4px 4px; }
 }
 </style>

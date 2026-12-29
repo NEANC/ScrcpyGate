@@ -199,13 +199,13 @@ describe('mirror workbench', () => {
     const slider = page.get<HTMLInputElement>('.zoom');
     expect(fit.attributes('aria-pressed')).toBe('false');
     expect(slider.element.value).toBe('40');
-    expect(page.get<HTMLElement>('.tiles').element.style.gridTemplateColumns).toBe('522px');
+    expect(page.get<HTMLElement>('.tiles.flow .tile').element.style.width).toBe('522px');
     await slider.setValue('30');
     await fit.trigger('click');
     expect(fit.attributes('aria-pressed')).toBe('true');
     await fit.trigger('click');
     expect(slider.element.value).toBe('30');
-    expect(page.get<HTMLElement>('.tiles').element.style.gridTemplateColumns).toBe('394px 394px');
+    expect(page.get<HTMLElement>('.tiles.flow .tile').element.style.width).toBe('394px');
     await fit.trigger('click');
     await slider.setValue('50');
     expect(fit.attributes('aria-pressed')).toBe('false');

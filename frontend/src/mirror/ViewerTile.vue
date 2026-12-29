@@ -626,6 +626,8 @@ video {
   height: 100%;
   outline: none;
 }
+/* The input handler owns touch gestures only while the device is under control. */
+.compact:not(.owned) video { touch-action: auto !important; }
 .tile:not(.playing) video {
   opacity: 0;
 }

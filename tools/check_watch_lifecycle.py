@@ -433,7 +433,15 @@ def check_mirror(page, url):
                                arg=pressed == "true")
     expect(zoom).to_have_value("25")
     drag(divider, dx=56)
-    page.wait_for_function("() => document.querySelectorAll('.tile')[1].offsetTop === document.querySelector('.tile').offsetTop")
+    # Linked workspaces stay in a single column even when two cards could fit.
+    assert tiles.first.bounding_box()["x"] == tiles.last.bounding_box()["x"]
+    assert tiles.first.bounding_box()["y"] < tiles.last.bounding_box()["y"]
+    headers = page.locator('[data-grid="headers"]')
+    headers.click()
+    expect(tiles.locator('header')).to_have_count(0)
+    assert tiles.first.evaluate("el => el.offsetHeight === el.querySelector('.stage').offsetHeight + 2")
+    headers.click()
+    expect(tiles.locator('header')).to_have_count(2)
     zoom.evaluate("""el => { el.value = '40'; el.dispatchEvent(new Event('input', { bubbles: true })); }""")
     expect(field).to_have_value("pending")
     divider.press("End")
@@ -517,6 +525,11 @@ def check_mirror(page, url):
     page.set_viewport_size({"width": 390, "height": 844})
     page.reload()
     expect(page.locator(".workspace.split .tile")).to_have_count(2)
+    strip = page.locator(".tiles.carousel")
+    expect(strip).to_be_visible()
+    assert strip.evaluate("el => el.scrollWidth > el.clientWidth && el.scrollHeight <= el.clientHeight")
+    drag(strip, dx=-235)
+    page.wait_for_function("document.querySelector('.carousel').scrollLeft > 200")
     expect(page.locator(".tile.playing, .tile.synced, .tile.owned")).to_have_count(0)
     expect(page.locator('[data-grid="control"]')).to_have_attribute("aria-pressed", "false")
     print("Linked views and synchronized controls OK")
