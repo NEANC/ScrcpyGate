@@ -30,6 +30,7 @@ interface DeviceGrant {
   effective: boolean;
 }
 interface Binding {
+  device_only?: boolean;
   username: string;
   config_name: string;
   device_id: string;
@@ -108,6 +109,9 @@ const visibleUsers = computed(() => matches.value.filter(({user, status, screens
 const selected = computed(() => users.value.find((user) => user.username === selectedUser.value));
 const selectedGrants = computed(() => permissionDraft.value?.grants ?? []);
 const selectedBindings = computed(() => permissionDraft.value?.bindings ?? []);
+const boundDevices = computed(() => new Map(
+  bindings.value.filter(row => row.device_only).map(row => [row.config_name.toLowerCase(), row.device_id]),
+));
 const configNames = computed(() => [
   ...new Set([...configCatalog.value, ...bindings.value.map((binding) => binding.config_name)]),
 ]);
@@ -314,7 +318,7 @@ function toggleBinding(name: string, enabled: boolean) {
     permissionDraft.value.bindings.push({
       username: selectedUser.value,
       config_name: name,
-      device_id: '',
+      device_id: boundDevices.value.get(name.toLowerCase()) ?? '',
       can_run: true,
       can_edit: true,
       is_default: selectedBindings.value.length === 0,
@@ -541,7 +545,8 @@ onMounted(load);
           <span v-if="selectedBindings.some((binding) => binding.config_name === name)" class="binding-options">
             <label>
               {{ t('绑定设备', 'Device') }}
-              <select v-model="selectedBindings.find((binding) => binding.config_name === name)!.device_id">
+              <select v-model="selectedBindings.find((binding) => binding.config_name === name)!.device_id"
+                :disabled="boundDevices.has(name.toLowerCase())">
                 <option value="">—</option>
                 <option v-for="device in devices" :key="device.device_id" :value="device.device_id">
                   {{ device.name }}

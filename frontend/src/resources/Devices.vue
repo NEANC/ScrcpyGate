@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { Activity, CircleHelp, ExternalLink, Pencil, Plus, RefreshCw, Shield, Smartphone, Trash2 } from '@lucide/vue';
+import { Activity, CircleHelp, ExternalLink, Link2, Pencil, Plus, RefreshCw, Shield, Smartphone, Trash2 } from '@lucide/vue';
 import { deviceStatus } from '../mirror/model';
 import { request } from '../api';
 import { dateTime, errorText, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
+import { saveBinding, removeBinding, bindingConflict, type Binding } from './grants';
 
 interface Device {
   id: string;
@@ -66,19 +67,26 @@ const matches = computed(() => {
 const selected = ref('');
 const editor = ref(false);
 const access = ref(false);
+const loadingAccess = ref(false);
 const deleting = ref(false);
 const stoppingSession = ref(false);
 const saving = ref(false);
 const form = ref({ id: '', name: '', address: '', enabled: true });
 const users = ref<User[]>([]);
 const grants = ref<Grant[]>([]);
-const accessDraft = ref<Grant[]>([]);
-const alasBindings = ref<
-  Array<{ username: string; config_name: string; device_id: string; can_run: boolean; can_edit: boolean }>
->([]);
+const accessDraft = ref<Grant>();
+const assignments = ref<Binding[]>([]);
+const configs = ref<string[]>([]);
+const binding = ref({ config_name: '', can_run: true, can_edit: true, grant_view: false });
 const accessUser = ref('');
 const device = computed(() => devices.value.find((item) => item.id === selected.value));
-const userGrants = computed(() => accessDraft.value);
+const alasBindings = computed(() => assignments.value.filter(row =>
+  row.device_id === device.value?.id || (!!device.value?.public_id && row.device_id === device.value.public_id),
+));
+const draft = computed(() => ({
+  ...binding.value, username: accessUser.value, device_id: device.value?.public_id || device.value?.id || '',
+}));
+const conflict = computed(() => bindingConflict(assignments.value, draft.value, true));
 
 // Load the current administrator inventory and retain selection only while its device exists.
 async function load() {
@@ -177,85 +185,85 @@ async function setEnabled(enabled: boolean) {
   }
 }
 
-// Load permission rows and ALAS assignments before opening the access editor.
-async function openAccess() {
-  if (!device.value) return;
+let accessRead = 0;
+async function openAccess(username: string | null = accessUser.value) {
+  const target = device.value;
+  if (!target) return;
+  const read = ++accessRead;
+  error.value = '';
   access.value = true;
+  loadingAccess.value = true;
+  accessDraft.value = undefined;
+  users.value = [];
+  assignments.value = [];
+  configs.value = [];
   try {
-    const catalog = await request<{ users: User[]; permissions: Grant[] }>('/api/admin/permissions');
-    const alasResult = await request<{
-      assignments: Array<{
-        username: string;
-        config_name: string;
-        device_id: string;
-        can_run: boolean;
-        can_edit: boolean;
-        is_default: boolean;
-      }>;
-    }>('/api/admin/alas/permissions').then(
-      (result) => ({ assignments: result.assignments ?? [] }),
-      () => ({ assignments: [] }),
-    );
-    users.value = catalog.users.filter((item) => item.role !== 'admin');
-    grants.value = catalog.permissions.filter(
-      (item) => item.device_id === device.value?.id || item.public_device_id === device.value?.id,
-    );
-    alasBindings.value = alasResult.assignments.filter(
-      (item) => item.device_id === device.value?.id || item.device_id === device.value?.public_id,
-    );
-    selectAccessUser(
-      users.value.some((item) => item.username === accessUser.value)
-        ? accessUser.value
-        : (users.value[0]?.username ?? ''),
-    );
+    const [catalog, bindings, names] = await Promise.all([
+      request<{ users: User[]; permissions: Grant[] }>('/api/admin/permissions').catch(() => null),
+      request<{ assignments: Binding[] }>('/api/admin/alas/permissions').catch(() => null),
+      request<{ remote_configs: string[] }>('/api/admin/alas/configs').catch(() => null),
+    ]);
+    if (read !== accessRead || !access.value || device.value !== target) return;
+    users.value = (catalog?.users ?? []).filter(item => item.role !== 'admin');
+    grants.value = (catalog?.permissions ?? []).filter(item => item.device_id === target.id || (!!target.public_id && item.public_device_id === target.public_id));
+    assignments.value = bindings?.assignments ?? [];
+    if (bindings && names) configs.value = names.remote_configs ?? [];
+    if (!bindings || !names) error.value = t('无法加载 ALAS 关联或配置目录。', 'Could not load ALAS bindings or configs.');
+    else if (!catalog) error.value = t('无法加载用户权限，仍可单独绑定设备。', 'User access is unavailable. You can still link a device.');
+    const user = users.value.find(item => item.username === username) ?? users.value[0];
+    selectAccessUser(username === '' ? '' : user?.username ?? '');
   } catch (reason) {
-    error.value = errorText(reason);
+    if (read === accessRead && access.value) error.value = errorText(reason);
+  } finally {
+    if (read === accessRead) loadingAccess.value = false;
   }
 }
 
-// Start a fresh, isolated edit draft for the selected account.
 function selectAccessUser(username: string) {
   accessUser.value = username;
-  accessDraft.value = grants.value.filter((item) => item.username === username).map((item) => ({ ...item }));
+  binding.value = { config_name: '', can_run: true, can_edit: true, grant_view: false };
+  const row = grants.value.find(item => item.username === username);
+  accessDraft.value = row ? { ...row } : username && device.value ? {
+    username, device_id: device.value.id, public_device_id: device.value.id,
+    assigned: false, can_view: false, can_control: false,
+  } : undefined;
 }
 
-// Create a local grant row when view access is first enabled for a user.
-function setView(deviceId: string, event: Event) {
-  const canView = (event.target as HTMLInputElement).checked;
-  const row = accessDraft.value.find((item) => item.device_id === deviceId || item.public_device_id === deviceId);
-  if (row) {
-    row.can_view = canView;
-    if (!canView) row.can_control = false;
-    return;
-  }
-  const target = devices.value.find((item) => item.id === deviceId);
-  if (canView && target)
-    accessDraft.value.push({
-      username: accessUser.value,
-      device_id: deviceId,
-      public_device_id: deviceId,
-      assigned: true,
-      can_view: true,
-      can_control: false,
-    });
-}
-
-// Remove one ALAS config binding from the current device.
-async function unbindAlas(item: { username: string; config_name: string }) {
+async function bindAlas() {
+  if (!draft.value.device_id || !draft.value.config_name || conflict.value || saving.value) return;
+  saving.value = true;
+  error.value = '';
   try {
-    await request('/api/admin/alas/permissions', {
-      method: 'PUT',
-      body: { username: item.username, config_name: item.config_name, enabled: false },
-    });
+    const result = await saveBinding(draft.value);
+    if (!result) return;
+    toast(t('配置关联已保存', 'Config binding saved'), 'success');
+    await openAccess();
+  } catch (reason) {
+    error.value = errorText(reason);
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function unbindAlas(item: Binding) {
+  if (saving.value) return;
+  saving.value = true;
+  try {
+    const result = await removeBinding(item);
+    if (!result) return;
     await openAccess();
     toast(t('ALAS 关联已解除', 'ALAS binding removed'), 'success');
   } catch (reason) {
     error.value = errorText(reason);
+  } finally {
+    saving.value = false;
   }
 }
 
 // Save the device view and control grant selected for one user.
 async function saveAccess(grant: Grant) {
+  if (saving.value) return;
+  saving.value = true;
   try {
     await request('/api/admin/permissions', {
       method: 'PUT',
@@ -270,6 +278,8 @@ async function saveAccess(grant: Grant) {
     toast(t('设备授权已保存', 'Device access saved'), 'success');
   } catch (reason) {
     error.value = errorText(reason);
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -407,7 +417,11 @@ onMounted(() => {
             <Activity />
             {{ t('测试连接', 'Test connection') }}
           </button>
-          <button class="btn" type="button" @click="openAccess">
+          <button class="btn" type="button" @click="openAccess('')">
+            <Link2 />
+            {{ t('关联 ALAS', 'Link ALAS') }}
+          </button>
+          <button class="btn" type="button" @click="openAccess(accessUser || null)">
             <Shield />
             {{ t('访问授权', 'Access') }}
           </button>
@@ -494,71 +508,61 @@ onMounted(() => {
     </Dialog>
     <Dialog
       v-if="access"
-      :title="`${t('设备访问授权', 'Device access')} · ${device?.name ?? ''}`"
+      :locked="saving"
+      :title="`${t('ALAS 关联与设备授权', 'ALAS bindings and device access')} · ${device?.name ?? ''}`"
       wide
       @close="access = false"
     >
       <p v-if="error" role="alert" class="error mb-2">{{ error }}</p>
       <label class="access-user">
-        {{ t('用户', 'User') }}
-        <select :value="accessUser" @change="selectAccessUser(($event.target as HTMLSelectElement).value)">
+        {{ t('用户（可选）', 'User (optional)') }}
+        <select :value="accessUser" :disabled="saving || loadingAccess" @change="selectAccessUser(($event.target as HTMLSelectElement).value)">
+          <option value="">{{ t('仅关联设备，不分配用户', 'Device only, no user grant') }}</option>
           <option v-for="user in users" :key="user.username" :value="user.username">
             {{ user.username }}
           </option>
         </select>
       </label>
-      <div v-for="item in devices.filter((item) => item.id === device?.id)" :key="item.id" class="grant-row">
-        <strong>{{ item.name }}</strong>
-        <label>
-          <input
-            :checked="
-              userGrants.find((grant) => grant.device_id === item.id || grant.public_device_id === item.id)?.can_view ??
-              false
-            "
-            type="checkbox"
-            @change="setView(item.id, $event)"
-          />
-          {{ t('观看', 'View') }}
-        </label>
-        <label v-if="userGrants.find((grant) => grant.device_id === item.id || grant.public_device_id === item.id)">
-          <input
-            v-model="
-              userGrants.find((grant) => grant.device_id === item.id || grant.public_device_id === item.id)!.can_control
-            "
-            type="checkbox"
-            :disabled="
-              !userGrants.find((grant) => grant.device_id === item.id || grant.public_device_id === item.id)?.can_view
-            "
-          />
-          {{ t('控制', 'Control') }}
-        </label>
-        <button
-          v-if="userGrants.find((grant) => grant.device_id === item.id || grant.public_device_id === item.id)"
-          class="btn"
-          type="button"
-          @click="
-            saveAccess(userGrants.find((grant) => grant.device_id === item.id || grant.public_device_id === item.id)!)
-          "
-        >
-          {{ t('保存', 'Save') }}
-        </button>
+      <div v-if="accessDraft" class="grant-row">
+        <strong>{{ device?.name }}</strong>
+        <label><input v-model="accessDraft.can_view" type="checkbox" @change="accessDraft.can_control = false" /> {{ t('观看', 'View') }}</label>
+        <label><input v-model="accessDraft.can_control" type="checkbox" :disabled="!accessDraft.can_view" /> {{ t('控制', 'Control') }}</label>
+        <button class="btn" :disabled="saving" @click="saveAccess(accessDraft)">{{ t('保存', 'Save') }}</button>
       </div>
       <h3>{{ t('ALAS 关联', 'ALAS bindings') }}</h3>
-      <div v-for="item in alasBindings" :key="item.username + item.config_name" class="grant-row">
-        <strong>{{ item.username }} · {{ item.config_name }}</strong>
-        <span>{{ item.can_run ? t('可运行', 'Can run') : t('只读', 'Read only') }}</span>
-        <button class="btn danger" type="button" @click="unbindAlas(item)">
-          {{ t('解除关联', 'Unbind') }}
+      <p v-if="loadingAccess" class="muted" role="status">{{ t('正在加载配置…', 'Loading configs…') }}</p>
+      <p v-else-if="!configs.length && !error" class="muted">{{ t('暂无可用配置，请检查 ALAS 连接和配置目录。', 'No configs available. Check the ALAS connection and catalog.') }}</p>
+      <div v-else-if="configs.length" class="grant-row">
+        <select v-model="binding.config_name" :disabled="saving" :aria-label="t('ALAS 配置', 'ALAS config')">
+          <option value="">{{ t('请选择配置', 'Select a config') }}</option>
+          <option v-for="name in configs" :key="name" :value="name"
+            :disabled="alasBindings.some(row => row.config_name.toLowerCase() === name.toLowerCase() && row.username === accessUser)">
+            {{ name }}
+          </option>
+        </select>
+        <template v-if="accessUser">
+          <label><input v-model="binding.can_run" type="checkbox" /> {{ t('可运行', 'Run') }}</label>
+          <label><input v-model="binding.can_edit" type="checkbox" /> {{ t('可编辑', 'Edit') }}</label>
+          <label><input v-model="binding.grant_view" type="checkbox" /> {{ t('授予观看', 'Grant view') }}</label>
+        </template>
+        <button class="btn" :disabled="saving || !binding.config_name || !!conflict" @click="bindAlas">
+          {{ accessUser ? t('分配给用户', 'Assign to user') : t('绑定设备', 'Link device') }}
+        </button>
+      </div>
+      <p v-if="conflict" class="error">{{ t('该配置已关联其他设备，请先解除冲突的关联。', 'This config is linked to another device. Remove conflicting bindings first.') }}</p>
+      <div v-for="item in alasBindings" :key="item.username + ':' + item.config_name" class="grant-row">
+        <strong>{{ item.device_only ? t('设备关联', 'Device binding') : item.username }} · {{ item.config_name }}</strong>
+        <span v-if="!item.device_only">{{ item.can_run ? t('可运行', 'Can run') : t('只读', 'Read only') }}</span>
+        <button class="btn danger" type="button" :disabled="saving" @click="unbindAlas(item)">
+          {{ item.device_only ? t('解除设备关联', 'Unlink device') : t('解除关联', 'Unbind') }}
         </button>
       </div>
       <p class="muted">
         <CircleHelp />
-        {{
-          t('ALAS 配置绑定会管理所需的设备观看权限。', 'ALAS config bindings manage their required device view access.')
-        }}
+        {{ t('单独绑定设备不会授予用户权限。之后可选择用户并分配同一配置。', 'Linking a device alone grants no user access. Select a user later to assign the same config.') }}
       </p>
       <template #footer>
-        <button class="btn" type="button" @click="access = false">{{ t('关闭', 'Close') }}</button>
+        <button class="btn" type="button" :disabled="saving" @click="access = false">{{ t('关闭', 'Close') }}</button>
       </template>
     </Dialog>
   </section>

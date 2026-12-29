@@ -252,10 +252,88 @@ describe('Alas', () => {
     wrapper.unmount();
   });
 
+  it('links a config without granting access, then assigns a user on the linked device only', async () => {
+    const link = { username: '', device_only: true, config_name: 'farm', device_id: 'phone' };
+    const assignments: unknown[] = [];
+    request.mockImplementation(async (path: string, options?: { body?: typeof link }) => {
+      if (path === '/api/admin/alas/permissions') {
+        assignments.push(options?.body?.device_only ? link : options?.body);
+        return { ok: true };
+      }
+      return {
+        ...overview, assignments: [...assignments],
+        users: [{ ...overview.users[0], device_ids: null }],
+        devices: [...overview.devices, { device_id: 'other', name: 'Other' }],
+      };
+    });
+    const wrapper = mount(Alas);
+    await flushPromises();
+    await wrapper.findAll('.tabs button')[1].trigger('click');
+    const open = wrapper.findAll('.config-actions button').find(button => button.text().includes('绑定设备'))!;
+    await open.trigger('click');
+    expect(wrapper.find('dialog input[type=checkbox]').exists()).toBe(false);
+    expect(wrapper.get('dialog button.primary').attributes('disabled')).toBeDefined();
+    await wrapper.findAll('dialog select')[1].setValue('phone');
+    await wrapper.get('dialog button.primary').trigger('click');
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith('/api/admin/alas/permissions', expect.objectContaining({
+      method: 'PUT', body: { device_only: true, config_name: 'farm', device_id: 'phone', enabled: true, confirm_move: false },
+    }));
+    expect(wrapper.get('.detail-head').text()).toContain('未关联用户 · Phone');
+    await open.trigger('click');
+    const [user, device] = wrapper.findAll('dialog select');
+    expect((device.element as HTMLSelectElement).value).toBe('phone');
+    await user.setValue('operator');
+    expect(wrapper.get('dialog button.primary').attributes('disabled')).toBeDefined();
+    await device.setValue('other');
+    expect(wrapper.get('dialog .error').text()).toContain('同一台设备');
+    await device.setValue('phone');
+    await wrapper.findAll('dialog input[type=checkbox]')[3].setValue(true);
+    await wrapper.get('dialog button.primary').trigger('click');
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith('/api/admin/alas/permissions', expect.objectContaining({
+      method: 'PUT', body: { username: 'operator', config_name: 'farm', device_id: 'phone',
+        can_run: true, can_edit: true, grant_view: true, is_default: false, confirm_move: false },
+    }));
+    expect(wrapper.get('.detail-head').text()).toContain('operator · Phone');
+    expect(wrapper.get('.config-actions').text()).toContain('解除设备关联');
+    expect(wrapper.get('.status-strip').text()).toContain('0 个归属冲突');
+    wrapper.unmount();
+  });
+
+  it('keeps device-only assignments out of the user list and cancels an unconfirmed move', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    request.mockImplementation(async (path: string) => {
+      if (path === '/api/admin/alas/permissions')
+        throw new ApiError(409, 'HTTP_ERROR', { detail: { code: 'alas_binding_move_confirm' } });
+      return {
+        ...overview, users: [],
+        assignments: [{ username: '', device_only: true, config_name: 'farm', device_id: 'phone' }],
+        devices: [...overview.devices, { device_id: 'other', name: 'Other' }],
+      };
+    });
+    const wrapper = mount(Alas);
+    await flushPromises();
+    expect(wrapper.find('.binding-card').exists()).toBe(false);
+    await wrapper.findAll('.tabs button')[1].trigger('click');
+    await wrapper.findAll('.config-actions button').find(button => button.text().includes('绑定设备'))!.trigger('click');
+    await wrapper.findAll('dialog select')[1].setValue('other');
+    await wrapper.get('dialog button.primary').trigger('click');
+    await flushPromises();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(request.mock.calls.filter(([path]) => path === '/api/admin/alas/permissions')).toHaveLength(1);
+    expect(wrapper.find('dialog').exists()).toBe(true);
+    confirm.mockRestore();
+    wrapper.unmount();
+  });
+
   it('retries a binding move only after the conflict dialog is confirmed', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     request.mockImplementation((path: string, options?: { method?: string }) => {
-      if (path === '/api/admin/alas' && !options?.method) return Promise.resolve(overview);
+      if (path === '/api/admin/alas' && !options?.method) return Promise.resolve({
+        ...overview, users: [{ ...overview.users[0], device_ids: ['phone', 'other'] }],
+        devices: [...overview.devices, { device_id: 'other', name: 'Other' }],
+      });
       if (path === '/api/admin/alas/permissions') {
         const body = (options as unknown as { body: Record<string, unknown> }).body;
         if (!body.confirm_move)
@@ -267,10 +345,11 @@ describe('Alas', () => {
     await flushPromises();
     await wrapper
       .findAll('button')
-      .find((button) => button.text().includes('新增关联'))!
+      .find((button) => button.text().includes('编辑关联'))!
       .trigger('click');
     await flushPromises();
     const bindingDialog = wrapper.findAll('dialog').find((dialog) => dialog.text().includes('配置关联'))!;
+    await bindingDialog.findAll('select')[1].setValue('other');
     await bindingDialog.get('button.primary').trigger('click');
     await flushPromises();
     const writes = request.mock.calls.filter(([path]) => path === '/api/admin/alas/permissions');

@@ -12,7 +12,8 @@ import {
   Settings,
   ShieldCheck,
 } from '@lucide/vue';
-import { ApiError, request } from '../api';
+import { request } from '../api';
+import { bindingConflict, configDevice, removeBinding as unlink, saveBinding as writeBinding, type Binding } from './grants';
 import { dateTime, errorText, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
 import AlasEditor from './AlasEditor.vue';
@@ -22,21 +23,12 @@ interface User {
   role: string;
   is_active?: boolean;
   expires_at?: number | null;
+  device_ids?: string[] | null;
 }
 interface Device {
   device_id: string;
   name: string;
   enabled?: boolean;
-}
-interface Binding {
-  username: string;
-  config_name: string;
-  device_id: string;
-  device_name?: string;
-  can_run: boolean;
-  can_edit: boolean;
-  is_default: boolean;
-  updated_at?: number;
 }
 interface ConfigState {
   config: string;
@@ -78,6 +70,7 @@ const selectedUser = ref('');
 const selectedConfig = ref('');
 const connectionOpen = ref(false);
 const bindingOpen = ref(false);
+const editingBinding = ref(false);
 const menuOpen = ref(false);
 const menuReady = ref(false);
 const editorOpen = ref(false);
@@ -100,16 +93,18 @@ const hideTasks = ref<string[]>([]);
 const hideWebUI = ref<string[]>([]);
 const menuConfig = ref('');
 const configNames = computed(() => [
-  ...new Set([...(overview.value?.status.remote_configs ?? []), ...(overview.value?.bound_configs ?? [])]),
+  ...new Set([...(overview.value?.status.remote_configs ?? []), ...(overview.value?.bound_configs ?? []), ...(overview.value?.assignments.map(row => row.config_name) ?? [])]),
 ]);
 const ownership = computed(() => {
   const byUser = new Map<string, Binding[]>();
   const devices = new Map<string, string>();
   const conflicts = new Set<string>();
   for (const row of overview.value?.assignments ?? []) {
-    const rows = byUser.get(row.username) ?? [];
-    rows.push(row);
-    byUser.set(row.username, rows);
+    if (row.username) {
+      const rows = byUser.get(row.username) ?? [];
+      rows.push(row);
+      byUser.set(row.username, rows);
+    }
     if (!row.device_id) continue;
     const previous = devices.get(row.config_name);
     if (previous && previous !== row.device_id) conflicts.add(row.config_name);
@@ -141,9 +136,24 @@ const automaticConfigs = computed(() => {
   const bound = new Set(selectedBindings.value.map((row) => row.config_name));
   return configNames.value.filter((name) => !bound.has(name));
 });
-const currentBinding = computed(() =>
-  overview.value?.assignments.find((row) => row.config_name === selectedConfig.value),
-);
+const configBindings = computed(() => (overview.value?.assignments ?? []).filter(row =>
+  row.username && row.config_name.toLowerCase() === selectedConfig.value.toLowerCase(),
+));
+const currentBinding = computed(() => configDevice(overview.value?.assignments ?? [], selectedConfig.value));
+const boundDevice = computed(() => configDevice(overview.value?.assignments ?? [], binding.value.config_name));
+const needsView = computed(() => {
+  const user = overview.value?.users.find(item => item.username === binding.value.username);
+  return user?.role === 'user' && binding.value.device_id && !user.device_ids?.includes(binding.value.device_id);
+});
+const conflict = computed(() => bindingConflict(
+  overview.value?.assignments ?? [], binding.value, editingBinding.value || !binding.value.username,
+));
+const canSaveBinding = computed(() => {
+  const { username, config_name, device_id, grant_view } = binding.value;
+  if (busy.value || conflict.value || !config_name || (needsView.value && !grant_view)) return false;
+  if (!username) return !!device_id && !(boundDevice.value?.device_only && boundDevice.value.device_id === device_id);
+  return !!device_id || !boundDevice.value?.device_only;
+});
 const states = computed(() => new Map(overview.value?.status.config_statuses?.map((state) => [state.config, state])));
 const configState = computed(() => states.value.get(selectedConfig.value));
 
@@ -267,12 +277,14 @@ async function setGuard(enabled: boolean) {
   }
 }
 
-// Start a new binding form from the chosen user and config row.
+// The catalog starts in device-only mode, even when a user was selected in the other tab.
 function openBinding(item?: Binding) {
+  error.value = '';
+  editingBinding.value = !!item;
   binding.value = item
     ? { ...item, grant_view: false }
     : {
-        username: selectedUser.value,
+        username: tab.value === 'users' ? selectedUser.value : '',
         config_name: selectedConfig.value,
         device_id: '',
         can_run: true,
@@ -280,68 +292,44 @@ function openBinding(item?: Binding) {
         is_default: false,
         grant_view: false,
       };
+  if (!item) selectBoundDevice();
   bindingOpen.value = true;
 }
 
-// Save a grant and repeat only an explicitly confirmed binding move.
-async function saveBinding(confirmMove = false) {
+function selectBoundDevice() {
+  binding.value.device_id = boundDevice.value?.device_id ?? '';
+  binding.value.grant_view = false;
+}
+
+async function saveBinding() {
+  if (!canSaveBinding.value) return;
   busy.value = true;
+  error.value = '';
   try {
-    await request('/api/admin/alas/permissions', {
-      method: 'PUT',
-      body: {
-        username: binding.value.username,
-        config_name: binding.value.config_name,
-        device_id: binding.value.device_id || null,
-        can_run: binding.value.can_run,
-        can_edit: binding.value.can_edit,
-        is_default: binding.value.is_default,
-        grant_view: binding.value.grant_view,
-        confirm_move: confirmMove,
-      },
-    });
+    const result = await writeBinding({ ...binding.value, grant_view: !!needsView.value && binding.value.grant_view });
+    if (!result) return;
     bindingOpen.value = false;
     await load();
     toast(t('配置关联已保存', 'Config binding saved'), 'success');
   } catch (reason) {
-    const detail =
-      reason instanceof ApiError
-        ? (reason.payload.detail as { code?: string; message?: string; device_id?: string } | undefined)
-        : undefined;
-    if (
-      !confirmMove &&
-      reason instanceof ApiError &&
-      reason.status === 409 &&
-      detail?.code === 'alas_binding_move_confirm'
-    ) {
-      if (
-        window.confirm(
-          t(
-            `「${binding.value.config_name}」已绑定其他设备，确认移动关联？`,
-            'This config is bound to another device. Move the binding?',
-          ),
-        )
-      )
-        return await saveBinding(true);
-    }
     error.value = errorText(reason);
   } finally {
     busy.value = false;
   }
 }
 
-// Remove one user's binding through the same permission endpoint.
 async function removeBinding(item: Binding) {
-  if (!window.confirm(t(`确定解除「${item.config_name}」与 ${item.username} 的关联？`, 'Remove this config binding?')))
-    return;
+  if (busy.value) return;
+  busy.value = true;
   try {
-    await request('/api/admin/alas/permissions', {
-      method: 'PUT',
-      body: { username: item.username, config_name: item.config_name, enabled: false },
-    });
+    const result = await unlink(item);
+    if (!result) return;
+    toast(t('关联已解除', 'Binding removed'), 'success');
     await load();
   } catch (reason) {
     error.value = errorText(reason);
+  } finally {
+    busy.value = false;
   }
 }
 
@@ -586,7 +574,7 @@ onBeforeUnmount(() => {
             <h2>{{ t('用户', 'Users') }}</h2>
             <p>
               {{ users.length }} {{ t('个账户', 'accounts') }} ·
-              {{ overview?.assignments.length ?? 0 }} {{ t('个关联', 'bindings') }}
+              {{ overview?.assignments.filter(row => row.username).length ?? 0 }} {{ t('个关联', 'bindings') }}
             </p>
           </div>
         </header>
@@ -765,7 +753,7 @@ onBeforeUnmount(() => {
           <div>
             <h2>{{ selectedConfig || t('请选择配置', 'Select a config') }}</h2>
             <p>
-              {{ currentBinding?.username || t('未关联用户', 'No user binding') }} ·
+              {{ configBindings.map(row => row.username).join(', ') || t('未关联用户', 'No user binding') }} ·
               {{
                 currentBinding?.device_name ||
                 overview?.devices.find((device) => device.device_id === currentBinding?.device_id)?.name ||
@@ -789,16 +777,16 @@ onBeforeUnmount(() => {
           </div>
           <div>
             <span>{{ t('默认配置', 'Default config') }}</span>
-            <strong>{{ currentBinding?.is_default ? t('是', 'Yes') : t('否', 'No') }}</strong>
+            <strong>{{ configBindings.filter(row => row.is_default).map(row => row.username).join(', ') || '—' }}</strong>
           </div>
           <div>
             <span>{{ t('编辑权限', 'Edit access') }}</span>
-            <strong>{{ currentBinding?.can_edit ? t('已授权', 'Granted') : t('未授权', 'Not granted') }}</strong>
+            <strong>{{ configBindings.filter(row => row.can_edit).map(row => row.username).join(', ') || t('未授权', 'Not granted') }}</strong>
           </div>
           <div>
             <span>{{ t('运行权限', 'Run access') }}</span>
             <strong>
-              {{ currentBinding?.can_run ? t('已授权', 'Granted') : t('未授权', 'Not granted') }}
+              {{ configBindings.filter(row => row.can_run).map(row => row.username).join(', ') || t('未授权', 'Not granted') }}
             </strong>
           </div>
           <div>
@@ -826,9 +814,12 @@ onBeforeUnmount(() => {
               configState?.guard_enabled ? t('关闭异常恢复', 'Disable recovery') : t('开启异常恢复', 'Enable recovery')
             }}
           </button>
-          <button v-if="!currentBinding" class="btn" type="button" @click="openBinding()">
+          <button class="btn" type="button" :disabled="busy || !selectedConfig" @click="openBinding()">
             <Link2 />
-            {{ t('分配配置', 'Assign config') }}
+            {{ t('绑定设备或分配用户', 'Link device or assign user') }}
+          </button>
+          <button v-if="currentBinding?.device_only" class="btn danger" type="button" :disabled="busy" @click="removeBinding(currentBinding)">
+            {{ t('解除设备关联', 'Unlink device') }}
           </button>
           <button
             class="btn"
@@ -904,14 +895,15 @@ onBeforeUnmount(() => {
         <button v-if="connection" class="btn primary" :disabled="busy" @click="saveConnection">{{ t('保存', 'Save') }}</button>
       </template>
     </Dialog>
-    <Dialog v-if="bindingOpen" :title="t('配置关联', 'Config binding')" @close="bindingOpen = false">
+    <Dialog v-if="bindingOpen" :locked="busy" :title="t('配置关联', 'Config binding')" @close="bindingOpen = false">
       <p v-if="error" role="alert" class="error mb-2">{{ error }}</p>
-      <div class="stack resource-fields">
+      <fieldset class="stack resource-fields" :disabled="busy">
         <label>
-          {{ t('用户', 'User') }}
-          <select v-model="binding.username">
+          {{ editingBinding ? t('用户', 'User') : t('用户（可选）', 'User (optional)') }}
+          <select v-model="binding.username" :disabled="editingBinding" @change="binding.grant_view = false">
+            <option v-if="!editingBinding" value="">{{ t('仅关联设备，不分配用户', 'Device only, no user grant') }}</option>
             <option
-              v-for="user in overview?.users.filter((item) => item.role !== 'admin') ?? []"
+              v-for="user in overview?.users.filter((item) => item.role !== 'admin' || editingBinding) ?? []"
               :key="user.username"
               :value="user.username"
             >
@@ -921,8 +913,9 @@ onBeforeUnmount(() => {
         </label>
         <label>
           {{ t('设备', 'Device') }}
-          <select v-model="binding.device_id">
-            <option value="">{{ t('不绑定设备', 'No device') }}</option>
+          <select v-model="binding.device_id" @change="binding.grant_view = false">
+            <option v-if="binding.username && !boundDevice?.device_only" value="">{{ t('不绑定设备', 'No device') }}</option>
+            <option v-else disabled value="">{{ t('请选择设备', 'Select a device') }}</option>
             <option v-for="device in overview?.devices ?? []" :key="device.device_id" :value="device.device_id">
               {{ device.name }}
             </option>
@@ -930,32 +923,40 @@ onBeforeUnmount(() => {
         </label>
         <label>
           {{ t('ALAS 配置', 'ALAS config') }}
-          <select v-model="binding.config_name">
+          <select v-model="binding.config_name" :disabled="editingBinding" @change="selectBoundDevice">
             <option v-for="name in configNames" :key="name" :value="name">{{ name }}</option>
           </select>
         </label>
-        <label class="check">
-          <input v-model="binding.can_run" type="checkbox" />
-          {{ t('允许运行', 'Allow run') }}
-        </label>
-        <label class="check">
-          <input v-model="binding.can_edit" type="checkbox" />
-          {{ t('允许编辑', 'Allow edit') }}
-        </label>
-        <label class="check">
-          <input v-model="binding.is_default" type="checkbox" />
-          {{ t('设为默认配置', 'Set as default') }}
-        </label>
-        <label class="check">
-          <input v-model="binding.grant_view" type="checkbox" />
-          {{ t('同时授予设备观看权限', 'Also grant device view access') }}
-        </label>
-      </div>
+        <p v-if="!binding.username" class="muted">
+          {{ t('仅保存设备关联，不授予用户权限。之后可在这里选择用户。', 'Linking a device grants no user access. You can select a user here later.') }}
+        </p>
+        <template v-else>
+          <label class="check">
+            <input v-model="binding.can_run" type="checkbox" />
+            {{ t('允许运行', 'Allow run') }}
+          </label>
+          <label class="check">
+            <input v-model="binding.can_edit" type="checkbox" />
+            {{ t('允许编辑', 'Allow edit') }}
+          </label>
+          <label class="check">
+            <input v-model="binding.is_default" type="checkbox" />
+            {{ t('设为默认配置', 'Set as default') }}
+          </label>
+          <label v-if="needsView" class="check">
+            <input v-model="binding.grant_view" type="checkbox" />
+            {{ t('同时授予设备观看权限', 'Also grant device view access') }}
+          </label>
+        </template>
+        <p v-if="conflict" class="error">
+          {{ conflict.username === binding.username ? t('已有此关联，请使用编辑关联。', 'This binding exists. Edit it instead.') : t('共享配置必须关联同一台设备。', 'Shared configs must use the same device.') }}
+        </p>
+      </fieldset>
       <template #footer>
-        <button class="btn" @click="bindingOpen = false">{{ t('取消', 'Cancel') }}</button>
+        <button class="btn" :disabled="busy" @click="bindingOpen = false">{{ t('取消', 'Cancel') }}</button>
         <button
           class="btn primary"
-          :disabled="busy || !binding.username || !binding.config_name"
+          :disabled="!canSaveBinding"
           @click="saveBinding()"
         >
           {{ t('保存关联', 'Save binding') }}

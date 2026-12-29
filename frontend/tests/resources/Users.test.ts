@@ -69,6 +69,32 @@ describe('Users', () => {
     expect(wrapper.get('dialog').text()).toContain('ALAS 配置');
   });
 
+  it('does not preselect device-only mappings and reuses their device on an explicit grant', async () => {
+    request.mockImplementation(async (path: string) => {
+      if (path === '/api/admin/alas/permissions') return {
+        assignments: [{ username: '', device_only: true, config_name: 'farm', device_id: 'phone' }],
+      };
+      if (path === '/api/admin/alas/config-matches') return {
+        matches: [{ state: 'matched', device_id: 'other', config_name: 'farm' }],
+      };
+      return {
+        users: [{ username: 'operator', role: 'user', enabled: true }], permissions: [],
+        devices: [{ device_id: 'phone', name: 'Phone' }, { device_id: 'other', name: 'Other' }],
+      };
+    });
+    const wrapper = mount(Users);
+    await flushPromises();
+    await wrapper.findAll('button').find(button => button.text().includes('权限'))!.trigger('click');
+    await flushPromises();
+    const row = wrapper.findAll('dialog .grant-row').find(item => item.text().includes('farm'))!;
+    expect((row.get('input').element as HTMLInputElement).checked).toBe(false);
+    await row.get('input').setValue(true);
+    expect((row.get('select').element as HTMLSelectElement).value).toBe('phone');
+    expect(row.get('select').attributes('disabled')).toBeDefined();
+    expect((row.findAll('input')[1].element as HTMLInputElement).checked).toBe(false);
+    wrapper.unmount();
+  });
+
   it('discards permission edits when canceled and keeps the original snapshot on reopen', async () => {
     const rows = {
       username: 'operator',
