@@ -139,7 +139,9 @@ git clone --depth 1 https://github.com/LmeSzinc/AzurLaneAutoScript.git AzurLaneA
 cp -n "$backup/deploy.yaml" "$backup"/*.json AzurLaneAutoScript/config/
 ```
 
-如果只剩卷，用 `docker volume ls` 核对卷名，将旧卷以只读方式挂到临时容器，从其中的 `config/` 取回配置。日志和截图仍在旧卷的 `log/`、`screenshot/`。已有独立目录时，先对比同名文件再迁移，避免覆盖。
+上例使用默认目录 `./AzurLaneAutoScript`。若在 `.env` 或终端设置了 `ALAS_REPO_PATH`，请确认它指向迁入配置的那个目录。已有独立目录时跳过克隆，手动核对并合并同名配置，`cp -n` 会跳过已有文件。
+
+如果只剩卷，用 `docker volume ls` 核对卷名，将旧卷以只读方式挂到临时容器，从其中的 `config/` 取回配置。日志和截图仍在旧卷的 `log/`、`screenshot/`。
 
 换用新版 `compose.full.yaml`，清除旧 `ALAS_IMAGE` 覆盖，移除旧启动器挂载。检查 `config/deploy.yaml` 的自动更新和 `Run` 设置。原生 ALAS 可能把纯数字密码解析为整数，尤其会丢失前导零。请改用含字母的密码，并在网关连接设置中同步。保留旧卷直至验证通过，勿执行 `docker compose down -v`。
 

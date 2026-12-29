@@ -142,7 +142,9 @@ git clone --depth 1 https://github.com/LmeSzinc/AzurLaneAutoScript.git AzurLaneA
 cp -n "$backup/deploy.yaml" "$backup"/*.json AzurLaneAutoScript/config/
 ```
 
-If you have only the volume, check its name with `docker volume ls`, mount it read-only in a temporary container and recover the files from `config/`. Logs and screenshots remain in `log/` and `screenshot/` on the old volume. Compare files before importing into an existing checkout.
+This example uses the default `./AzurLaneAutoScript` directory. If you set `ALAS_REPO_PATH` in `.env` or your shell, make sure it points to the checkout that received the profiles. For an existing checkout skip the clone and reconcile matching files manually. `cp -n` skips existing files.
+
+If you have only the volume, check its name with `docker volume ls`, mount it read-only in a temporary container and recover the files from `config/`. Logs and screenshots remain in `log/` and `screenshot/` on the old volume.
 
 Switch to the new `compose.full.yaml`, remove any old `ALAS_IMAGE` override and retire custom launcher mounts. Review update settings and `Run` in `config/deploy.yaml`. Native ALAS may parse all-digit passwords as integers, dropping leading zeros. Choose a password containing letters and update the gateway connection settings too. Keep old volumes for rollback and avoid `docker compose down -v`.
 
