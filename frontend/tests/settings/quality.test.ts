@@ -84,3 +84,73 @@ it('loads the video catalog and saves supported defaults and transport modes', a
   expect(JSON.parse(String(writes[1][1].body))).toEqual({ viewer_idle_minutes: 15 });
   page.unmount();
 });
+
+async function presetPage(pending = false) {
+  const preset = { id: 'custom', name: '自定义', width: 640, height: 360, max_fps: 30, bitrate_mbps: 3, fullscreen_only: false };
+  const catalog = {
+    presets: [preset], stored_profiles: { custom: { width: 1600, height: 900 } },
+    enabled_presets: ['balanced'], enabled_stream_modes: ['raw'], bandwidth_presets: [],
+  };
+  const fetcher = vi.fn(async (url: string, options: RequestInit) => {
+    if (pending && options.method === 'POST') return new Promise<Response>(() => {});
+    if (options.method === 'POST') return Response.json({ message: '预设写入失败' }, { status: 503 });
+    if (url.includes('/video/runtime')) return Response.json({ area: 'quality', revision: 'r', fields: [], values: {}, devices: [] });
+    if (url.includes('/video/status')) return Response.json({ clients: [] });
+    return Response.json(catalog);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const page = mount(Quality, { attachTo: document.body });
+  await flushPromises();
+  const button = (label: string) => page.findAll('button').find(b => b.text() === label)!;
+  return { page, button, fetcher };
+}
+
+it('cancels creation without saving or leaving a modal open', async () => {
+  const { page, button, fetcher } = await presetPage();
+  try {
+    await button('新增预设').trigger('click');
+    await button('取消').trigger('click');
+    expect(page.find('dialog').exists()).toBe(false);
+    expect(fetcher.mock.calls.some(([, o]) => o.method === 'POST')).toBe(false);
+  } finally { page.unmount(); }
+});
+
+it('validates the long edge before posting and keeps server errors in the editable dialog', async () => {
+  const { page, button, fetcher } = await presetPage();
+  try {
+    await button('新增预设').trigger('click');
+    const inputs = page.findAll<HTMLInputElement>('dialog input');
+    await inputs[0].setValue('流畅');
+    await inputs[1].setValue('800');
+    await button('保存预设').trigger('click');
+    await flushPromises();
+    expect(fetcher.mock.calls.some(([, o]) => o.method === 'POST')).toBe(false);
+    expect(page.get('dialog [role=alert]').text()).toContain('854');
+    await inputs[2].setValue('1280');
+    await button('保存预设').trigger('click');
+    await flushPromises();
+    expect(page.get('dialog [role=alert]').text()).toContain('预设写入失败');
+    expect(inputs[0].element.value).toBe('流畅');
+  } finally { page.unmount(); }
+});
+
+it('edits the stored size even when the global cap reduces the preview', async () => {
+  const { page, button } = await presetPage();
+  try {
+    await button('编辑').trigger('click');
+    expect(page.findAll<HTMLInputElement>('dialog input[type=number]').slice(0, 2).map(i => i.element.value)).toEqual(['1600', '900']);
+  } finally { page.unmount(); }
+});
+
+it('shows that a preset is being saved and prevents repeated submissions', async () => {
+  const { page, button, fetcher } = await presetPage(true);
+  try {
+    await button('新增预设').trigger('click');
+    await page.get('dialog input').setValue('测试');
+    await button('保存预设').trigger('click');
+    expect(page.get('dialog .primary').text()).toContain('保存中');
+    expect(page.get('dialog .primary').attributes('disabled')).toBeDefined();
+    await page.get('dialog form').trigger('submit');
+    expect(fetcher.mock.calls.filter(([, o]) => o.method === 'POST')).toHaveLength(1);
+  } finally { page.unmount(); }
+});

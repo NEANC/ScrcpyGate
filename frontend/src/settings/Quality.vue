@@ -40,6 +40,8 @@ type PolicyKey = keyof typeof policyFields;
 const policyKeys = Object.keys(policyFields) as PolicyKey[];
 interface Catalog extends Partial<Record<PolicyKey, boolean | number>> {
   presets: Preset[];
+  stored_profiles?: Record<string, { width?: number; height?: number }>;
+  preset?: Preset;
   default_preset_id: string;
   fullscreen_profile: string;
   enabled_presets: string[];
@@ -81,11 +83,11 @@ const policyChanges = computed(() => Object.fromEntries(
 ));
 const busy = ref(false);
 const failure = ref('');
+const presetError = ref('');
 const edit = ref<Preset>();
 const creating = ref(false);
 const form = ref({ name: '', width: 1280, height: 720, max_fps: 30, bitrate_mbps: 3, fullscreen_only: false });
 const changed = computed(() => !!data.value && (JSON.stringify(settings()) !== original.value || Object.keys(policyChanges.value).length > 0));
-const editable = computed(() => data.value?.presets.filter((p) => !p.builtin) ?? []);
 const enabledModes = computed(() => data.value?.stream_modes ?? []);
 
 // Build the exact supported catalog payload and compare it with the loaded baseline.
@@ -101,14 +103,19 @@ function settings() {
   };
 }
 
+function acceptCatalog(catalog: Catalog) {
+  failure.value = '';
+  data.value = catalog;
+  original.value = JSON.stringify(settings());
+  initialPolicy.value = Object.fromEntries(policyKeys.map(key => [key, catalog[key]]));
+}
+
 // Read the authoritative catalog before presenting editable controls.
 async function load() {
   failure.value = '';
   busy.value = true;
   try {
-    data.value = await request<Catalog>('/api/admin/video/presets');
-    original.value = JSON.stringify(settings());
-    initialPolicy.value = Object.fromEntries(policyKeys.map(key => [key, data.value?.[key]]));
+    acceptCatalog(await request<Catalog>('/api/admin/video/presets'));
   } catch (e) {
     failure.value = errorText(e);
   } finally {
@@ -173,9 +180,7 @@ async function save() {
   failure.value = '';
   try {
     const catalog = JSON.stringify(settings()) !== original.value ? settings() : {};
-    data.value = await request<Catalog>('/api/admin/video', { method: 'PUT', body: { ...catalog, ...policyChanges.value } });
-    original.value = JSON.stringify(settings());
-    initialPolicy.value = Object.fromEntries(policyKeys.map(key => [key, data.value?.[key]]));
+    acceptCatalog(await request<Catalog>('/api/admin/video', { method: 'PUT', body: { ...catalog, ...policyChanges.value } }));
     toast(t('画质设置已保存', 'Video settings saved'), 'success');
   } catch (e) {
     failure.value = errorText(e);
@@ -186,13 +191,15 @@ async function save() {
 
 // Open a custom profile with values copied from the selected catalog entry.
 function openPreset(preset?: Preset) {
+  presetError.value = '';
+  const stored = preset && data.value?.stored_profiles?.[preset.id];
   edit.value = preset;
   creating.value = !preset;
   form.value = preset
     ? {
         name: preset.name,
-        width: preset.width,
-        height: preset.height,
+        width: stored?.width ?? preset.width,
+        height: stored?.height ?? preset.height,
         max_fps: preset.max_fps,
         bitrate_mbps: preset.bitrate_mbps,
         fullscreen_only: preset.fullscreen_only,
@@ -200,20 +207,42 @@ function openPreset(preset?: Preset) {
     : { name: '', width: 1280, height: 720, max_fps: 30, bitrate_mbps: 3, fullscreen_only: false };
 }
 
+function closePreset() {
+  edit.value = undefined;
+  creating.value = false;
+  presetError.value = '';
+}
+
 // Create or update one validated preset without changing unrelated catalog fields.
 async function savePreset() {
   if (busy.value) return;
+  const { name, width, height, fullscreen_only } = form.value;
+  if (!name.trim()) {
+    presetError.value = t('请输入预设名称', 'Enter a preset name');
+    return;
+  }
+  const edge = Math.max(width, height);
+  if (edge < 854 || edge > 1920) {
+    presetError.value = t('宽度和高度中较大的一项须为 854 至 1920 像素。', 'The longer edge must be 854 to 1920 pixels.');
+    return;
+  }
+  if (fullscreen_only && edge < 1280) {
+    presetError.value = t('全屏专用预设的长边至少为 1280 像素。', 'Fullscreen-only presets require at least 1280 pixels on the longer edge.');
+    return;
+  }
   const id = edit.value?.id;
   const url = id ? '/api/admin/video/presets/' + encodeURIComponent(id) : '/api/admin/video/presets';
   busy.value = true;
-  failure.value = '';
+  presetError.value = '';
   try {
-    await request(url, { method: id ? 'PUT' : 'POST', body: form.value });
-    edit.value = undefined;
-    await load();
-    toast(t('预设已保存', 'Preset saved'), 'success');
+    const result = await request<Catalog>(url, { method: id ? 'PUT' : 'POST', body: form.value });
+    closePreset();
+    acceptCatalog(result);
+    toast(result.preset?.enabled === false
+      ? t('预设已保存，启用后才可使用', 'Preset saved. Enable it to make it available.')
+      : t('预设已保存', 'Preset saved'), 'success');
   } catch (e) {
-    failure.value = errorText(e);
+    presetError.value = errorText(e);
   } finally {
     busy.value = false;
   }
@@ -224,8 +253,7 @@ async function removePreset(preset: Preset) {
   if (!confirm(t('删除预设「' + preset.name + '」？', 'Delete preset “' + preset.name + '”?'))) return;
   busy.value = true;
   try {
-    await request('/api/admin/video/presets/' + encodeURIComponent(preset.id), { method: 'DELETE' });
-    await load();
+    acceptCatalog(await request<Catalog>('/api/admin/video/presets/' + encodeURIComponent(preset.id), { method: 'DELETE' }));
     toast(t('预设已删除', 'Preset deleted'), 'success');
   } catch (e) {
     failure.value = errorText(e);
@@ -240,11 +268,9 @@ async function resetPreset(preset: Preset) {
     return;
   busy.value = true;
   try {
-    data.value = await request<Catalog>('/api/admin/video/presets/' + encodeURIComponent(preset.id) + '/reset', {
+    acceptCatalog(await request<Catalog>('/api/admin/video/presets/' + encodeURIComponent(preset.id) + '/reset', {
       method: 'POST',
-    });
-    original.value = JSON.stringify(settings());
-    initialPolicy.value = Object.fromEntries(policyKeys.map(key => [key, data.value?.[key]]));
+    }));
     toast(t('预设已恢复默认值', 'Preset defaults restored'), 'success');
   } catch (e) {
     failure.value = errorText(e);
@@ -418,7 +444,7 @@ onMounted(() => {
             }}
           </p>
         </div>
-        <button class="btn primary" @click="openPreset()">
+        <button class="btn primary" :disabled="busy" @click="openPreset()">
           <Plus />
           {{ t('新增预设', 'Add preset') }}
         </button>
@@ -427,6 +453,10 @@ onMounted(() => {
         <strong>{{ p.display_name || p.name }}</strong>
         <small class="muted">{{ p.width }} × {{ p.height }} · {{ p.max_fps }} fps · {{ p.bitrate_mbps }} Mbps</small>
         <div class="actions">
+          <button v-if="!data.enabled_presets.includes(p.id)" class="btn" :disabled="busy" @click="data.enabled_presets.push(p.id)">
+            {{ t('未启用 · 勾选启用', 'Disabled · Select to enable') }}
+          </button>
+          <span v-if="!p.enabled && data.enabled_presets.includes(p.id)" class="muted">{{ t('保存设置后启用', 'Save settings to enable') }}</span>
           <button class="btn" :disabled="busy || p.fullscreen_only || !data.enabled_presets.includes(p.id) || p.id === data.default_preset_id" @click="data.default_preset_id = p.id">
             {{ p.id === data.default_preset_id ? t('已选择','Selected') : t('设为默认','Set default') }}
           </button>
@@ -443,21 +473,23 @@ onMounted(() => {
     <Dialog
       v-if="edit || creating"
       :title="creating ? t('新增画质预设', 'Create preset') : t('编辑画质预设', 'Edit preset')"
-      @close="edit = undefined"
+      :locked="busy"
+      @close="closePreset"
     >
-      <form class="stack" @submit.prevent="savePreset">
+      <form id="preset-form" :inert="busy" class="stack" @submit.prevent="savePreset" @input="presetError = ''">
+        <p class="muted">{{ t('长边须为 854 至 1920 像素，全屏专用至少 1280 像素。', 'Longer edge: 854–1920 pixels, at least 1280 for fullscreen only.') }}</p>
         <label class="field">
           {{ t('名称', 'Name') }}
           <input v-model.trim="form.name" maxlength="32" required />
         </label>
         <div class="form-grid">
           <label class="field">
-            宽度
-            <input v-model.number="form.width" type="number" min="320" max="3840" required />
+            {{ t('宽度', 'Width') }}
+            <input v-model.number="form.width" type="number" min="320" max="1920" required />
           </label>
           <label class="field">
-            高度
-            <input v-model.number="form.height" type="number" min="240" max="2160" required />
+            {{ t('高度', 'Height') }}
+            <input v-model.number="form.height" type="number" min="240" max="1920" required />
           </label>
           <label class="field">
             FPS
@@ -465,7 +497,7 @@ onMounted(() => {
           </label>
           <label class="field">
             {{ t('码率 Mbps', 'Bitrate Mbps') }}
-            <input v-model.number="form.bitrate_mbps" type="number" min="0.1" max="10" step="0.1" required />
+            <input v-model.number="form.bitrate_mbps" type="number" min="0.1" max="10" step="any" required />
           </label>
         </div>
         <label class="toolbar">
@@ -474,9 +506,10 @@ onMounted(() => {
         </label>
       </form>
       <template #footer>
-        <button type="button" class="btn" @click="edit = undefined">{{ t('取消', 'Cancel') }}</button>
-        <button class="btn primary" type="button" @click="savePreset">
-          {{ t('保存预设', 'Save preset') }}
+        <p v-if="presetError" class="error" role="alert">{{ presetError }}</p>
+        <button type="button" class="btn" :disabled="busy" @click="closePreset">{{ t('取消', 'Cancel') }}</button>
+        <button class="btn primary" type="submit" form="preset-form" :disabled="busy">
+          {{ busy ? t('保存中…', 'Saving…') : t('保存预设', 'Save preset') }}
         </button>
       </template>
     </Dialog>
