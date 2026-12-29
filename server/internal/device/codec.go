@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -42,58 +43,165 @@ func parseCodec(raw string) *Codec {
 	return &c
 }
 
-// codec reuses a validated fingerprint-specific report across restarts.
-func (m *Manager) codec(ctx context.Context, d Device, force bool) *Codec {
-	jar := filepath.Join(m.root, "app", "codec", "codec-probe.jar")
-	fingerprint, err := m.ADB.Command(ctx, d.Address, 2*time.Second, "shell", "getprop", "ro.build.fingerprint")
-	fingerprint = strings.TrimSpace(fingerprint)
-	if err != nil || fingerprint == "" {
-		return m.probeCodec(ctx, d, jar)
+// probeKey keeps the old H.264 cache format and isolates different probe binaries.
+func probeKey(d Device, fingerprint, jar string, ttl int) string {
+	if fingerprint == "" {
+		return ""
 	}
 	data, err := os.ReadFile(jar)
 	if err != nil {
-		return nil
+		return ""
 	}
-	ttl := m.cfg.Int("cache_seconds", 86400)
-	// Match the existing JSON spacing used in persisted codec cache keys.
 	h := sha256.New()
 	fmt.Fprintf(h, "[%+q, %+q, %+q]", d.ID, d.Address, fingerprint)
 	h.Write(data)
 	fmt.Fprint(h, ttl)
-	key := fmt.Sprintf("%x", h.Sum(nil))
-	if !force {
-		var raw string
-		if m.DB.QueryRowContext(ctx, "SELECT report FROM codec_cache WHERE id=? AND expires>?", key, time.Now().Unix()).Scan(&raw) == nil {
-			if cached := parseCodec(raw); cached != nil {
-				return cached
-			}
-		}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+// cachedProbe reads successful reports only for a known device build.
+func (m *Manager) cachedProbe(ctx context.Context, key string, force bool) string {
+	var raw string
+	if key != "" && !force {
+		m.DB.QueryRowContext(ctx, "SELECT report FROM codec_cache WHERE id=? AND expires>?", key, time.Now().Unix()).Scan(&raw)
 	}
-	result := m.probeCodec(ctx, d, jar)
+	return raw
+}
+
+// saveProbe shares the existing bounded-lifetime SQLite cache between both reports.
+func (m *Manager) saveProbe(ctx context.Context, key string, report any, ttl int) {
+	if key == "" || ctx.Err() != nil {
+		return
+	}
+	raw, err := json.Marshal(report)
+	if err != nil {
+		return
+	}
+	now := time.Now().Unix()
+	m.DB.ExecContext(ctx, "DELETE FROM codec_cache WHERE expires<=?", now)
+	m.DB.ExecContext(ctx, "INSERT OR REPLACE INTO codec_cache(id,expires,report) VALUES(?,?,?)", key, now+int64(ttl), string(raw))
+}
+
+// codec keeps the detailed H.264 probe independent of additional encoder discovery.
+func (m *Manager) codec(ctx context.Context, d Device, fingerprint string, force bool) *Codec {
+	jar := filepath.Join(m.root, "app", "codec", "codec-probe.jar")
+	ttl := m.cfg.Int("cache_seconds", 86400)
+	key := probeKey(d, fingerprint, jar, ttl)
+	if cached := parseCodec(m.cachedProbe(ctx, key, force)); cached != nil {
+		return cached
+	}
+	result := parseCodec(m.runProbe(ctx, d, jar, "CodecProbe"))
 	if result != nil {
-		raw, _ := json.Marshal(result)
-		now := time.Now().Unix()
-		m.DB.ExecContext(ctx, "DELETE FROM codec_cache WHERE expires<=?", now)
-		m.DB.ExecContext(ctx, "INSERT OR REPLACE INTO codec_cache(id,expires,report) VALUES(?,?,?)", key, now+int64(ttl), string(raw))
+		m.saveProbe(ctx, key, result, ttl)
 	}
 	return result
 }
 
-// probeCodec uses a unique JAR and cleans up even on cancellation.
-func (m *Manager) probeCodec(ctx context.Context, d Device, jar string) *Codec {
+// runProbe uses a private JAR path and cleans it up even after cancellation.
+func (m *Manager) runProbe(ctx context.Context, d Device, jar string, args ...string) string {
 	remote := "/data/local/tmp/scrcpygate-" + storage.Token(12) + ".jar"
 	defer m.ADB.Command(context.Background(), d.Address, 2*time.Second, "shell", "rm", "-f", remote)
 	if _, e := m.ADB.Command(ctx, d.Address, 3*time.Second, "push", jar, remote); e != nil {
-		return nil
+		return ""
 	}
 	if _, e := m.ADB.Command(ctx, d.Address, 2*time.Second, "shell", "chmod", "444", remote); e != nil {
-		return nil
+		return ""
 	}
-	out, e := m.ADB.Command(ctx, d.Address, time.Duration(max(1, m.cfg.Int("probe_timeout", 4)))*time.Second, "shell", "CLASSPATH="+remote, "app_process", "/", "CodecProbe")
+	command := append([]string{"shell", "CLASSPATH=" + remote, "app_process", "/"}, args...)
+	out, e := m.ADB.Command(ctx, d.Address, time.Duration(max(1, m.cfg.Int("probe_timeout", 4)))*time.Second, command...)
 	if e != nil {
+		return ""
+	}
+	return out
+}
+
+// parseVideoEncoders reads only scrcpy encoder rows, never Android decoder or XML entries.
+func parseVideoEncoders(output string) (map[string][]string, error) {
+	names := map[string][]string{}
+	listed := false
+	for line := range strings.SplitSeq(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || !strings.HasPrefix(fields[0], "--video-codec=") || !strings.HasPrefix(fields[1], "--video-encoder=") {
+			continue
+		}
+		codec := strings.TrimPrefix(fields[0], "--video-codec=")
+		name := strings.TrimPrefix(fields[1], "--video-encoder=")
+		if !encoderName.MatchString(name) {
+			continue
+		}
+		listed = true
+		switch codec {
+		case "h264", "h265", "av1":
+			if !slices.Contains(names[codec], name) {
+				names[codec] = append(names[codec], name)
+			}
+		}
+	}
+	if !listed {
+		return nil, fmt.Errorf("no video encoder entries")
+	}
+	return names, nil
+}
+
+type encoderList struct {
+	address, fingerprint string
+	expires              int64
+	names                map[string][]string
+}
+
+// VideoEncoders returns immutable candidates only to the administrator device catalog.
+func (m *Manager) VideoEncoders(id string) map[string][]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st, list := m.status[id], m.lists[id]
+	if list == nil || !st.OK || !st.probeEnabled || st.address != list.address || st.fingerprint != list.fingerprint {
 		return nil
 	}
-	return parseCodec(out)
+	return list.names
+}
+
+// listEncoders runs outside the capture probe lock, once per device and probe interval.
+func (m *Manager) listEncoders(ctx context.Context, id string, st Status, force bool) {
+	if !st.OK || !st.probeEnabled || !force && !m.cfg.Bool("ADB_AUTOCONNECT", true) {
+		return
+	}
+	m.mu.Lock()
+	prev := m.lists[id]
+	if prev != nil && prev.address == st.address && prev.fingerprint == st.fingerprint &&
+		(prev.expires == 0 || !force && prev.expires > time.Now().Unix()) {
+		m.mu.Unlock()
+		return
+	}
+	list := &encoderList{address: st.address, fingerprint: st.fingerprint}
+	m.lists[id] = list
+	m.mu.Unlock()
+
+	d := Device{ID: id, Address: st.address}
+	jar := filepath.Join(m.root, "scrcpy-server-auto-5.1")
+	ttl := m.cfg.Int("cache_seconds", 86400)
+	key := probeKey(d, st.fingerprint, jar, ttl)
+	var names map[string][]string
+	if raw := m.cachedProbe(ctx, key, force); raw == "" || json.Unmarshal([]byte(raw), &names) != nil || names == nil {
+		out := m.runProbe(ctx, d, jar, "com.genymobile.scrcpy.Server", "5.1", "list_encoders=true", "cleanup=false")
+		var err error
+		names, err = parseVideoEncoders(out)
+		if err != nil {
+			ttl = m.cfg.Int("retry_seconds", 300)
+		} else {
+			m.saveProbe(ctx, key, names, ttl)
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.lists[id] != list {
+		return
+	}
+	if ctx.Err() != nil {
+		delete(m.lists, id)
+		return
+	}
+	list.names = names
+	list.expires = time.Now().Unix() + int64(ttl)
 }
 
 // Limits downgrades after explicit rejections in both orientations or an actual startup failure.

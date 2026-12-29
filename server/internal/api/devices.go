@@ -104,6 +104,7 @@ func (s *Server) deviceList(u *request, admin bool) ([]M, error) {
 			item["address"] = d.Address
 			item["real_device_id"] = d.ID
 			item["codec"] = st.Codec
+			item["video_encoders"] = s.devices.VideoEncoders(d.ID)
 			item["adb_detail"] = ""
 		}
 		ids = append(ids, d.ID)

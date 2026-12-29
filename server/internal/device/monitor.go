@@ -25,6 +25,7 @@ type Status struct {
 	Latency      *float64 `json:"latency_ms"`
 	Codec        *Codec   `json:"codec,omitempty"`
 	address      string
+	fingerprint  string
 	codecAt      int64
 	probeEnabled bool
 }
@@ -36,12 +37,13 @@ type Manager struct {
 	mu       sync.Mutex
 	status   map[string]Status
 	busy     map[string]chan struct{}
+	lists    map[string]*encoderList
 	OnChange func(Device, Status, Status)
 }
 
 // New assembles a passive registry. Only Monitor starts periodic device access.
 func New(db *storage.Store, c *config.Config, root string) *Manager {
-	return &Manager{DB: db, cfg: c, root: root, ADB: newADB(c, root), status: map[string]Status{}, busy: map[string]chan struct{}{}}
+	return &Manager{DB: db, cfg: c, root: root, ADB: newADB(c, root), status: map[string]Status{}, busy: map[string]chan struct{}{}, lists: map[string]*encoderList{}}
 }
 
 // Get resolves an opaque device reference and reads its current ADB target.
@@ -77,6 +79,7 @@ func (m *Manager) Forget(id string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.status, id)
+	delete(m.lists, id)
 }
 
 // probe only attempts network auto-connect for TCP targets, never USB serials.
@@ -129,12 +132,16 @@ func (m *Manager) probe(ctx context.Context, d Device, connect bool) Status {
 
 // Check leaves passive heartbeats read-only when automatic connections are off.
 func (m *Manager) Check(ctx context.Context, id string, force bool) Status {
-	return m.check(ctx, id, force, false, false)
+	st := m.check(ctx, id, force, false, false)
+	m.listEncoders(ctx, id, st, force)
+	return st
 }
 
 // CheckConnect actively connects a selected network device regardless of heartbeat settings.
 func (m *Manager) CheckConnect(ctx context.Context, id string) Status {
-	return m.check(ctx, id, true, false, true)
+	st := m.check(ctx, id, true, false, true)
+	m.listEncoders(ctx, id, st, true)
+	return st
 }
 
 // CheckCapture permits encoder discovery for an explicitly requested stream.
@@ -189,9 +196,15 @@ func (m *Manager) check(ctx context.Context, id string, force, capture, connect 
 		if old.OK {
 			st.Codec = old.Codec
 			st.codecAt = old.codecAt
+			st.fingerprint = old.fingerprint
 		}
 		if discover {
-			st.Codec = m.codec(ctx, d, force)
+			if fingerprint, err := m.ADB.Command(ctx, d.Address, 2*time.Second, "shell", "getprop", "ro.build.fingerprint"); err == nil {
+				st.fingerprint = strings.TrimSpace(fingerprint)
+			} else {
+				st.fingerprint = ""
+			}
+			st.Codec = m.codec(ctx, d, st.fingerprint, force)
 			st.codecAt = now
 		}
 	}
@@ -237,6 +250,7 @@ func (m *Manager) CheckAll(ctx context.Context) {
 	for id := range m.status {
 		if !ids[id] {
 			delete(m.status, id)
+			delete(m.lists, id)
 		}
 	}
 	m.mu.Unlock()

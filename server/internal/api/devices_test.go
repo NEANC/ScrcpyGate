@@ -52,10 +52,13 @@ func TestDevicesAndGrants(t *testing.T) {
 		t.Fatalf("duplicate address status %d: %s", w.Code, w.Body)
 	}
 	public := db.PublicID(resp.ID)
+	if w := call(s, "GET", devices, "", admin, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"video_encoders":null`) {
+		t.Fatal("missing unknown encoder state for administrator", w.Code)
+	}
 	read := func(visible bool) {
 		t.Helper()
 		w := call(s, "GET", "/api/devices", "", viewer, "")
-		if w.Code != 200 || strings.Contains(w.Body.String(), "usb-secret") || strings.Contains(w.Body.String(), resp.ID) || strings.Contains(w.Body.String(), public) != visible {
+		if w.Code != 200 || strings.Contains(w.Body.String(), "video_encoders") || strings.Contains(w.Body.String(), "usb-secret") || strings.Contains(w.Body.String(), resp.ID) || strings.Contains(w.Body.String(), public) != visible {
 			t.Fatal(w.Code, w.Body)
 		}
 	}

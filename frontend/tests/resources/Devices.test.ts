@@ -21,6 +21,7 @@ describe('Devices', () => {
           address: '10.0.0.1:5555',
           enabled: true,
           state: 'device',
+          video_encoders: { h264: ['avc.demo'], av1: ['av1.demo'] },
           session: null,
         },
       ],
@@ -41,6 +42,9 @@ describe('Devices', () => {
     const wrapper = mount(Devices);
     await flushPromises();
     expect(wrapper.text()).toContain('Phone');
+    expect(wrapper.text()).toContain('av1.demo');
+    expect(wrapper.text()).toContain('未列出');
+    expect(wrapper.text()).toContain('未验证');
     expect(wrapper.get('a.open-link').attributes('href')).toBe('/mirror?device=dev-public');
     await wrapper.get('button[data-action="probe"]').trigger('click');
     await flushPromises();
@@ -49,6 +53,7 @@ describe('Devices', () => {
       expect.objectContaining({ method: 'POST' }),
     );
     expect(wrapper.text()).toContain('离线');
+    expect(wrapper.text()).toContain('未知');
   });
 
   it('creates a first device grant from the access dialog', async () => {

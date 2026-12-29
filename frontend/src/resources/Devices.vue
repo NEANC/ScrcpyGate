@@ -18,6 +18,7 @@ interface Device {
   adb_ok?: boolean;
   last_checked_at?: number;
   latency_ms?: number;
+  video_encoders?: Record<string, string[]> | null;
   session?: Record<string, unknown> | null;
   can_control?: boolean;
 }
@@ -34,6 +35,7 @@ interface Grant {
   can_view: boolean;
   can_control: boolean;
 }
+const videoFormats = { h264: 'H.264', h265: 'H.265', av1: 'AV1' };
 const devices = ref<Device[]>([]);
 const loading = ref(false);
 const error = ref('');
@@ -410,6 +412,16 @@ onMounted(() => {
             <strong>
               {{ device.can_control ? t('已授权', 'Granted') : t('管理员控制', 'Admin control') }}
             </strong>
+          </div>
+        </div>
+        <div class="facts">
+          <div v-for="(name, codec) in videoFormats" :key="codec">
+            <span>{{ name }} · {{ t('视频编码器', 'Video encoder') }}</span>
+            <strong v-if="!device.video_encoders">{{ t('未知', 'Unknown') }}</strong>
+            <strong v-else-if="device.video_encoders[codec]?.length">
+              {{ device.video_encoders[codec].join(', ') }} · {{ t('已列出，未验证', 'Listed, unverified') }}
+            </strong>
+            <strong v-else>{{ t('未列出', 'Not listed') }}</strong>
           </div>
         </div>
         <div class="detail-actions">

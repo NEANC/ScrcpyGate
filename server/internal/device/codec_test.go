@@ -5,11 +5,83 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 )
+
+// TestVideoEncoderList accepts only actual video encoder entries from the bundled scrcpy server.
+func TestVideoEncoderList(t *testing.T) {
+	out := `[server] List of video encoders:
+    --video-codec=h264 --video-encoder=OMX.google.h264.encoder        (hybrid)
+    --video-codec=h265 --video-encoder=c2.vendor.hevc.encoder
+    --video-codec=h265 --video-encoder=c2.vendor.hevc.encoder
+    --video-codec=av1 --video-encoder=c2.vendor.av1.encoder
+    --video-codec=h265 --video-encoder=bad/name
+    --video-codec=vp8 --video-encoder=other
+[server] List of audio encoders:
+    --audio-codec=aac --audio-encoder=audio`
+	got, err := parseVideoEncoders(out)
+	if err != nil || len(got) != 3 || len(got["h265"]) != 1 || got["h265"][0] != "c2.vendor.hevc.encoder" {
+		t.Fatal(got, err)
+	}
+	for _, invalid := range []string{"", "--video-codec=av1 --video-decoder=foo", "[server] List of video encoders:\n--video-codec=h264 --video-encoder=bad/name"} {
+		if _, err := parseVideoEncoders(invalid); err == nil {
+			t.Fatal("accepted invalid device response", invalid)
+		}
+	}
+}
+
+// TestEncoderTimeout checks that an in-flight listing never holds up capture or starts another probe.
+func TestEncoderTimeout(t *testing.T) {
+	t.Setenv("SCRCPY_CODEC_PROBE", "true")
+	t.Setenv("ADB_AUTOCONNECT", "true")
+	db, err := storage.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`INSERT INTO devices(id,name,address,created_at) VALUES('a','A','usb','now')`); err != nil {
+		t.Fatal(err)
+	}
+	m := New(db, &config.Config{}, filepath.Join("..", "..", ".."))
+	start, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	m.ADB.Run = func(ctx context.Context, args ...string) (string, error) {
+		cmd := strings.Join(args, " ")
+		switch {
+		case strings.Contains(cmd, "list_encoders=true"):
+			if calls.Add(1) == 1 {
+				close(start)
+				<-release
+			}
+			return "", context.DeadlineExceeded
+		case strings.Contains(cmd, "CodecProbe"):
+			return `{"name":"avc.demo","min":1,"max":2000000}`, nil
+		default:
+			return "device", nil
+		}
+	}
+	go func() { defer close(done); m.Check(t.Context(), "a", false) }()
+	select {
+	case <-start:
+	case <-time.After(2 * time.Second):
+		t.Fatal("listing not started")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	st := m.CheckCapture(ctx, "a")
+	m.Check(ctx, "a", false)
+	close(release)
+	<-done
+	m.Check(t.Context(), "a", false)
+	if ctx.Err() != nil || st.Codec == nil || calls.Load() != 1 || m.VideoEncoders("a") != nil {
+		t.Fatal("blocking, duplicate enumeration or invalid report")
+	}
+}
 
 // TestCodecDiscovery exercises a passive heartbeat, first capture, reconnects and manual refresh.
 func TestCodecDiscovery(t *testing.T) {
@@ -30,7 +102,7 @@ func TestCodecDiscovery(t *testing.T) {
 	}
 	root := filepath.Join("..", "..", "..")
 	fingerprint := "Android/board/build:13/release-keys"
-	pushes, removed, queries := 0, 0, 0
+	pushes, removed, queries, lists := 0, 0, 0, 0
 	makeMonitor := func() *Manager {
 		m := New(db, cfg, root)
 		m.ADB.Run = func(ctx context.Context, args ...string) (string, error) {
@@ -48,6 +120,10 @@ func TestCodecDiscovery(t *testing.T) {
 				removed++
 			case args[3] == "chmod":
 			case args[4] == "app_process":
+				if strings.Contains(strings.Join(args, " "), "list_encoders=true cleanup=false") {
+					lists++
+					return "[server] List of video encoders:\n    --video-codec=h264 --video-encoder=avc.demo (sw)", nil
+				}
 				return `{"name":"avc.demo","min":1,"max":2000000,"sizes":{}}`, nil
 			default:
 				t.Fatal(args)
@@ -68,7 +144,7 @@ func TestCodecDiscovery(t *testing.T) {
 		} else {
 			st = m.CheckCapture(t.Context(), "dev")
 		}
-		if st.Codec == nil || st.Codec.Name != "avc.demo" || pushes != want || removed != want {
+		if st.Codec == nil || st.Codec.Name != "avc.demo" || pushes != want+lists || removed != want+lists {
 			t.Fatal("codec", st.Codec, pushes, removed, want)
 		}
 	}
@@ -97,6 +173,9 @@ func TestCodecDiscovery(t *testing.T) {
 	fingerprint = "new-version"
 	check(makeMonitor(), false, 2)
 	check(makeMonitor(), true, 3)
+	if lists != 1 {
+		t.Fatal("expected one manual enumeration, none on capture", lists)
+	}
 	if _, err := db.Exec("UPDATE codec_cache SET expires=0"); err != nil {
 		t.Fatal(err)
 	}
@@ -107,4 +186,18 @@ func TestCodecDiscovery(t *testing.T) {
 	fingerprint = ""
 	check(makeMonitor(), false, 5)
 	check(makeMonitor(), false, 6)
+	fingerprint = "third-version"
+	t.Setenv("ADB_AUTOCONNECT", "true")
+	m = makeMonitor()
+	for _, monitor := range []*Manager{m, m, makeMonitor()} {
+		monitor.Check(t.Context(), "dev", false)
+		if encoders := monitor.VideoEncoders("dev"); len(encoders["h264"]) != 1 || len(encoders["h265"]) != 0 || lists != 2 {
+			t.Fatal("invalid list or duplicate discovery", encoders, lists)
+		}
+	}
+	t.Setenv("SCRCPY_CODEC_PROBE", "false")
+	m.Check(t.Context(), "dev", true)
+	if m.VideoEncoders("dev") != nil || lists != 2 {
+		t.Fatal("disabled discovery must clear results")
+	}
 }
