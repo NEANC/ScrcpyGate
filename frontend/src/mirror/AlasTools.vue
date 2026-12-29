@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { RotateCw } from '@lucide/vue';
 import { t } from '../app';
 
-defineProps<{ compact: boolean }>();
+defineProps<{ compact: boolean; mobile: boolean }>();
+const rotated = defineModel<boolean>('rotated', { required: true });
 const zoom = defineModel<number>({ required: true });
 </script>
 
@@ -17,8 +19,12 @@ const zoom = defineModel<number>({ required: true });
           :aria-label="t('ALAS 缩放', 'ALAS zoom')" :aria-valuetext="zoom + '%'" />
         <output>{{ zoom }}%</output>
       </label>
-      <button type="button" :disabled="zoom === 100" @click="zoom = 100"
+      <button type="button" class="reset" :disabled="zoom === 100" @click="zoom = 100"
         :aria-label="t('重置 ALAS 缩放', 'Reset ALAS zoom')">{{ t('重置', 'Reset') }}</button>
+      <button v-if="mobile" class="rotate" type="button" :aria-pressed="rotated"
+        :aria-label="t('切换 ALAS 横竖屏', 'Rotate ALAS')" @click="rotated = !rotated">
+        <RotateCw />{{ rotated ? t('还原', 'Restore') : t('横竖', 'Turn') }}
+      </button>
       <div id="alas-actions"></div>
     </div>
   </div>
@@ -57,6 +63,8 @@ button, #alas-actions :deep(:is(button, a)) {
   color: var(--text);
   border-radius: 8px;
 }
+.rotate { gap: 3px; white-space: nowrap; }
+.rotate[aria-pressed='true'] { background: var(--solid); color: white; }
 #alas-actions { gap: 0; border-left: 1px solid var(--border); padding-left: 3px; }
 button:enabled:hover, #alas-actions :deep(:is(button:enabled, a):hover) { background: var(--hover); }
 #alas-controls[popover] {
@@ -73,7 +81,7 @@ button:enabled:hover, #alas-actions :deep(:is(button:enabled, a):hover) { backgr
 #alas-controls[popover] input { flex: 1; min-width: 48px; width: 96px; }
 #alas-controls[popover] button, #alas-controls[popover] :deep(a), .toggle { height: 36px; }
 @media (max-width: 400px) {
-  label span { display: none; }
+  label span, .rotate svg { display: none; }
   .toggle { padding-inline: 3px; font-size: 11px; }
 }
 </style>

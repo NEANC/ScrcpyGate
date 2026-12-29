@@ -699,6 +699,7 @@ onBeforeUnmount(() => {
         </span>
       </div>
       <AlasTools v-if="showEditor && current" v-model="alasZoom"
+        v-model:rotated="phone.alasRotated" :mobile="narrow"
         :compact="narrow || (previews && viewportWidth < 1280)" />
       <div class="utilities">
         <Preferences v-if="!preferencesOpen" expanded />
@@ -824,9 +825,11 @@ onBeforeUnmount(() => {
             :initial="suggestedSplit"
             pane
           />
-          <section class="edit-area" :style="{ '--alas-scale': alasZoom / 100 }">
-            <h2 class="mb-3 truncate">{{ current || t('选择 ALAS 实例', 'Select an ALAS instance') }}</h2>
-            <AlasPanel v-if="current" :enabled="visibleAlas" :device-id="activeId" :config="current" inline />
+          <section class="edit-area" :class="{ rotated: narrow && phone.alasRotated }" :style="{ '--alas-scale': alasZoom / 100 }">
+            <div class="edit-content">
+              <h2 class="mb-3 truncate">{{ current || t('选择 ALAS 实例', 'Select an ALAS instance') }}</h2>
+              <AlasPanel v-if="current" :enabled="visibleAlas" :device-id="activeId" :config="current" inline />
+            </div>
           </section>
         </template>
       </div>
@@ -1127,6 +1130,27 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--panel);
+}
+.edit-content { display: contents; }
+/* Swap the viewport before rotating. Keep the same editor and its draft mounted. */
+.edit-area.rotated {
+  position: relative;
+  container-type: size;
+  padding: 0;
+  overflow: clip;
+}
+.rotated .edit-content {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100cqh;
+  height: 100cqw;
+  transform-origin: top left;
+  transform: translateX(100cqw) rotate(90deg);
+  display: block;
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 @media (max-width: 900px) {
   .workspace, .workspace.previews { padding: 8px; }

@@ -367,7 +367,20 @@ def check_mirror(page, url):
     expect(divider).to_have_attribute("aria-orientation", "horizontal")
     tools.locator(".toggle").click()
     expect(scale).to_have_value("80")
-    tools.locator("#alas-controls > button").click()
+    rotate = tools.locator(".rotate")
+    expect(rotate).to_be_visible()
+    rotate.click()
+    expect(rotate).to_have_attribute("aria-pressed", "true")
+    assert page.locator(".edit-area").evaluate('''el => {
+        const frame = el.querySelector('.edit-content')
+        return Math.abs(frame.offsetWidth - el.clientHeight) <= 1 &&
+          Math.abs(frame.offsetHeight - el.clientWidth) <= 1 &&
+          Math.abs(frame.getBoundingClientRect().left - el.getBoundingClientRect().left) <= 2
+    }''')
+    expect(field).to_have_value("draft")
+    rotate.click()
+    expect(rotate).to_have_attribute("aria-pressed", "false")
+    tools.locator(".reset").click()
     expect(scale).to_have_value("100")
     page.keyboard.press("Escape")
     height = pane.bounding_box()["height"]
