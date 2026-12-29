@@ -398,6 +398,10 @@ def check_mirror(page, url):
     fit = page.locator("[data-grid=fit]")
     divider.press("Home")
     assert pane.bounding_box()["width"] < page.locator(".panes").bounding_box()["width"] * 0.28
+    page.wait_for_function("document.querySelector('.tile').offsetWidth === 128")
+    assert pane.locator(".tile header").first.evaluate("""header =>
+        header.scrollWidth <= header.clientWidth && header.querySelector('strong').offsetWidth > 0
+    """)
     zoom = page.locator(".bar .zoom")
     zoom.press("Home")
     expect(zoom).to_have_value("25")
@@ -405,6 +409,12 @@ def check_mirror(page, url):
     page.wait_for_function("document.querySelector('.tile').offsetWidth === 330")
     tiles = pane.locator(".tile")
     assert tiles.first.bounding_box()["x"] == tiles.last.bounding_box()["x"] == pane.bounding_box()["x"] + 12
+    assert tiles.first.evaluate('''tile => {
+        const header = tile.querySelector('header')
+        const chrome = matchMedia('(pointer: coarse)').matches ? 51 : 43
+        return header.querySelector('[data-action="watch"]') && header.querySelector('[data-action="open"]')
+            && tile.offsetHeight - tile.querySelector('.stage').offsetHeight === chrome
+    }''')
     drag(divider, dx=286)
     fixed = pane.bounding_box()["width"]
     assert fixed == 640
@@ -448,6 +458,11 @@ def check_mirror(page, url):
         expect(scale).to_be_visible()
         assert tools.locator("#alas-controls").evaluate("el => el.scrollWidth <= el.clientWidth")
         page.keyboard.press("Escape")
+        assert tiles.evaluate_all('''items => items.length === 2 && items.every(tile => {
+            const header = tile.querySelector('header')
+            return header.scrollWidth <= header.clientWidth && header.querySelector('strong').offsetWidth > 0
+                && tile.offsetHeight - tile.querySelector('.stage').offsetHeight === 51
+        })''')
         assert page.locator(".grid-tools").evaluate("(row)=>row.scrollWidth<=row.clientWidth")
         assert page.locator(".bar").evaluate("(bar)=>bar.clientHeight < 60 && bar.scrollWidth <= bar.clientWidth")
     control[1].send(json.dumps({"type": "control_released"}))
@@ -476,7 +491,9 @@ def check_mirror(page, url):
     assert tiles.last.bounding_box()["y"] - before["y"] == before["height"] + 12
     playing = page.locator(".tiles .tile.playing")
     expect(playing).to_have_count(2)
-    playing.first.locator('[data-action="watch"]').click()
+    expect(tiles.last.locator('header [data-action="watch"]')).to_have_attribute("aria-label", "开始预览")
+    expect(tiles.last.locator('header [data-action="open"]')).to_be_visible()
+    playing.first.locator('header [data-action="watch"]').click()
     expect(playing).to_have_count(1)
     assert tiles.first.bounding_box() == before
     fit.click()

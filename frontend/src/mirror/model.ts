@@ -94,9 +94,11 @@ export function displayAngle(direction: Orientation, source: number, viewport: n
 
 // Compact headers and icon-only actions still fit when a full-size column would force scrolling.
 export const minTileWidth = 128;
+export const tileHeader = 28;
+export const tileSpacing = 15; // Padding and borders (10px) plus the gap above the picture (5px).
 
 // Each column accommodates its widest screen. Maximize the common picture height, not the card area.
-export function fitGrid(width: number, height: number, ratios: number[], zoom = 0, gap = 12, chrome = 77) {
+export function fitGrid(width: number, height: number, ratios: number[], zoom = 0, gap = 12, chrome = tileHeader + tileSpacing) {
   const inset = 10; // Two 4px paddings and two 1px borders.
   const limit = Math.max(1, Math.min(ratios.length, Math.floor((width + gap) / ((zoom || minTileWidth) + gap))));
   const minHeight = ratios.reduce((min, r) => Math.max(min, 44 / r), 44);

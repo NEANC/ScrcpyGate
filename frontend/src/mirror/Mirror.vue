@@ -31,6 +31,8 @@ import ViewerTile from './ViewerTile.vue';
 import {
   fitGrid,
   minTileWidth,
+  tileHeader,
+  tileSpacing,
   type Orientation,
   alasStatus,
   normalizeDevice,
@@ -135,8 +137,8 @@ const aspects = computed(() => visibleTiles.value.map(d =>
 ));
 const manualWidth = computed(() => (portrait.value ? 720 : 1280) * zoom.value / 100 + 10);
 const gap = computed(() => narrow.value ? 8 : 12);
-// Header, footer, padding, border and gaps of a compact tile.
-const chrome = computed(() => viewportWidth.value <= 720 || touch ? 96 : 77);
+const headerHeight = computed(() => viewportWidth.value <= 720 || touch ? 36 : tileHeader);
+const chrome = computed(() => headerHeight.value + tileSpacing);
 const paneSize = ref({ width: window.innerWidth - side.value, height: window.innerHeight });
 const grid = computed(() => fitGrid(
   bounds.value.width, bounds.value.height, aspects.value, automatic.value ? 0 : manualWidth.value, gap.value, chrome.value,
@@ -151,6 +153,7 @@ const tileStyles = computed(() => {
     tracks.push(`${Math.floor(picture + chrome.value)}px`);
   }
   return {
+    '--tile-header': headerHeight.value + 'px',
     gridTemplateRows: tracks.join(' '),
     gridTemplateColumns: widths.map(w => `${Math.floor(w)}px`).join(' '),
   };
@@ -664,10 +667,11 @@ onBeforeUnmount(() => {
             :style="tileStyles"
           >
             <ViewerTile
-              v-for="device in visibleTiles"
+              v-for="(device, index) in visibleTiles"
               :key="device.id + ':' + (previews ? fps : 0)"
               :device="device"
               :grid="previews"
+              :narrow="previews && grid.widths[index % grid.widths.length] < 200"
               :fps="fps"
               :orientation="orientation"
               :watch-auto="watchAuto && features.auto_control !== false"

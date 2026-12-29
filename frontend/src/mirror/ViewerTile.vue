@@ -31,6 +31,7 @@ import { alasStatus as formatAlas, canControlDevice, deviceStatus, displayAngle,
 const props = defineProps<{
   device: MirrorDevice;
   grid: boolean;
+  narrow?: boolean;
   fps: number;
   orientation: Orientation;
   controlMode: boolean;
@@ -87,7 +88,7 @@ const status = computed(
 );
 const labels = computed<Record<string, string>>(() => ({
   watch: compact.value
-    ? live.value ? t('停止截图', 'Stop preview') : t('开始截图', 'Preview')
+    ? live.value ? t('停止预览', 'Stop preview') : t('开始预览', 'Preview')
     : live.value ? t('停止观看', 'Stop watching') : t('开始观看', 'Start watching'),
   acquire: owned.value ? t('释放控制', 'Release') : t('获取控制', 'Take control'),
   '@alas': 'ALAS',
@@ -136,7 +137,8 @@ function expandActions(ids: string[]) {
 const secondary = computed(() => expandActions(props.moreActions));
 const visible = computed(() => props.actions.filter((id) =>
   (id !== 'acquire' || allowed.value || owned.value) && (id !== 'more' || secondary.value.length)));
-const gridExtras = computed(() => visible.value.filter((id) => id === 'fullscreen' || id === 'rotate'));
+const gridExtras = computed(() => visible.value.filter((id) =>
+  id === 'fullscreen' || id === 'rotate' || (props.narrow && id === 'acquire')));
 const gridMenu = computed(() => [...gridExtras.value, ...(visible.value.includes('more') ? secondary.value : [])]);
 const diagnostics = computed(() => {
   const s = stats.value;
@@ -376,14 +378,21 @@ onBeforeUnmount(() => {
     @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (menu = '')"
   >
     <header v-if="compact">
-      <i :class="{ online: device.online }" />
-      <strong class="truncate">{{ device.name }}</strong>
+      <i :class="{ online: device.online }" :title="deviceStatus(device)" />
+      <strong class="truncate" :title="device.name">{{ device.name }}</strong>
       <span class="truncate">{{ deviceStatus(device) }}</span>
-      <button v-if="visible.includes('acquire')" data-action="acquire" :disabled="disabled('acquire')"
+      <button v-if="!narrow && visible.includes('acquire')" data-action="acquire" :disabled="disabled('acquire')"
         :title="labels.acquire" :aria-label="labels.acquire" :class="{ active: owned }" @click="run('acquire')">
         <MousePointerClick />
       </button>
-      <button v-if="gridMenu.length" class="extras" :data-action="visible.includes('more') ? 'more' : 'grid-tools'" :title="labels.more" :aria-label="labels.more"
+      <button v-if="visible.includes('watch')" data-action="watch" :disabled="disabled('watch')"
+        :class="{ stop: live }" :title="labels.watch" :aria-label="labels.watch" @click="run('watch')">
+        <component :is="icons.watch" />
+      </button>
+      <button data-action="open" :title="t('打开', 'Open')" :aria-label="t('打开', 'Open')" @click="$emit('open')">
+        <MonitorUp />
+      </button>
+      <button v-if="gridMenu.length" :data-action="visible.includes('more') ? 'more' : 'grid-tools'" :title="labels.more" :aria-label="labels.more"
         :aria-expanded="!!menu" @click="run('more')"><Ellipsis /></button>
     </header>
     <div ref="stage" class="stage" @pointerdown="menu = ''">
@@ -421,16 +430,7 @@ onBeforeUnmount(() => {
         </strong>
         <span v-if="features.status_quality !== false">{{ diagnostics }}</span>
       </div>
-      <div v-if="compact" class="pair">
-        <button v-if="visible.includes('watch')" data-action="watch" :disabled="disabled('watch')"
-          :class="{ stop: live }" :aria-label="labels.watch" @click="run('watch')">
-          <component :is="icons.watch" /><span>{{ labels.watch }}</span>
-        </button>
-        <button data-action="open" :aria-label="t('打开', 'Open')" @click="$emit('open')">
-          <MonitorUp /><span>{{ t('打开', 'Open') }}</span>
-        </button>
-      </div>
-      <div v-else-if="!dockHidden" class="dock">
+      <div v-if="!compact && !dockHidden" class="dock">
         <template v-for="id in visible" :key="id">
           <div v-if="id === 'nav'" role="group" data-action="nav" :aria-label="labels.nav">
             <button v-for="key in navActions" :key="key" :data-action="key" :disabled="disabled(key)"
@@ -511,11 +511,13 @@ onBeforeUnmount(() => {
 header {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 1px 4px 0;
-  height: 21px;
+  flex: none;
+  gap: 3px;
+  padding-left: 4px;
+  height: var(--tile-header, 28px);
   font-size: var(--ui-font);
 }
+header strong { margin: 0 4px; }
 header i {
   flex: none;
   width: 7px;
@@ -536,17 +538,10 @@ header button {
   flex: none;
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 24px;
+  width: min(var(--tile-header, 28px), 22cqw);
+  height: 100%;
   border-radius: 6px;
   color: var(--primary);
-}
-@media (hover: hover) {
-  .compact:not(:hover, :focus-within) .extras:not([aria-expanded='true']) {
-    position: absolute;
-    right: 5px;
-    opacity: 0;
-  }
 }
 .stage {
   position: relative;
@@ -684,7 +679,6 @@ footer {
   box-shadow: 0 10px 28px #0000001a;
 }
 .dock button,
-.pair button,
 .popup button {
   display: flex;
   flex: none;
@@ -698,7 +692,7 @@ footer {
   min-height: 32px;
   white-space: nowrap;
 }
-.dock svg.lucide, .pair svg.lucide {
+.dock svg.lucide {
   width: 14px;
   height: 14px;
 }
@@ -723,6 +717,7 @@ footer {
   font-size: var(--ui-meta);
   font-weight: 400;
 }
+header button:hover:enabled,
 .dock button:hover:enabled,
 .popup button:hover:enabled,
 .active {
@@ -739,7 +734,7 @@ footer {
   background: #30d1581f;
 }
 .dock [data-state]:is([data-state='error'], [data-state='missing'], [data-state='disconnected']),
-.dock .stop, .pair .stop {
+.dock .stop, header .stop {
   color: var(--danger);
   background: #ff453a1a;
   border-color: #ff453a55;
@@ -759,22 +754,6 @@ footer {
   box-shadow: 0 2px 12px #0002;
 }
 .toggle:hover { background: var(--blue); }
-.pair {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 4px;
-  width: 100%;
-}
-.pair button {
-  min-height: 36px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow);
-}
-.pair button:hover:enabled {
-  border-color: currentColor;
-}
 .popup {
   position: absolute;
   right: 9px;
@@ -791,11 +770,11 @@ footer {
   box-shadow: 0 10px 35px #081a3933;
   z-index: 3;
 }
-.compact footer { position: static; }
+.compact footer { display: contents; }
 .compact .popup {
-  top: 28px;
+  top: calc(var(--tile-header, 28px) + 8px);
   bottom: auto;
-  max-height: calc(100% - 34px);
+  max-height: calc(100% - var(--tile-header, 28px) - 12px);
 }
 @container viewer (max-width: 970px) {
   .dock .caption, .dock small, .dock button::before { display: none; }
@@ -818,14 +797,19 @@ footer {
   .dock button { min-width: 38px; }
 }
 @container viewer (max-width: 280px) {
-  .pair span, header span { display: none; }
+  header span { display: none; }
   header strong { margin-right: auto; }
 }
+/* Preserve distinguishing suffixes such as device numbers when names are truncated. */
+@container viewer (max-width: 190px) {
+  header strong { direction: rtl; text-align: left; }
+}
+@container viewer (max-width: 160px) {
+  header { gap: 1px; padding-left: 2px; }
+  header strong { margin-left: 2px; font-size: var(--ui-meta); }
+}
 @media (pointer: coarse), (max-width: 720px) {
-  .dock button, .popup button, .pair button { min-height: 44px; }
-  header, header button { height: 32px; }
-  header button { width: 32px; }
-  .compact .popup { top: 38px; max-height: calc(100% - 44px); }
+  .dock button, .popup button { min-height: 44px; }
   .stage { padding: 5px; }
   .screen { box-shadow: 0 0 0 4px var(--bg), 0 0 0 5px var(--border); }
 }

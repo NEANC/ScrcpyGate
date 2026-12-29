@@ -20,6 +20,24 @@ function mountTile() {
   } });
 }
 
+it('keeps preview and open in the card header and moves control into the menu on narrow tiles', async () => {
+  const tile = mountTile();
+  expect(tile.find('header').exists()).toBe(false);
+  expect(tile.find('.dock [data-action="watch"]').exists()).toBe(true);
+  await tile.setProps({ grid: true, controlMode: true });
+  expect(tile.find('header [data-action="watch"]').exists()).toBe(true);
+  expect(tile.find('footer [data-action="watch"]').exists()).toBe(false);
+  expect(tile.find('header [data-action="acquire"]').exists()).toBe(true);
+  await tile.setProps({ narrow: true });
+  expect(tile.find('header [data-action="acquire"]').exists()).toBe(false);
+  await tile.get('header [data-action="grid-tools"]').trigger('click');
+  expect(tile.find('.popup [data-action="acquire"]').exists()).toBe(true);
+  expect(tile.find('.popup [data-action="rotate"]').exists()).toBe(true);
+  await tile.get('header [data-action="open"]').trigger('click');
+  expect(tile.emitted('open')).toHaveLength(1);
+  tile.unmount();
+});
+
 async function resizeVideo(video: HTMLVideoElement, width: number, height: number) {
   Object.defineProperties(video, {
     videoWidth: { configurable: true, value: width },

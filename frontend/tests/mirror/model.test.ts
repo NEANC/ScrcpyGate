@@ -33,7 +33,7 @@ describe('mirror device model', () => {
   });
 
   it('optimizes common picture height within the available rows and columns', () => {
-    expect(fitGrid(374, 720, Array(6).fill(9 / 16))).toEqual({ widths: [158, 158], height: 155 });
+    expect(fitGrid(374, 720, Array(6).fill(9 / 16))).toEqual({ widths: [158, 158], height: 189 });
     expect(fitGrid(1000, 780, Array(4).fill(16 / 9))).toEqual({ widths: [494, 494], height: 272.25 });
     expect(fitGrid(420, 250, [1, 1], 0, 20, 60)).toEqual({ widths: [200, 200], height: 190 });
   });
@@ -44,7 +44,7 @@ describe('mirror device model', () => {
     expect(fitGrid(672, 847, pair, 330).widths).toEqual([330, 330]);
     expect(fitGrid(320, 220, pair)).toEqual({ widths: [154, 154], height: 81 });
     expect(fitGrid(616, 847, pair).widths).toHaveLength(1);
-    expect(fitGrid(616, 847, pair).height).toBeCloseTo(340.5);
+    expect(fitGrid(616, 847, pair).height).toBeCloseTo(340.875);
     const four = Array(4).fill(16 / 9);
     expect(fitGrid(1691, 847, four, 522).widths).toEqual([522, 522, 522]);
     expect(fitGrid(1691, 847, four).widths).toHaveLength(2);
@@ -53,8 +53,9 @@ describe('mirror device model', () => {
   });
 
   it('balances scrolling rows when the pictures would be too small', () => {
-    expect(fitGrid(302, 450, Array(6).fill(9 / 16))).toEqual({ widths: [145, 145], height: 0 });
-    expect(fitGrid(708, 200, Array(5).fill(0.5))).toEqual({ widths: [132, 132, 132, 132, 132], height: 123 });
+    expect(fitGrid(302, 450, Array(6).fill(9 / 16))).toEqual({ widths: [145, 145], height: 99 });
+    expect(fitGrid(302, 370, Array(6).fill(9 / 16))).toEqual({ widths: [145, 145], height: 0 });
+    expect(fitGrid(708, 200, Array(5).fill(0.5))).toEqual({ widths: [132, 132, 132, 132, 132], height: 157 });
     expect(fitGrid(120, 500, [0.5])).toEqual({ widths: [120], height: 220 });
     expect(fitGrid(0, 0, [])).toEqual({ widths: [0], height: 0 });
   });
