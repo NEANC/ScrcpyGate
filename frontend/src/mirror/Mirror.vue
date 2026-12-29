@@ -87,7 +87,10 @@ const axis = computed(() => (stacked.value ? 'height' : 'width'));
 const zoom = computed(() => prefs.value.zoom);
 const automatic = computed({
   get: () => prefs.value.automatic,
-  set: (value: boolean) => { prefs.value.automatic = value; },
+  set: (value: boolean) => {
+    prefs.value.automatic = value;
+    rememberView();
+  },
 });
 const fps = ref(Number(preference('scrcpygate-grid-fps')) || 1);
 const watchAuto = ref(preference('scrcpygate-watch-auto-control') === '1');
@@ -129,7 +132,10 @@ const touch = window.matchMedia?.('(pointer: coarse)').matches;
 const directionKey = computed(() => previews.value ? 'gridDirection' : 'singleDirection');
 const orientation = computed({
   get: () => prefs.value[directionKey.value] || (narrow.value || touch ? 'portrait' : 'auto'),
-  set(value: Orientation) { prefs.value[directionKey.value] = value; },
+  set(value: Orientation) {
+    prefs.value[directionKey.value] = value;
+    rememberView();
+  },
 });
 // Console slots stay fixed while a decoder starts, stops or switches protocols.
 const portrait = computed(() => orientation.value === 'portrait');
@@ -185,6 +191,7 @@ const division = computed({
   set: (value: number) => {
     const total = paneSize.value[axis.value];
     if (total > 0) prefs.value[axis.value] = value / total;
+    rememberView();
   },
 });
 
@@ -407,6 +414,15 @@ function dispose(id: string) {
   ratios.value.delete(id);
 }
 
+// Save the view on explicit interaction, never just because the viewport changed.
+function rememberView() {
+  const saved = prefs.value;
+  saved.mode = mode.value;
+  saved.selected = selected.value;
+  if (isSplit.value && session.is_admin) saved.linked = linked.value;
+  if (showEditor.value && current.value) saved.config = current.value;
+}
+
 // Keep a playing single viewer when opening its editor. Additions switch to the low-rate grid.
 function layout(next: Layout) {
   if ((next === 'grid' && !session.is_admin) || (next === 'split' && !visibleAlas.value)) return;
@@ -420,9 +436,7 @@ function layout(next: Layout) {
   }
   if (next === 'single' && isSplit.value && linked.value.length) selected.value = linked.value[0];
   mode.value = next;
-  prefs.value.mode = next;
-  if (next === 'single') prefs.value.selected = selected.value;
-  if (next === 'split' && session.is_admin) prefs.value.linked = linked.value;
+  rememberView();
   if (next !== 'single' && location.search) {
     const url = new URL(location.href);
     url.searchParams.delete('device');
@@ -436,9 +450,9 @@ function layout(next: Layout) {
 function openConfig(item: Instance) {
   if (!visibleAlas.value) return;
   current.value = item.config_name;
-  prefs.value.config = current.value;
   sidebarOpen.value = false;
   if (!showEditor.value) layout('alas');
+  else rememberView();
 }
 
 // Start only requested and authorized tiles. The gateway caps concurrent previews.
@@ -464,7 +478,7 @@ async function choose(id: string, open = false) {
   if (isSplit.value && session.is_admin && !open) {
     if (linked.value.includes(id)) {
       linked.value = linked.value.filter((x) => x !== id);
-      prefs.value.linked = linked.value;
+      rememberView();
       return;
     }
     if (!d.online || linked.value.length >= 12) {
@@ -474,14 +488,14 @@ async function choose(id: string, open = false) {
     const restart = keepLive.value;
     keepLive.value = false;
     linked.value = [...linked.value, id];
-    prefs.value.linked = linked.value;
+    rememberView();
     await start(restart ? linked.value : [id]);
     return;
   }
   sidebarOpen.value = false;
   if (open || isGrid.value || mode.value === 'alas') layout('single');
   selected.value = id;
-  prefs.value.selected = id;
+  rememberView();
   const url = new URL(location.href);
   url.searchParams.set('device', id);
   history.replaceState(null, '', url);

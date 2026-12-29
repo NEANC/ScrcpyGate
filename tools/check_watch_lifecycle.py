@@ -509,6 +509,12 @@ def check_mirror(page, url):
     assert tiles.first.bounding_box()["width"] == tiles.last.bounding_box()["width"]
     fit.click()
     assert tiles.first.bounding_box() == before
+    # Mobile selection stays separate from the desktop console, and restores without control.
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.reload()
+    expect(page.locator(".workspace.split .tile")).to_have_count(2)
+    expect(page.locator(".tile.playing, .tile.synced, .tile.owned")).to_have_count(0)
+    expect(page.locator('[data-grid="control"]')).to_have_attribute("aria-pressed", "false")
     print("Linked views and synchronized controls OK")
 
 
