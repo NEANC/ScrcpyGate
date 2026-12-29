@@ -9,7 +9,7 @@ vi.mock('../../src/api', async (importOriginal) => ({
 }));
 
 describe('Users', () => {
-  beforeEach(() => request.mockReset());
+  beforeEach(() => { request.mockReset(); });
 
   it('loads users from the server and saves account role changes', async () => {
     request.mockImplementation((path: string, options?: { method?: string }) => {
@@ -266,7 +266,7 @@ describe('Users', () => {
 
   it('confirms deletion with the administrator password expected by the server', async () => {
     request.mockImplementation((path: string, options?: { method?: string }) => {
-      if (path === '/api/admin/users' && options?.method === 'DELETE') return Promise.resolve({});
+      if (path === '/api/admin/users/operator' && options?.method === 'DELETE') return new Promise(() => {});
       if (path === '/api/admin/users')
         return Promise.resolve({
           users: [{ username: 'operator', role: 'user', enabled: true, expires_at: null, alas_visible: true }],
@@ -287,6 +287,9 @@ describe('Users', () => {
       .find((button) => button.text().includes('确认删除'))!
       .trigger('click');
     await flushPromises();
+    expect(wrapper.get('dialog .danger').attributes('disabled')).toBeDefined();
+    expect(wrapper.get('dialog .danger').text()).toContain('删除中');
+    wrapper.unmount();
     expect(request).toHaveBeenCalledWith(
       '/api/admin/users/operator',
       expect.objectContaining({ method: 'DELETE', body: { current_password: 'admin-pass' } }),
