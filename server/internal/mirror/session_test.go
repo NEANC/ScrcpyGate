@@ -172,6 +172,38 @@ func TestDecoderRecovery(t *testing.T) {
 	s.manager.readers.Wait()
 }
 
+// TestStillFallback models a ReDroid encoder that only applies a sync request on its next output.
+func TestStillFallback(t *testing.T) {
+	t.Setenv("VIDEO_QUEUE_MAXSIZE", "24")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &Source{RTC: &rtc.Stream{}, syncRequests: make(chan struct{}, 1)}
+	v := &Viewer{ID: "rtc", playing: true, Frames: make(chan []byte, 24)}
+	s := &Session{manager: &Manager{cfg: cfg}, source: src, viewers: map[string]*Viewer{v.ID: v}}
+	var next, requests uint32
+	for seq := uint32(1); seq <= 28; seq++ {
+		s.publish(src, Frame{Seq: seq, Key: seq == 1 || seq == next, Data: []byte{1}})
+		select {
+		case <-src.syncRequests:
+			requests++
+			next = seq + 2
+		default:
+		}
+	}
+	s.Playing(v, src.RTC, false)
+	if v.waiting || requests != 1 || len(v.Frames) != 29-int(next) {
+		t.Fatalf("no complete chain for a static screen: waiting=%v, requests=%d", v.waiting, requests)
+	}
+	for seq := next; seq <= 28; seq++ {
+		data := <-v.Frames
+		if be.Uint32(data[8:]) != seq || (data[5]&1 != 0) != (seq == next) {
+			t.Fatalf("incomplete fallback at frame %d", seq)
+		}
+	}
+}
+
 // TestIdleRejoinWithoutCache models a static ReDroid screen after its last complete GOP overflowed.
 func TestIdleRejoinWithoutCache(t *testing.T) {
 	t.Setenv("VIDEO_QUEUE_MAXSIZE", "2")

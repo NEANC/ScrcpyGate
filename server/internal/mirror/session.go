@@ -679,6 +679,11 @@ func (s *Session) publish(src *Source, f Frame) {
 		if len(s.cache) < limit && s.cached+len(data) <= maxBytes {
 			s.cache = append(s.cache, data)
 			s.cached += len(data)
+			// Request once while frames are still flowing. A static encoder may
+			// never process a request sent after the join cache has overflowed.
+			if !f.Key && !f.Legacy && len(s.cache) == limit*3/4 {
+				src.RequestSyncFrame()
+			}
 		} else {
 			s.cache = nil
 			s.cached = 0
