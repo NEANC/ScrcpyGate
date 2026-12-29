@@ -221,6 +221,23 @@ describe('mirror workbench', () => {
     page.unmount();
   });
 
+  it('retains preview zoom at both endpoints independently of ALAS', async () => {
+    for (const value of ['20', '150']) {
+      const page = mountWorkbench();
+      await flushPromises();
+      await page.get('[data-layout="grid"]').trigger('click');
+      const slider = page.get<HTMLInputElement>('.zoom');
+      expect([slider.element.min, slider.element.max, slider.element.step]).toEqual(['20', '150', '5']);
+      await slider.setValue(value);
+      page.unmount();
+      const again = mountWorkbench();
+      await flushPromises();
+      expect(again.get<HTMLInputElement>('.zoom').element.value).toBe(value);
+      expect(localStorage.getItem('scrcpygate-alas-scale:operator')).toBeNull();
+      again.unmount();
+    }
+  });
+
   it('remembers ALAS zoom separately and removes the toolbar outside the editor', async () => {
     localStorage.setItem('scrcpygate-alas-scale:operator', 'bad');
     const page = mountWorkbench();

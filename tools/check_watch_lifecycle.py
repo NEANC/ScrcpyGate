@@ -403,7 +403,11 @@ def check_mirror(page, url):
         header.scrollWidth <= header.clientWidth && header.querySelector('strong').offsetWidth > 0
     """)
     zoom = page.locator(".bar .zoom")
+    zoom.press("End")
+    expect(zoom).to_have_value("150")
     zoom.press("Home")
+    expect(zoom).to_have_value("20")
+    zoom.press("ArrowRight")
     expect(zoom).to_have_value("25")
     drag(divider, dx=354 - pane.bounding_box()["width"])
     page.wait_for_function("document.querySelector('.tile').offsetWidth === 330")

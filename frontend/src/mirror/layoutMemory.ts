@@ -2,6 +2,8 @@ import { reactive, watch } from 'vue';
 import { preference } from '../app';
 import type { Layout, Orientation } from './model';
 
+export const previewZoom = { min: 20, max: 150, step: 5 };
+
 interface WorkspaceLayout {
   mode: Layout;
   selected: string;
@@ -37,7 +39,7 @@ export function layoutMemory(username: string, screen: 'phone' | 'desktop') {
     linked: Array.isArray(data.linked) ? data.linked.filter(id => typeof id === 'string').slice(0, 12) : [],
     automatic: data.automatic === true,
     collapsed: data.collapsed === true,
-    zoom: Number.isFinite(zoom) && zoom >= 25 && zoom <= 100 && zoom % 5 === 0 ? zoom : 40,
+    zoom: Number.isFinite(zoom) && zoom >= previewZoom.min && zoom <= previewZoom.max && zoom % previewZoom.step === 0 ? zoom : 40,
     width: ratio(data.width),
     height: ratio(data.height),
     gridDirection: grid === 'portrait' || grid === 'landscape' ? grid : 'device',

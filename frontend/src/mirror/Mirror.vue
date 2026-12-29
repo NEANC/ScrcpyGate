@@ -28,7 +28,7 @@ import AlasTools from './AlasTools.vue';
 import DeviceSidebar from './DeviceSidebar.vue';
 import Divider from './Divider.vue';
 import ViewerTile from './ViewerTile.vue';
-import { layoutMemory } from './layoutMemory';
+import { layoutMemory, previewZoom } from './layoutMemory';
 import {
   fitGrid,
   minTileWidth,
@@ -618,9 +618,9 @@ onBeforeUnmount(() => {
           <button :aria-pressed="automatic" :title="t('自动排列', 'Auto fit')" :aria-label="t('自动排列', 'Auto fit')" data-grid="fit" @click="automatic = !automatic">
             <Grid2X2 /><span>{{ t('自动排列', 'Auto fit') }}</span>
           </button>
-          <span>{{ t('缩放', 'Zoom') }}</span>
-          <input class="zoom" type="range" min="25" max="100" step="5" :value="zoom"
-            :aria-label="t('缩放', 'Zoom')" @input="resizePreview" />
+          <span>{{ t('投屏缩放', 'Preview zoom') }}</span>
+          <input class="zoom" type="range" v-bind="previewZoom" :value="zoom"
+            :aria-label="t('投屏缩放', 'Preview zoom')" :aria-valuetext="zoom + '%'" @input="resizePreview" />
           <span>{{ automatic ? t('自动', 'Auto') : zoom + '%' }}</span>
           <select v-model.number="fps" :aria-label="t('预览帧率', 'Preview rate')">
             <option v-for="n in [1, 2, 5, 10]" :key="n" :value="n">{{ n }} fps</option>
@@ -819,12 +819,10 @@ onBeforeUnmount(() => {
             </select>
           </label>
           <label v-if="previews" class="field">
-            {{ t('缩放', 'Zoom') }} · {{ automatic ? t('自动', 'Auto') : zoom + '%' }}
+            {{ t('投屏缩放', 'Preview zoom') }} · {{ automatic ? t('自动', 'Auto') : zoom + '%' }}
             <input
               type="range"
-              min="25"
-              max="100"
-              step="5"
+              v-bind="previewZoom"
               :value="zoom"
               @input="resizePreview"
             />
