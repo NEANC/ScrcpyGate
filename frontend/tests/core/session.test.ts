@@ -3,6 +3,7 @@ import { effectScope, nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
 import { syncPreferences, refreshSession, session, t, locale } from '../../src/app';
 import Dialog from '../../src/components/Dialog.vue';
+import App from '../../src/App.vue';
 
 it('discards the previous role even when an old session request finishes late', async () => {
   let done!: (res: Response) => void;
@@ -29,6 +30,22 @@ it('switches interface copy while leaving user data to Vue text interpolation', 
   expect(t('测试', 'Test')).toBe('Test');
   locale.value = 'zh-CN';
   expect(t('测试', 'Test')).toBe('测试');
+});
+
+it('does not auto-login a second tab after its shared session is revoked', async () => {
+  const replace = vi.fn();
+  vi.stubGlobal('location', { origin: location.origin, pathname: '/mirror', replace });
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+  session.oidc_enabled = true;
+  const w = mount(App);
+  try {
+    document.dispatchEvent(new Event('scrcpygate:auth-invalid'));
+    expect(replace).toHaveBeenCalledWith('/login?local=1');
+  } finally {
+    w.unmount();
+    vi.unstubAllGlobals();
+    session.oidc_enabled = false;
+  }
 });
 
 it('uses negotiated locale until the user explicitly chooses one', async () => {

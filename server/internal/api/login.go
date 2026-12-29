@@ -30,10 +30,14 @@ func (s *Server) challenge(w http.ResponseWriter, r *http.Request) {
 		if minimum < 1 || minimum > 256 {
 			minimum = 12
 		}
-		reply(w, 200, M{
+		policy := M{
 			"challenge": nil, "captcha_enabled": st.Enabled && st.Captcha, "captcha_required": st.Required,
 			"setup_required": setup, "min_password_length": minimum,
-		})
+		}
+		if !setup && s.oidc != nil && s.oidc.originMatches(r) {
+			policy["oidc"] = s.oidc.mode
+		}
+		reply(w, 200, policy)
 		return
 	}
 	c, retry, e := s.guard.Issue(u.ip, auth.Normalize(r.URL.Query().Get("user")), st.Failures)
@@ -165,6 +169,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "login state unavailable")
 		return
 	}
+	s.finishLogin(w, r, sid, age)
+}
+
+// finishLogin checks that the new session survived before publishing a cookie.
+func (s *Server) finishLogin(w http.ResponseWriter, r *http.Request, sid string, age int) {
+	u := current(r)
+	var e error
 	u.Session, e = s.guard.Session(sid)
 	if e != nil || u.Name == "" {
 		fail(w, 401, "session revoked")
@@ -178,7 +189,16 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 // me returns current account status plus the session's CSRF token.
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	u := current(r)
-	reply(w, 200, M{"user": u.Public(), "csrf_token": u.CSRF})
+	user := u.Public()
+	if s.oidc != nil && s.oidc.originMatches(r) {
+		var linked bool
+		if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM oidc_links WHERE username=?)", u.Name).Scan(&linked); err != nil {
+			fail(w, 503, "account unavailable")
+			return
+		}
+		user["oidc_enabled"], user["oidc_linked"] = true, linked
+	}
+	reply(w, 200, M{"user": user, "csrf_token": u.CSRF})
 }
 
 // logout revokes the stored session before clearing the cookie.
@@ -192,7 +212,11 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	s.cookieValue(w, "", -1)
 	u.action = "logout"
 	if r.URL.Path == "/logout" {
-		http.Redirect(w, r, "/login", 302)
+		path := "/login"
+		if s.oidc != nil {
+			path += "?local=1"
+		}
+		http.Redirect(w, r, path, 302)
 		return
 	}
 	reply(w, 200, M{"ok": true})

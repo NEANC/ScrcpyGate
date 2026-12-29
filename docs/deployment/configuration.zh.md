@@ -36,6 +36,32 @@ PUBLIC_BASE_URL=https://gate.example.com
 
 升级时将移除 GeoIP 地区访问限制。如果现有数据库中的 `geo_mode=enforce` 已启用，请在升级前先于反向代理配置等效的国家访问规则。升级后 ScrcpyGate 不再读取或执行这项设置。
 
+## OIDC 单点登录
+
+默认关闭。独立版和整套版都无需增加容器。先完成本地管理员初始化，配置 [HTTPS 反向代理](guide.zh.md#安全与反向代理)，再选择一个签发方。
+
+- **只有 Pocket ID** 时，直接在 [Pocket ID](https://pocket-id.org/docs/setup/connect-an-app) 创建机密客户端。通行密钥由 Pocket ID 验证。
+- **已有 Tinyauth** 时，可以让 [Tinyauth 使用 Pocket ID 登录](https://tinyauth.app/docs/guides/pocket-id/)，再启用其 [OIDC 服务端](https://tinyauth.app/docs/guides/oidc/)，为 ScrcpyGate 单独创建客户端。网关填写 Tinyauth 的签发地址和客户端凭据。若需要本地登录入口，请让浏览器能直接访问网关的登录页和回调，避免在整个站点前强制二次认证。
+
+在签发方登记回调地址 `https://gate.example.com/auth/oidc/callback`，替换为自己的域名和非标准端口。允许目标用户访问客户端。服务需支持 OIDC Discovery、授权码流程及 `openid` 范围，网关使用 PKCE S256。浏览器与网关都应能访问签发方并信任其 HTTPS 证书。
+
+在网关的 `.env` 中设置以下变量，使用签发方公布的准确 issuer。密钥也可通过 `OIDC_CLIENT_SECRET_FILE` 指定容器内挂载的文件路径，二者只填一个。
+
+```dotenv
+PUBLIC_BASE_URL=https://gate.example.com
+OIDC_ISSUER=https://id.example.com
+OIDC_CLIENT_ID=替换为客户端标识
+OIDC_CLIENT_SECRET=替换为客户端密钥
+OIDC_AUTO_LOGIN=false
+```
+
+1. 按[从零配置开始](#从零配置开始)重建网关。使用 `docker run` 时把同样的环境变量传给网关并保留数据卷。
+2. 首次用原密码登录，点击头像 → **账户设置 → 绑定单点登录**。输入当前密码，在身份服务完成授权。每个账户只能绑定一个外部身份，依据签发方和用户标识（`iss`、`sub`）匹配。网关不按邮箱或用户名自动开户、合并或授予管理权限。
+3. 退出后点击 **单点登录** 进行验证。管理员进入管理后台，普通用户进入投屏工作台。原有设备、ALAS 授权、禁用和到期规则继续生效。要求改密时请先用本地密码登录。
+4. 验证通过后可设 `OIDC_AUTO_LOGIN=true` 并重建网关。访问 `/login?local=1` 可跳过自动跳转。退出 ScrcpyGate 仅结束当前网关会话，公用设备还需退出身份服务。
+
+**恢复和迁移**　解除绑定会撤销该账户所有单点登录会话。管理员重置密码和 `reset-admin` 也会解除绑定，用户自行改密则保留绑定。删除 OIDC 环境变量并重建网关可停用单点登录，保留本地密码和绑定。更换签发方、客户端或导致 `sub` 改变的用户名时，先解除旧绑定再重新绑定。需要立即停用用户时，请在 ScrcpyGate 中禁用该账号，身份服务的会话变化不会自动注销网关会话。
+
 ## 在后台调整
 
 - **设备管理** 只需 ADB 地址。修改网络设置后可以再次检查连接。

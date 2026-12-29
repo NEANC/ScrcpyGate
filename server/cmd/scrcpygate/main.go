@@ -58,6 +58,9 @@ func resetAdmin(s *storage.Store, password string) error {
 	if _, err = tx.Exec("DELETE FROM sessions WHERE username='admin'"); err != nil {
 		return err
 	}
+	if _, err = tx.Exec("DELETE FROM oidc_links WHERE username='admin'"); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

@@ -36,6 +36,34 @@ A proxy on the same Docker network can target `http://scrcpygate:5000` directly.
 
 On upgrade, GeoIP region restrictions are removed. If `geo_mode=enforce` was enabled in the existing database, configure the equivalent country access rule in the reverse proxy before upgrading. ScrcpyGate no longer applies the saved setting.
 
+## OIDC single sign-on
+
+Both Compose variants use local accounts by default. You can enable sign-in with an existing identity provider later. Set up the local administrator and [HTTPS proxy](guide.md#security-model) first, then choose one issuer.
+
+- **Pocket ID** can verify passkeys directly. Create a confidential client in [Pocket ID](https://pocket-id.org/docs/setup/connect-an-app).
+- **Tinyauth** can [delegate sign-in to Pocket ID](https://tinyauth.app/docs/guides/pocket-id/) and act as an [OIDC server](https://tinyauth.app/docs/guides/oidc/). Create a separate client for ScrcpyGate in Tinyauth and use its issuer and credentials below. To keep local login available, allow the browser to reach the gateway sign-in and callback pages without an additional site-wide authentication challenge.
+
+Register `https://gate.example.com/auth/oidc/callback` with your hostname and any nonstandard port. Grant the intended users access to the client. The provider needs OIDC discovery, the authorization code flow and the `openid` scope. The gateway uses PKCE S256. Both the browser and the gateway need to reach the provider and trust its HTTPS certificate.
+
+Set the following in the gateway's `.env` using the provider's exact issuer. To read a mounted secret, replace `OIDC_CLIENT_SECRET` with `OIDC_CLIENT_SECRET_FILE` pointing to the file inside the container.
+
+```dotenv
+PUBLIC_BASE_URL=https://gate.example.com
+OIDC_ISSUER=https://id.example.com
+OIDC_CLIENT_ID=<client-id>
+OIDC_CLIENT_SECRET=<client-secret>
+OIDC_AUTO_LOGIN=false
+```
+
+1. [Recreate the gateway](#start-without-configuration-files). With `docker run`, supply the same environment variables and reuse the data volume.
+2. Sign in with your local password. Select your avatar → **Account settings → Link single sign-on**. Confirm your password and authorize the app. Each local account can link one identity. The gateway matches the issuer and subject (`iss`, `sub`). It never creates, merges or promotes accounts based on a name or email.
+3. Sign out and choose **Single sign-on**. Admins land in Administration and other users in the casting workspace. Local device and ALAS permissions, account status and expiry still apply. Complete any mandatory password change locally first.
+4. To redirect automatically, set `OIDC_AUTO_LOGIN=true` and recreate the gateway. Use `/login?local=1` to skip the redirect. Signing out ends the current gateway session. On shared devices, sign out of the provider too.
+
+**Recovery and migration**
+
+Unlinking ends all OIDC sessions for the account. An administrator password reset or `reset-admin` also unlinks the identity. Changing your own password preserves the link. Remove the OIDC variables and recreate the gateway to disable SSO while retaining local credentials and links. Unlink and relink when changing providers, clients or a username that changes the subject. To revoke access immediately, disable the local account in ScrcpyGate. Changes to provider sessions do not end existing gateway sessions.
+
 ## Admin settings
 
 - **Devices** accepts an ADB address. Check the connection again after network changes.

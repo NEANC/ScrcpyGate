@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref } from 'vue';
-import { AlertCircle, LogOut, MonitorX } from '@lucide/vue';
+import { AlertCircle, LogOut, MonitorX, ShieldCheck } from '@lucide/vue';
 import Dialog from './Dialog.vue';
 import { request } from '../api';
-import { dateTime, errorText, logout, session, t, toast } from '../app';
+import { dateTime, errorText, logout, returnToLogin, session, t, toast } from '../app';
 
 const emit = defineEmits<{ close: [] }>();
 const current = ref(''),
@@ -11,7 +11,31 @@ const current = ref(''),
   confirm = ref('');
 const error = ref(''),
   busy = ref(false);
-const revoking = ref(false);
+const mode = ref<'password' | 'revoke' | 'oidc'>('password');
+
+// Clear stale credentials when switching between sensitive actions.
+function select(action: typeof mode.value) {
+  current.value = next.value = confirm.value = error.value = '';
+  mode.value = action;
+}
+
+// Binding leaves for the provider. Unlinking keeps password sessions signed in.
+async function changeOIDC() {
+  const body = { current_password: current.value };
+  if (!session.oidc_linked) {
+    const { url } = await request<{ url: string }>('/api/account/oidc', { method: 'POST', body });
+    location.assign(url);
+    return;
+  }
+  const result = await request<{ signed_out: boolean }>('/api/account/oidc', { method: 'DELETE', body });
+  if (result.signed_out) {
+    returnToLogin();
+    return;
+  }
+  session.oidc_linked = false;
+  select('password');
+  toast(t('已解除单点登录绑定', 'Single sign-on unlinked'), 'success');
+}
 
 // A password rotation invalidates the old CSRF token and every open socket.
 async function submit() {
@@ -21,13 +45,15 @@ async function submit() {
     error.value = t('请填写当前密码', 'Enter your current password');
     return;
   }
-  if (!revoking.value && next.value !== confirm.value) {
+  if (mode.value === 'password' && next.value !== confirm.value) {
     error.value = t('两次输入的新密码不一致', 'Passwords do not match');
     return;
   }
   busy.value = true;
   try {
-    if (revoking.value) {
+    if (mode.value === 'oidc') {
+      await changeOIDC();
+    } else if (mode.value === 'revoke') {
       await request('/api/security/sessions/revoke-others', {
         method: 'POST',
         body: { current_password: current.value },
@@ -93,11 +119,18 @@ async function close() {
         }}
       </p>
       <form class="stack" @submit.prevent="submit">
+        <p v-if="mode === 'oidc'" class="hint">
+          {{
+            session.oidc_linked
+              ? t('解除绑定会退出所有单点登录会话。', 'Unlinking signs out all single sign-on sessions.')
+              : t('确认当前密码后，将跳转到身份服务绑定你的账号。', 'Confirm your password to link your account at the identity provider.')
+          }}
+        </p>
         <label class="field">
           {{ t('当前密码', 'Current password') }}
           <input required v-model="current" autocomplete="current-password" type="password" autofocus />
         </label>
-        <template v-if="!revoking">
+        <template v-if="mode === 'password'">
           <label class="field">
             {{ t('新密码', 'New password') }}
             <input required v-model="next" autocomplete="new-password" type="password" />
@@ -108,29 +141,36 @@ async function close() {
           </label>
           <p class="muted">{{ t('保存后，其他设备将退出登录。', 'This will sign out other devices.') }}</p>
         </template>
-        <p v-else>
+        <p v-else-if="mode === 'revoke'">
           {{ t('此账户在其他设备上的会话将立即结束。', 'All other sessions will end immediately.') }}
         </p>
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <div class="actions">
-          <button
-            type="button"
-            v-if="!session.must_change_password"
-            class="btn"
-            :disabled="busy"
-            @click="
-              revoking = !revoking;
-              error = '';
-            "
-          >
-            <MonitorX />
-            {{ revoking ? t('返回', 'Back') : t('退出其他设备', 'Sign out other devices') }}
+          <button type="button" v-if="mode !== 'password'" class="btn" :disabled="busy" @click="select('password')">
+            {{ t('返回', 'Back') }}
           </button>
-          <button class="btn primary" :disabled="busy">
-            {{ revoking ? t('确认退出', 'Confirm sign out') : t('保存新密码', 'Update password') }}
+          <button type="button" v-else-if="!session.must_change_password" class="btn" :disabled="busy" @click="select('revoke')">
+            <MonitorX />
+            {{ t('退出其他设备', 'Sign out other devices') }}
+          </button>
+          <button v-if="mode === 'oidc'" class="btn primary" :disabled="busy">
+            {{ session.oidc_linked ? t('确认解除绑定', 'Confirm unlink') : t('前往绑定', 'Continue to provider') }}
+          </button>
+          <button v-else class="btn primary" :disabled="busy">
+            {{ mode === 'revoke' ? t('确认退出', 'Confirm sign out') : t('保存新密码', 'Update password') }}
           </button>
         </div>
       </form>
+      <button
+        v-if="session.oidc_enabled && session.is_active && !session.must_change_password && mode === 'password'"
+        id="account-oidc"
+        class="btn"
+        :disabled="busy"
+        @click="select('oidc')"
+      >
+        <ShieldCheck />
+        {{ session.oidc_linked ? t('解除单点登录绑定', 'Unlink single sign-on') : t('绑定单点登录', 'Link single sign-on') }}
+      </button>
       <button class="btn danger" @click="logout">
         <LogOut />
         {{ t('退出登录', 'Sign out') }}

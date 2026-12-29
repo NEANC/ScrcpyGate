@@ -4,11 +4,14 @@ go 1.27.0
 
 require (
 	github.com/coder/websocket v1.8.17
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-chi/chi/v5 v5.5.0
+	github.com/go-jose/go-jose/v4 v4.1.8
 	github.com/pgaskin/go-adb v0.0.0-20261212231850-c045584c3d6d
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/crypto v0.62.0
 	golang.org/x/net v0.65.0
+	golang.org/x/oauth2 v0.38.0
 	modernc.org/sqlite v1.64.0
 )
 

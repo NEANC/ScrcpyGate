@@ -7,6 +7,8 @@
     "login_failed": ["登录失败", "Sign in failed"],
     "login_rate_limited": ["登录请求被限流", "Sign-in rate limited"],
     "logout": ["退出登录", "Sign out"],
+    "account_oidc_link": ["绑定单点登录", "Link single sign-on"],
+    "account_oidc_unlink": ["解除单点登录绑定", "Unlink single sign-on"],
     "user_created": ["创建用户", "Create user"],
     "user_updated": ["更新用户", "Update user"],
     "user_deleted": ["删除用户", "Delete user"],

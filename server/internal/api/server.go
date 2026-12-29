@@ -35,6 +35,7 @@ type Server struct {
 	cfg          *config.Config
 	events       *audit.Log
 	guard        *auth.Guard
+	oidc         *oidcLogin
 	cookie       string
 	root         string
 	version      string
@@ -69,6 +70,14 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s := &Server{Mux: chi.NewRouter(), db: db, cfg: c, events: events, guard: g, root: root, version: strings.TrimPrefix(pages.Version, "v"), cookie: "wsid"}
 	if c.Bool("SESSION_COOKIE_SECURE", false) || strings.HasPrefix(c.String("PUBLIC_BASE_URL", ""), "https://") {
 		s.cookie = "__Host-wsid"
+	}
+	s.oidc = newOIDC(c)
+	var issuer, clientID string
+	if s.oidc != nil {
+		issuer, clientID = s.oidc.issuer, s.oidc.oauth.ClientID
+	}
+	if e = g.RevokeStaleOIDC(issuer, clientID); e != nil {
+		return nil, e
 	}
 	s.logs.server = s
 	s.live.init()
@@ -107,6 +116,16 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s.Head("/static/assets/*", web.Asset)
 	s.Get("/api/auth/challenge", s.challenge)
 	s.Post("/api/auth/login", s.login)
+	if s.oidc != nil {
+		s.Get("/auth/oidc/callback", func(w http.ResponseWriter, r *http.Request) {
+			// The same-origin completion POST receives Strict cookies even after a cross-site redirect.
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			r.URL.Path = "/login"
+			pages.Serve(w, r, "", "", false)
+		})
+		s.Post("/api/auth/oidc/start", s.oidcStart)
+		s.Post("/api/auth/oidc/finish", s.oidcFinish)
+	}
 	s.Get(webUIPath+"socket", s.webUISocket)
 	s.Group(func(r chi.Router) {
 		r.Use(s.authorize)
@@ -153,6 +172,10 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Post("/api/auth/logout", s.logout)
 		r.Post("/logout", s.logout)
 		r.Put("/api/account/password", s.password)
+		if s.oidc != nil {
+			r.Post("/api/account/oidc", s.oidcAccount)
+			r.Delete("/api/account/oidc", s.oidcAccount)
+		}
 		r.Post("/api/account/password-reminder/dismiss", s.dismiss)
 		r.Post("/api/admin/alas/check", s.alasCheck)
 		r.Get("/api/admin/alas/configs", s.alasCatalog)

@@ -108,6 +108,12 @@ CREATE TABLE IF NOT EXISTS users (
             password_reminder_pending INTEGER NOT NULL DEFAULT 0 CHECK(password_reminder_pending IN (0, 1)),
             qq TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS oidc_links (
+    username TEXT PRIMARY KEY NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+    issuer TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    UNIQUE (issuer, subject)
+);
 CREATE TABLE IF NOT EXISTS devices (
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
@@ -168,6 +174,11 @@ CREATE TABLE IF NOT EXISTS sessions (
             client_ip TEXT,
             user_agent TEXT,
             device_id TEXT
+);
+CREATE TABLE IF NOT EXISTS oidc_sessions (
+    sid TEXT PRIMARY KEY NOT NULL REFERENCES sessions(sid) ON DELETE CASCADE ON UPDATE CASCADE,
+    issuer TEXT NOT NULL,
+    client_id TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS audit_integrity_state (
             singleton INTEGER PRIMARY KEY CHECK(singleton = 1),

@@ -65,7 +65,14 @@ func TestAccountAdministration(t *testing.T) {
 	if s.canDevice("staff", "d", false) {
 		t.Fatal("admin grants survived demotion")
 	}
+	if _, e = db.Exec("INSERT INTO oidc_links VALUES('staff','https://id.example','viewer')"); e != nil {
+		t.Fatal(e)
+	}
 	update(`{"username":"staff","password":"demo-changed-password","current_password":"demo-login-password"}`, 200)
+	var linked bool
+	if e = db.QueryRow("SELECT EXISTS(SELECT 1 FROM oidc_links WHERE username='staff')").Scan(&linked); e != nil || linked {
+		t.Fatal("password reset left an external login", e)
+	}
 	if w = call(s, "DELETE", path+"/staff", `{"current_password":"demo-login-password"}`, admin, key); w.Code != 200 || strings.Contains(w.Body.String(), `"staff"`) {
 		t.Fatal(w.Code, w.Body)
 	}

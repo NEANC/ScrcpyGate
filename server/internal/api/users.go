@@ -240,6 +240,9 @@ func (s *Server) updateAccount(name string, m M, hash string, exists, remove boo
 	if e == nil && revoke {
 		_, e = tx.Exec("DELETE FROM sessions WHERE username=?", name)
 	}
+	if e == nil && exists && hash != "" {
+		_, e = tx.Exec("DELETE FROM oidc_links WHERE username=?", name)
+	}
 	if e == nil && (revoke || after.must) {
 		_, e = tx.Exec("DELETE FROM control_locks WHERE username=?", name)
 	}

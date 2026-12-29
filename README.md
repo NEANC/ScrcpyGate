@@ -59,6 +59,8 @@ When you create the first administrator, the gateway assigns `ReDroid 01` and th
 
 Proxy HTTPS and WebSockets to `127.0.0.1:5000`. Set `PUBLIC_BASE_URL=https://gate.example.com` in `.env` with your domain and recreate the gateway. Keep ADB and ALAS private. Both files publish UDP 5001 for WebRTC. If direct UDP is unavailable, streaming continues over WebSocket. [Nginx example](docs/deployment/guide.md#security-model)
 
+Local password login works by default. Existing users can [link an OIDC account](docs/deployment/configuration.md#oidc-single-sign-on) after deployment to use Pocket ID passkeys directly or sign in through Tinyauth. Device and ALAS permissions stay with the local account.
+
 ## Screenshots
 
 | Multi-device previews | Device management |

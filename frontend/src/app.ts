@@ -14,6 +14,8 @@ export interface User {
   expires_at: number | null;
   is_active: boolean;
   alas_visible: boolean;
+  oidc_enabled?: boolean;
+  oidc_linked?: boolean;
   expiration_state?: string;
   remaining_seconds?: number;
 }
@@ -59,11 +61,16 @@ export async function refreshSession() {
   if (stamp === revision) Object.assign(session, user);
 }
 
+// A revocation reaches every tab. None may silently restore the shared cookie.
+export function returnToLogin() {
+  location.replace(session.oidc_enabled ? '/login?local=1' : '/login');
+}
+
 // Revoke the current session before returning to the sign-in page.
 export async function logout() {
   try {
     await request('/api/auth/logout', { method: 'POST' });
-    location.replace('/login');
+    returnToLogin();
   } catch (e) {
     toast(errorText(e), 'error');
   }

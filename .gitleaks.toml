@@ -5,3 +5,8 @@ useDefault = true
 description = "Go module checksum for SQLite's modernc.org/token dependency"
 regexTarget = "line"
 regexes = ['''modernc\.org/token v1\.1\.0 h1:Xl7Ap9dKaEs5kLoOQeQmPWevfnk/DM5qcLcYlA8ys6Y''']
+
+[[allowlists]]
+description = "Verified Go module checksum for golang.org/x/oauth2 v0.38.0"
+regexTarget = "line"
+regexes = ['''golang\.org/x/oauth2 v0\.38\.0 h1:uW7XQbcu1eoiQS7uMJvLOjPMl04bTbmY1VeRPxvbspI=''']

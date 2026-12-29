@@ -25,5 +25,5 @@ export const navigation = [
   { path: '/push', view: 'admin/Push', title: () => t('通知推送', 'Notifications'), icon: BellRing },
   { path: '/site', view: 'settings/Site', title: () => t('站点设置', 'Site settings'), icon: Settings2 },
 ];
-export const login = location.pathname === '/login';
+export const login = location.pathname === '/login' || location.pathname === '/auth/oidc/callback';
 export const admin = navigation.find((x) => x.path === location.pathname);

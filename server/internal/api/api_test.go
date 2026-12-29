@@ -17,6 +17,11 @@ import (
 
 // fixture runs the actual router without external device or delivery workers.
 func fixture(t *testing.T) (*Server, *storage.Store) {
+	return fixtureAt(t, "")
+}
+
+// fixtureAt also supports a secure public origin for redirect-based authentication.
+func fixtureAt(t *testing.T, public string) (*Server, *storage.Store) {
 	t.Helper()
 	db, e := storage.Open(t.TempDir())
 	if e != nil {
@@ -28,7 +33,7 @@ func fixture(t *testing.T) (*Server, *storage.Store) {
 	}
 	t.Setenv("LOGIN_CAPTCHA_BITS_BASE", "8")
 	t.Setenv("SESSION_COOKIE_SECURE", "false")
-	t.Setenv("PUBLIC_BASE_URL", "")
+	t.Setenv("PUBLIC_BASE_URL", public)
 	c, e := config.Load()
 	if e != nil {
 		t.Fatal(e)

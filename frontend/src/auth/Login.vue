@@ -9,6 +9,7 @@ import type { Challenge } from './challenge';
 import { verifyChallenge } from './verify';
 
 interface Policy {
+  oidc?: 'manual' | 'auto';
   setup_required?: boolean;
   min_password_length?: number;
   locked?: { retry_after_ms: number };
@@ -34,6 +35,8 @@ const proof = ref(''),
   expires = ref(0),
   locked = ref(0),
   now = ref(Date.now());
+const oidc = ref(false);
+const linkError = ref('');
 const remaining = computed(() => Math.max(0, Math.ceil((locked.value - now.value) / 1000)));
 const valid = computed(() => !!proof.value && now.value < expires.value - 1000);
 let controller: AbortController | undefined;
@@ -50,7 +53,7 @@ function invalidate() {
 watch(username, invalidate, { flush: 'sync' });
 
 // Synchronize enrollment, challenge and lock state with the gateway.
-async function inspect() {
+async function inspect(auto = false) {
   const attempt = ++revision;
   invalidate();
   try {
@@ -61,14 +64,80 @@ async function inspect() {
       return;
     }
     setup.value = !!policy.setup_required;
+    oidc.value = !!policy.oidc && !setup.value;
     minimum.value = policy.min_password_length ?? 12;
     if (setup.value) username.value = 'admin';
     needHttps.value = !!policy.captcha_enabled && !crypto.subtle;
     captcha.value = !!policy.captcha_required;
+    if (auto && oidc.value && policy.oidc === 'auto') await startOIDC();
   } catch (e) {
     error.value = errorText(e);
   } finally {
     if (attempt === revision) initial.value = false;
+  }
+}
+
+// Discovery is lazy so the password form remains usable when the provider is offline.
+async function startOIDC() {
+  if (sending.value) return;
+  sending.value = true;
+  invalidate();
+  try {
+    const { url } = await request<{ url: string }>('/api/auth/oidc/start', { method: 'POST' });
+    location.assign(url);
+  } catch {
+    error.value = t('单点登录暂时不可用，请使用密码登录。', 'Single sign-on is unavailable. Sign in with your password.');
+  } finally {
+    sending.value = false;
+  }
+}
+
+// Verify the cookie and CSRF before leaving either login flow.
+async function enter(result: SessionResponse, name: string, destination: string) {
+  const current = await request<SessionResponse>('/api/me');
+  if (
+    !result.csrf_token ||
+    current.csrf_token !== result.csrf_token ||
+    result.user.username !== name ||
+    current.user.username !== name
+  ) {
+    throw new Error('SESSION_CHANGED');
+  }
+  location.replace(current.user.must_change_password ? '/mirror?password_change=1' : destination);
+}
+
+// A same-origin POST restores Strict cookies and keeps provider errors out of the UI.
+async function initialize() {
+  const query = new URLSearchParams(location.search);
+  if (location.pathname !== '/auth/oidc/callback') return inspect(query.get('local') !== '1');
+  history.replaceState(null, '', '/login?local=1');
+  try {
+    const result = await request<SessionResponse | { linked: true }>('/api/auth/oidc/finish', {
+      method: 'POST',
+      body: {
+        code: query.has('error') ? '' : query.get('code') ?? '',
+        state: query.get('state') ?? '',
+        iss: query.get('iss') ?? '',
+      },
+    });
+    if ('linked' in result) location.replace('/mirror?account=1');
+    else await enter(result, result.user.username, result.user.is_admin ? '/admin' : '/mirror');
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'OIDC_LINK_FAILED') {
+      linkError.value = e.status === 409
+        ? t('账户或身份已有绑定，请先解除原绑定。', 'This account or identity is already linked.')
+        : t('绑定未完成，你仍处于登录状态。', 'Linking was interrupted. You are still signed in.');
+      return;
+    }
+    await inspect();
+    if (e instanceof ApiError && e.code === 'OIDC_ACCOUNT_UNAVAILABLE') {
+      error.value = t(
+        '账号未绑定或不可用。请先用密码登录，在账户设置中绑定单点登录。',
+        'Account unavailable or not linked. Sign in with your password and link it in Account settings.',
+      );
+    } else {
+      error.value = t('单点登录未完成，请重试或使用密码登录。', 'Single sign-on was interrupted. Retry or use your password.');
+    }
   }
 }
 
@@ -107,7 +176,7 @@ async function verify() {
   }
 }
 
-// Verify the cookie-backed session before navigation to prevent reverse-proxy login loops.
+// Preserve the existing local enrollment, challenge and lockout flow.
 async function submit() {
   if (initial.value || sending.value || verifying.value || remaining.value > 0) return;
   const name = username.value.trim();
@@ -142,16 +211,7 @@ async function submit() {
       },
     });
     accepted = true;
-    const current = await request<SessionResponse>('/api/me');
-    if (
-      !result.csrf_token ||
-      current.csrf_token !== result.csrf_token ||
-      result.user.username !== name ||
-      current.user.username !== name
-    ) {
-      throw new Error('SESSION_CHANGED');
-    }
-    location.replace(current.user.must_change_password ? '/mirror?password_change=1' : '/mirror');
+    await enter(result, name, '/mirror');
   } catch (e) {
     invalidate();
     if (accepted)
@@ -178,7 +238,7 @@ function restore(event: PageTransitionEvent) {
   if (event.persisted) void inspect();
 }
 onMounted(() => {
-  void inspect();
+  void initialize();
   tick = setInterval(() => {
     now.value = Date.now();
     if (locked.value && !remaining.value) {
@@ -245,7 +305,12 @@ onBeforeUnmount(() => {
         <Brand />
         <Preferences />
       </header>
-      <form class="grid w-full max-w-[378px] gap-5" id="login-form" @submit.prevent="submit">
+      <section v-if="linkError" class="grid w-full max-w-[378px] gap-5">
+        <h1>{{ t('绑定单点登录', 'Link single sign-on') }}</h1>
+        <p role="alert">{{ linkError }}</p>
+        <a class="btn primary" href="/mirror?account=1">{{ t('返回账户设置', 'Back to account settings') }}</a>
+      </section>
+      <form v-else class="grid w-full max-w-[378px] gap-5" id="login-form" @submit.prevent="submit">
         <h1>{{ setup ? t('设置管理员密码', 'Set the admin password') : t('登录', 'Sign in') }}</h1>
         <p class="intro">
           {{
@@ -348,6 +413,17 @@ onBeforeUnmount(() => {
           {{ setup ? t('设置密码并登录', 'Set password and sign in') : t('登录', 'Sign in') }}
           <ArrowRight v-if="!initial && !sending" />
         </button>
+        <button
+          v-if="oidc"
+          id="login-oidc"
+          class="btn"
+          type="button"
+          :disabled="initial || sending || remaining > 0"
+          @click="startOIDC"
+        >
+          <ShieldCheck />
+          {{ t('单点登录', 'Single sign-on') }}
+        </button>
       </form>
       <footer class="text-xs text-muted">
         © {{ site.title }}
@@ -430,7 +506,8 @@ h1 {
 .input button {
   border: 0;
 }
-#login-submit {
+#login-submit,
+#login-oidc {
   min-height: 48px;
   font-size: 15px;
 }

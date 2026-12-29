@@ -70,6 +70,27 @@ func (g *Guard) Login(c *config.Config, name, password, ip, agent, device, previ
 	if !enabled || !storage.CheckPassword(password, stored) {
 		return "", 0, nil
 	}
+	tx, e := g.db.Begin()
+	if e != nil {
+		return "", 0, e
+	}
+	defer tx.Rollback()
+	res, e := tx.Exec("UPDATE users SET last_login_at=unixepoch(),last_login_ip=? WHERE username=? AND role=? AND enabled=1 AND password_hash=?", ip, name, role, stored)
+	if e != nil {
+		return "", 0, e
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return "", 0, nil
+	}
+	sid, age, e := issueSession(tx, c, name, role, ip, agent, device, previous, remember)
+	if e != nil {
+		return "", 0, e
+	}
+	return sid, age, tx.Commit()
+}
+
+// issueSession applies the same deadlines, CSRF generation and device limits to both sign-in methods.
+func issueSession(tx *sql.Tx, c *config.Config, name, role, ip, agent, device, previous string, remember bool) (string, int, error) {
 	now := time.Now().Unix()
 	idle := int64(c.Int("SESSION_IDLE_HOURS", 12) * 3600)
 	absolute := int64(c.Int("SESSION_MAX_DAYS", 7) * 86400)
@@ -87,32 +108,20 @@ func (g *Guard) Login(c *config.Config, name, password, ip, agent, device, previ
 		return "", 0, errors.New("invalid session lifetime")
 	}
 	sid := storage.Token(32)
-	tx, e := g.db.Begin()
-	if e != nil {
-		return "", 0, e
-	}
-	defer tx.Rollback()
-	res, e := tx.Exec("UPDATE users SET last_login_at=?,last_login_ip=? WHERE username=? AND role=? AND enabled=1 AND password_hash=?", now, ip, name, role, stored)
-	if e != nil {
-		return "", 0, e
-	}
-	if n, _ := res.RowsAffected(); n != 1 {
-		return "", 0, nil
-	}
 	if previous != "" {
-		if _, e = tx.Exec("DELETE FROM sessions WHERE sid=? AND username=?", storage.Digest(previous), name); e != nil {
+		if _, e := tx.Exec("DELETE FROM sessions WHERE sid=? AND username=?", storage.Digest(previous), name); e != nil {
 			return "", 0, e
 		}
 	}
-	if _, e = tx.Exec(`INSERT INTO sessions(sid,username,csrf_token,created_at,expires_at,idle_expires_at,absolute_expires_at,last_seen_at,client_ip,user_agent,device_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, storage.Digest(sid), name, storage.Token(24), now, now+min(idle, absolute), now+idle, now+absolute, now, ip, agent, device); e != nil {
+	if _, e := tx.Exec(`INSERT INTO sessions(sid,username,csrf_token,created_at,expires_at,idle_expires_at,absolute_expires_at,last_seen_at,client_ip,user_agent,device_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, storage.Digest(sid), name, storage.Token(24), now, now+min(idle, absolute), now+idle, now+absolute, now, ip, agent, device); e != nil {
 		return "", 0, e
 	}
 	if cap := c.Int("MAX_SESSIONS_PER_USER", 5); cap > 0 {
-		if _, e = tx.Exec("DELETE FROM sessions WHERE username=? AND rowid NOT IN (SELECT rowid FROM sessions WHERE username=? ORDER BY created_at DESC,rowid DESC LIMIT ?)", name, name, cap); e != nil {
+		if _, e := tx.Exec("DELETE FROM sessions WHERE username=? AND rowid NOT IN (SELECT rowid FROM sessions WHERE username=? ORDER BY created_at DESC,rowid DESC LIMIT ?)", name, name, cap); e != nil {
 			return "", 0, e
 		}
 	}
-	return sid, age, tx.Commit()
+	return sid, age, nil
 }
 
 // ValidPassword applies the same length and common-password rules to user and administrator writes.

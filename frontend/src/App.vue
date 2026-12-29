@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watchEffect, type Component } from 'vue';
 import { AlertTriangle, CheckCircle2, Info, LoaderCircle } from '@lucide/vue';
 import { admin, login } from './navigation';
-import { dateTime, errorText, flash, preference, refreshSession, session, site, syncPreferences, t } from './app';
+import { dateTime, errorText, flash, preference, refreshSession, returnToLogin, session, site, syncPreferences, t } from './app';
 import { startPresence } from './presence';
 import { resumeWatch, stopWatch, watchWarning } from './media/watch';
 import Account from './components/Account.vue';
@@ -83,7 +83,11 @@ async function initialize() {
     const date = new Date().toLocaleDateString('sv-SE');
     const key = 'scrcpygate-expiry-notice:' + session.username + ':' + session.expires_at + ':' + date;
     if ((expired.value || session.expiration_state === 'expiring') && !preference(key)) expiry.value = key;
-    else account.value = session.password_reminder_pending;
+    else {
+      const showAccount = session.oidc_enabled && new URLSearchParams(location.search).get('account') === '1';
+      if (showAccount) history.replaceState(null, '', location.pathname);
+      account.value = !!showAccount || session.password_reminder_pending;
+    }
   } catch (e) {
     failure.value = errorText(e);
   } finally {
@@ -102,7 +106,7 @@ function hide() {
 function invalid() {
   if (login || !active) return;
   hide();
-  location.replace('/login');
+  returnToLogin();
 }
 // Reverify membership and CSRF after the browser restores a frozen tab.
 function restore(event: PageTransitionEvent) {

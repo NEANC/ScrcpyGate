@@ -59,6 +59,8 @@ docker compose -f compose.full.yaml up -d --wait
 
 把支持 WebSocket 的 HTTPS 反向代理指向 `127.0.0.1:5000`。在 `.env` 写入 `PUBLIC_BASE_URL=https://gate.example.com`，换成自己的域名并重建网关。ADB 和 ALAS 只留在内网。两套部署默认映射 UDP 5001，优先使用 WebRTC。只有 HTTPS 反代时，投屏可自动回退到 WebSocket。[查看 Nginx 示例](docs/deployment/guide.zh.md#安全与反向代理)
 
+本地密码登录默认可用。已有用户可在部署后[接入 OIDC 单点登录](docs/deployment/configuration.zh.md#oidc-单点登录)，直接使用 Pocket ID 的通行密钥，也可以通过 Tinyauth 登录。绑定后保留原有权限。
+
 ## 界面预览
 
 | 多设备预览 | 设备管理 |
