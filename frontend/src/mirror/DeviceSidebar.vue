@@ -9,6 +9,7 @@ const props = defineProps<{
   devices: MirrorDevice[];
   selected: string;
   linked: string[];
+  drawer: boolean;
   instances: Instance[];
   current: string;
   mode: Layout;
@@ -18,6 +19,8 @@ const props = defineProps<{
 defineEmits<{
   select: [id: string]; instance: [item: Instance]; split: []; close: []; quality: []; alasSettings: [];
 }>();
+const multiSelect = computed(() => props.mode === 'split' && session.is_admin);
+const choosing = computed(() => props.drawer && multiSelect.value);
 const rows = computed(() => Object.fromEntries(props.devices.map((d) => [d.id, d])));
 const configs = computed(() => Object.fromEntries(props.instances.map((c) => [c.config_name, c])));
 
@@ -40,13 +43,15 @@ const expiry = computed(() => {
 <template>
   <aside class="flex shrink-0 flex-col" :aria-label="t('设备与实例', 'Devices and instances')">
     <div class="lists">
-      <h2>
+      <h2 :class="{ choosing }">
         {{ t('设备', 'Devices') }}
-        <span>{{ devices.length }}{{ t(' 台', '') }}</span>
+        <span v-if="choosing" aria-live="polite">{{ t('已选 ' + linked.length + ' 台', linked.length + ' selected') }}</span>
+        <span v-else>{{ devices.length }}{{ t(' 台', '') }}</span>
         <a v-if="session.is_admin" href="/devices?add=1" :aria-label="t('添加设备', 'Add device')">
           <Plus />
         </a>
-        <button class="close-side" :aria-label="t('关闭侧栏', 'Close sidebar')" @click="$emit('close')">
+        <button v-if="choosing" class="close-side done" @click="$emit('close')">{{ t('完成', 'Done') }}</button>
+        <button v-else class="close-side" :aria-label="t('关闭侧栏', 'Close sidebar')" @click="$emit('close')">
           <PanelLeftClose />
         </button>
       </h2>
@@ -57,7 +62,7 @@ const expiry = computed(() => {
         <button
           class="row"
           :data-device="id"
-          :aria-pressed="mode === 'split' ? linked.includes(id) : mode !== 'alas' && selected === id"
+          :aria-pressed="multiSelect ? linked.includes(id) : mode !== 'alas' && selected === id"
           @click="$emit('select', id)"
         >
           <span class="icon"><MonitorSmartphone /></span>
@@ -135,6 +140,18 @@ h2 {
   font-size: var(--ui-meta);
   font-weight: var(--ui-weight);
   color: color-mix(in srgb, var(--text) 75%, transparent);
+}
+h2.choosing {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg);
+}
+.close-side.done {
+  width: auto;
+  min-width: 48px;
+  color: var(--primary);
+  background: var(--soft);
 }
 h2 span {
   margin-right: auto;

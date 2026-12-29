@@ -386,7 +386,7 @@ function layout(next: Layout) {
   mode.value = next;
   if (next === 'grid' || next === 'single') preference('scrcpygate-view-mode', next);
   runtimeDevice.value = '';
-  sidebarOpen.value = false;
+  if (next !== 'split' || !session.is_admin) sidebarOpen.value = false;
 }
 
 // Opening an instance must not switch or restart the watched device.
@@ -417,7 +417,6 @@ async function start(ids: string[]) {
 async function choose(id: string, open = false) {
   const d = devices.value.find((item) => item.id === id);
   if (!d) return;
-  sidebarOpen.value = false;
   if (isSplit.value && session.is_admin && !open) {
     if (linked.value.includes(id)) {
       linked.value = linked.value.filter((x) => x !== id);
@@ -433,6 +432,7 @@ async function choose(id: string, open = false) {
     await start(restart ? linked.value : [id]);
     return;
   }
+  sidebarOpen.value = false;
   if (open || isGrid.value || mode.value === 'alas') layout('single');
   selected.value = id;
   const url = new URL(location.href);
@@ -625,6 +625,7 @@ onBeforeUnmount(() => {
       :devices="devices"
       :selected="selected"
       :linked="linked"
+      :drawer="narrow"
       :instances="configs"
       :current="showEditor ? current : ''"
       :mode="mode"

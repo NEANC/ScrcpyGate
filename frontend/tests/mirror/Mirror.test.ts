@@ -245,6 +245,30 @@ describe('mirror workbench', () => {
     again.unmount();
   });
 
+  it('keeps the mobile split drawer open across selections until done or opening one device', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    const page = mountWorkbench();
+    try {
+      await flushPromises();
+      await page.get('.open-side').trigger('click');
+      await page.get('[data-layout="split"]').trigger('click');
+      for (const [id, count] of [['a', 1], ['b', 2], ['a', 1]] as const) {
+        await page.get(`[data-device="${id}"]`).trigger('click');
+        await flushPromises();
+        expect(page.get('.sidebar.opened [aria-live="polite"]').text()).toContain(String(count));
+      }
+      expect(page.get('[data-device="a"]').attributes('aria-pressed')).toBe('false');
+      await page.get('.close-side.done').trigger('click');
+      expect(page.find('.sidebar.opened').exists()).toBe(false);
+      expect(page.get('[data-device="b"]').attributes('aria-pressed')).toBe('true');
+      await page.get('.tile [data-action="open"]').trigger('click');
+      expect(page.get('[data-layout="split"]').attributes('aria-pressed')).toBe('false');
+    } finally {
+      page.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('keeps the active video in the split view, and appends a second device as previews', async () => {
     const page = mountWorkbench();
     await flushPromises();
