@@ -106,7 +106,8 @@ func (s *Server) lease(id, user, client, op string, onlyFree bool, data []byte) 
 	if e != nil {
 		return result(false, controlLock{})
 	}
-	same := l.user == user && l.client == client
+	previous := l.client
+	same := l.user == user && previous == client
 	upgrade := l.user == user && l.client == "http" && client != "http"
 	if op == "keepalive" && !same || l.user != "" && (onlyFree || op != "takeover" && !same && !upgrade) {
 		return result(false, l)
@@ -122,8 +123,26 @@ func (s *Server) lease(id, user, client, op string, onlyFree bool, data []byte) 
 	}
 	if !same {
 		s.releaseTouches(id)
+		if previous != "" && previous != "http" {
+			s.live.notifyTakeover(id, previous)
+		}
 	}
 	return result(true, l)
+}
+
+// notifyTakeover wakes just the former control socket, even for two tabs of the same user.
+func (h *hub) notifyTakeover(id, client string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for p, active := range h.pages {
+		if active && p.device == id && p.controlClient == client {
+			select {
+			case p.notices <- M{"type": "control_released", "reason": "takeover"}:
+			default:
+			}
+			return
+		}
+	}
 }
 
 // releaseTouches runs under the device mutex, after the lease transaction has ended.

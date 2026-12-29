@@ -12,7 +12,8 @@ import (
 
 type page struct {
 	user, hash, device, ip string
-	control, webUI         bool
+	controlClient          string
+	webUI                  bool
 	notices                chan M
 	revoked                chan struct{}
 }

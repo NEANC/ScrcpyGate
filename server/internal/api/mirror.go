@@ -76,7 +76,7 @@ func (h *hub) revokeMedia(device, user string, controlOnly bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for p, active := range h.pages {
-		if active && p.device == device && (p.user == user || user == "") && (!controlOnly || p.control) {
+		if active && p.device == device && (p.user == user || user == "") && (!controlOnly || p.controlClient != "") {
 			h.pages[p] = false
 			close(p.revoked)
 		}
