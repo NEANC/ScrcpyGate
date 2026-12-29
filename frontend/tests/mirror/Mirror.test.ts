@@ -331,6 +331,8 @@ describe('mirror workbench', () => {
       b = state.viewers.get('b')!;
     expect(state.viewers.get('c')!.acquire).not.toHaveBeenCalled();
     await page.get('[data-grid="sync"]').trigger('click');
+    expect(page.get('[data-grid="sync"]').text()).toContain('同步 2 台');
+    expect(page.findAll('.tile.synced .control-dot').map(dot => dot.text())).toEqual(['同步中', '同步中']);
     expect(state.controls()).toHaveLength(2);
     expect(state.controls()).toContain(a);
     expect(state.controls()).toContain(b);
@@ -339,6 +341,8 @@ describe('mirror workbench', () => {
     await flushPromises();
     expect(a.destroy).toHaveBeenCalledOnce();
     expect(b.destroy).not.toHaveBeenCalled();
+    expect(page.find('.tile.synced').exists()).toBe(false);
+    expect(page.get('[data-grid="sync"]').attributes('aria-pressed')).toBe('false');
     expect(state.controls()).toEqual([]);
     page.unmount();
   });

@@ -92,6 +92,9 @@ const owned = ref(new Set<string>()),
 const busy = ref(false),
   controlMode = ref(false),
   syncing = ref(false);
+const syncLabel = computed(() => syncing.value
+  ? t('同步 ' + owned.value.size + ' 台', 'Sync ' + owned.value.size)
+  : t('同步控制', 'Sync control'));
 const workspace = ref<HTMLElement>(),
   bounds = ref({ width: 1000, height: 720 });
 const sessionDevice = computed(() => devices.value.find((d) => d.id === selected.value));
@@ -583,8 +586,10 @@ onBeforeUnmount(() => {
             <RefreshCw :class="{ spin: loading }" />
           </button>
           <button v-if="controlMode" data-grid="sync" :disabled="owned.size < 2" :aria-pressed="syncing"
-            :aria-label="t('同步控制', 'Sync control')" @click="sync(!syncing)">
-            <Link2 /><span>{{ t('同步', 'Sync') }} · </span>{{ owned.size }}
+            :aria-label="syncLabel" :title="syncLabel" @click="sync(!syncing)">
+            <Link2 v-if="!syncing || !compactSync" />
+            <template v-if="syncing">{{ viewportWidth < 350 ? t('同步', 'Sync') + owned.size : syncLabel }}</template>
+            <template v-else><span>{{ t('同步', 'Sync') }}</span>{{ owned.size }}</template>
           </button>
         </div>
         <small v-if="syncing && !compactSync" class="sync-note">{{ t('操作和粘贴内容将同步', 'Input and pasted text are shared') }}</small>
@@ -682,6 +687,7 @@ onBeforeUnmount(() => {
               :alas-status="device.id === selected ? boundStatus : undefined"
               @stats="measurements = $event"
               :control-mode="controlMode"
+              :synced="syncing && owned.has(device.id)"
               @toggle-auto="fullscreenAuto = !fullscreenAuto"
               @open="choose(device.id, true)"
               @alas="runtimeDevice = device.id"
@@ -861,6 +867,8 @@ onBeforeUnmount(() => {
   .console .direction { order: 1; }
   .utilities { order: 3; }
 }
+.bar, .panes { --sync-color: #7041ce; }
+.grouped [data-grid='sync'][aria-pressed='true'] { background: var(--sync-color); }
 .sync-note { color: var(--primary); }
 .utilities { gap: 5px; margin-left: auto; }
 .status + .utilities, .current + .utilities { margin-left: 0; }
@@ -943,6 +951,7 @@ onBeforeUnmount(() => {
   .console.linked .grouped button { min-width: 29px; padding-inline: 2px; }
   .console.linked .direction { width: 52px; }
   .console.linked .open-side { width: 26px; }
+  .console.linked .views { margin-left: 2px; }
 }
 .panes {
   display: flex;

@@ -35,6 +35,7 @@ const props = defineProps<{
   fps: number;
   orientation: Orientation;
   controlMode: boolean;
+  synced?: boolean;
   watchAuto: boolean;
   fullscreenAuto: boolean;
   actions: string[];
@@ -371,7 +372,7 @@ onBeforeUnmount(() => {
   <article
     ref="tile"
     class="tile"
-    :class="{ compact, playing, owned }"
+    :class="{ compact, playing, owned, synced }"
     :style="{ '--ratio': ratio }"
     @fullscreenchange="syncFullscreen"
     @keydown.esc="menu = ''"
@@ -420,7 +421,9 @@ onBeforeUnmount(() => {
             {{ state === 'error' ? t('重试', 'Retry') : labels.watch }}
           </button>
         </div>
-        <span v-if="owned && compact" class="control-dot">{{ t('控制中', 'In control') }}</span>
+        <span v-if="owned && compact" class="control-dot">
+          {{ synced ? t('同步中', 'Synced') : t('控制中', 'In control') }}
+        </span>
       </div>
     </div>
     <footer v-if="compact || visible.length">
@@ -503,6 +506,11 @@ onBeforeUnmount(() => {
 .compact.owned {
   box-shadow: inset 0 0 0 1px var(--solid);
 }
+.compact.synced {
+  border-color: var(--sync-color);
+  box-shadow: inset 0 0 0 1px var(--sync-color);
+}
+.synced .control-dot { background: var(--sync-color); }
 .tile:fullscreen {
   width: 100vw;
   height: 100dvh;
