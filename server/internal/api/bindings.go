@@ -12,36 +12,38 @@ import (
 )
 
 type assignment struct {
-	User      string `json:"username,omitempty"`
-	Role      string `json:"role,omitempty"`
-	Name      string `json:"config_name"`
-	Device    string `json:"device_id"`
-	Label     string `json:"device_name"`
-	Run       bool   `json:"can_run"`
-	Edit      bool   `json:"can_edit"`
-	Default   bool   `json:"is_default"`
-	Updated   int64  `json:"updated_at"`
-	Active    *bool  `json:"user_active,omitempty"`
-	Effective *bool  `json:"effective,omitempty"`
+	DeviceOnly bool   `json:"device_only,omitempty"`
+	User       string `json:"username"`
+	Role       string `json:"role,omitempty"`
+	Name       string `json:"config_name"`
+	Device     string `json:"device_id"`
+	Label      string `json:"device_name"`
+	Run        bool   `json:"can_run"`
+	Edit       bool   `json:"can_edit"`
+	Default    bool   `json:"is_default"`
+	Updated    int64  `json:"updated_at"`
+	Active     *bool  `json:"user_active,omitempty"`
+	Effective  *bool  `json:"effective,omitempty"`
 }
 type grant struct {
-	automatic string
-	User      string  `json:"username"`
-	Name      string  `json:"config_name"`
-	Device    *string `json:"device_id"`
-	Enabled   *bool   `json:"enabled"`
-	Default   *bool   `json:"is_default"`
-	Run       bool    `json:"can_run"`
-	Edit      bool    `json:"can_edit"`
-	All       bool    `json:"delete_all"`
-	Move      bool    `json:"confirm_move"`
-	View      bool    `json:"grant_view"`
+	automatic  string
+	DeviceOnly bool    `json:"device_only"`
+	User       string  `json:"username"`
+	Name       string  `json:"config_name"`
+	Device     *string `json:"device_id"`
+	Enabled    *bool   `json:"enabled"`
+	Default    *bool   `json:"is_default"`
+	Run        bool    `json:"can_run"`
+	Edit       bool    `json:"can_edit"`
+	All        bool    `json:"delete_all"`
+	Move       bool    `json:"confirm_move"`
+	View       bool    `json:"grant_view"`
 }
 
 // assignments checks stored device permissions even when a user omits the device selector.
 func (s *Server) assignments(u *request, device string) ([]assignment, error) {
 	query := `SELECT b.username,b.config_name,coalesce(b.device_id,''),coalesce(d.name,''),coalesce(d.address,''),b.can_run,b.can_edit,b.is_default,b.updated_at,
- (u.enabled=1 AND (u.expires_at IS NULL OR u.expires_at>unixepoch())) FROM user_alas_configs b JOIN users u ON u.username=b.username LEFT JOIN devices d ON d.id=b.device_id WHERE 1`
+ (u.enabled=1 AND (u.expires_at IS NULL OR u.expires_at>unixepoch())),0 AS device_only FROM user_alas_configs b JOIN users u ON u.username=b.username LEFT JOIN devices d ON d.id=b.device_id WHERE 1`
 	var args []any
 	if u != nil {
 		if u.Role != "admin" || device == "" {
@@ -55,10 +57,23 @@ func (s *Server) assignments(u *request, device string) ([]assignment, error) {
 			query += " AND b.device_id=?"
 			args = append(args, device)
 		}
-		query += " ORDER BY b.username=? DESC,b.is_default DESC,b.config_name"
+	}
+	// Only management and administrator selections see device mappings. A real
+	// grant wins when the same config appears in both sets for the workbench.
+	if u == nil || u.Role == "admin" {
+		query += ` UNION ALL SELECT '',b.config_name,b.device_id,d.name,d.address,0,0,0,b.updated_at,NULL,1
+ FROM device_alas_configs b JOIN devices d ON d.id=b.device_id`
+		if device != "" {
+			query += " WHERE b.device_id=?"
+			args = append(args, device)
+		}
+	}
+	query = "SELECT * FROM (" + query + ")"
+	if u != nil {
+		query += " ORDER BY username=? DESC,device_only,is_default DESC,config_name"
 		args = append(args, u.Name)
 	} else {
-		query += " ORDER BY b.username,b.is_default DESC,b.config_name"
+		query += " ORDER BY device_only,username,is_default DESC,config_name"
 	}
 	rows, e := s.db.Query(query, args...)
 	if e != nil {
@@ -70,7 +85,7 @@ func (s *Server) assignments(u *request, device string) ([]assignment, error) {
 	for rows.Next() {
 		var a assignment
 		var address string
-		if e = rows.Scan(&a.User, &a.Name, &a.Device, &a.Label, &address, &a.Run, &a.Edit, &a.Default, &a.Updated, &a.Active); e != nil {
+		if e = rows.Scan(&a.User, &a.Name, &a.Device, &a.Label, &address, &a.Run, &a.Edit, &a.Default, &a.Updated, &a.Active, &a.DeviceOnly); e != nil {
 			return nil, e
 		}
 		if a.Label != "" {
@@ -98,6 +113,58 @@ func (s *Server) assignments(u *request, device string) ([]assignment, error) {
 	return out, rows.Err()
 }
 
+// A mapping and any number of grants may coexist on one device. Neither
+// kind of write may silently relocate the other, even after confirmation.
+func configDeviceConflict(tx *sql.Tx, key, id, user string) (bool, error) {
+	var conflict bool
+	// Legacy installations can have an empty key or a retained .json suffix.
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM user_alas_configs
+ WHERE (config_key IN (?1,?1||'.json') OR (config_key='' AND lower(config_name) IN (?1,?1||'.json')))
+ AND username<>?2 AND device_id<>?3)
+ OR (?2<>'' AND EXISTS(SELECT 1 FROM device_alas_configs WHERE config_key=?1 AND device_id<>?3))`, key, user, id).Scan(&conflict)
+	return conflict, err
+}
+
+func (s *Server) moveConfirmation(name, old, id string) M {
+	return M{"code": "alas_binding_move_confirm", "message": "Confirm moving this configuration to the selected device", "config_name": name, "device_id": s.db.PublicID(old), "target_device_id": s.db.PublicID(id)}
+}
+
+// saveDeviceMapping never writes a grant, a default or an account preference.
+func (s *Server) saveDeviceMapping(tx *sql.Tx, g grant, key, id string, remove bool) (int, any) {
+	if id == "" || key == "" || g.User != "" || g.All || g.View || g.Run || g.Edit || g.Default != nil && *g.Default {
+		return 400, "invalid ALAS device mapping"
+	}
+	var old string
+	err := tx.QueryRow("SELECT device_id FROM device_alas_configs WHERE config_key=?", key).Scan(&old)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 503, "database unavailable"
+	}
+	if remove {
+		if old != "" && old != id {
+			return 409, "alas_config_device_conflict"
+		}
+		_, err = tx.Exec("DELETE FROM device_alas_configs WHERE config_key=? AND device_id=?", key, id)
+	} else {
+		conflict, e := configDeviceConflict(tx, key, id, "")
+		if e != nil {
+			return 503, "database unavailable"
+		}
+		if conflict {
+			return 409, "alas_config_device_conflict"
+		}
+		if old != "" && old != id && !g.Move {
+			return 409, s.moveConfirmation(g.Name, old, id)
+		}
+		_, err = tx.Exec(`INSERT INTO device_alas_configs(config_key,config_name,device_id,updated_at)
+ VALUES(?,?,?,unixepoch()) ON CONFLICT(config_key) DO UPDATE SET config_name=excluded.config_name,
+ device_id=excluded.device_id,updated_at=excluded.updated_at`, key, g.Name, id)
+	}
+	if err != nil || tx.Commit() != nil {
+		return 503, "database unavailable"
+	}
+	return 200, nil
+}
+
 // saveGrant changes the binding, default and ALAS-owned view permission atomically.
 func (s *Server) saveGrant(g grant) (int, any) {
 	g.User = strings.TrimSpace(g.User)
@@ -123,11 +190,14 @@ func (s *Server) saveGrant(g grant) (int, any) {
 		return 503, "database unavailable"
 	}
 	defer tx.Rollback()
+	key := strings.ToLower(g.Name)
+	if g.DeviceOnly {
+		return s.saveDeviceMapping(tx, g, key, id, remove)
+	}
 	var role string
 	if tx.QueryRow("SELECT role FROM users WHERE username=?", g.User).Scan(&role) != nil {
 		return 400, "invalid username"
 	}
-	key := strings.ToLower(g.Name)
 	var old string
 	var def bool
 	e = tx.QueryRow("SELECT coalesce(device_id,''),is_default FROM user_alas_configs WHERE username=? AND config_key=?", g.User, key).Scan(&old, &def)
@@ -135,7 +205,11 @@ func (s *Server) saveGrant(g grant) (int, any) {
 		return 503, "database unavailable"
 	}
 	if g.automatic != "" {
-		if e == nil {
+		var mapped bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM device_alas_configs WHERE config_key=?)", key).Scan(&mapped); err != nil {
+			return 503, "database unavailable"
+		}
+		if e == nil || mapped {
 			return 409, "already_bound"
 		}
 		var addr string
@@ -150,11 +224,11 @@ func (s *Server) saveGrant(g grant) (int, any) {
 		_, e = tx.Exec("DELETE FROM user_alas_configs WHERE username=? AND (config_key=? OR ?='')", g.User, key, key)
 	} else {
 		if id != "" && old != "" && id != old && !g.Move {
-			return 409, M{"code": "alas_binding_move_confirm", "message": "Confirm moving this configuration to the selected device", "config_name": g.Name, "device_id": s.db.PublicID(old), "target_device_id": s.db.PublicID(id)}
+			return 409, s.moveConfirmation(g.Name, old, id)
 		}
 		if id != "" {
 			var conflict bool
-			if e = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM user_alas_configs WHERE config_key=? AND username<>? AND device_id<>?)", key, g.User, id).Scan(&conflict); e != nil {
+			if conflict, e = configDeviceConflict(tx, key, id, g.User); e != nil {
 				return 503, "database unavailable"
 			}
 			if conflict {
@@ -312,7 +386,7 @@ func (s *Server) alasPermissions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		names := []string{alas.Name(g.Name)}
-		if g.All && g.Name == "" {
+		if !g.DeviceOnly && g.All && g.Name == "" {
 			var e error
 			names, e = s.userConfigNames(g.User)
 			if e != nil {
@@ -328,9 +402,11 @@ func (s *Server) alasPermissions(w http.ResponseWriter, r *http.Request) {
 		current(r).action = "alas_binding_set"
 		if g.Enabled != nil && !*g.Enabled || g.All && g.Name == "" {
 			current(r).action = "alas_binding_delete"
-			field = "push_cleanup"
-			syncResult = s.syncTemplates(r.Context(), g.User, names, true)
-		} else {
+			if !g.DeviceOnly {
+				field = "push_cleanup"
+				syncResult = s.syncTemplates(r.Context(), g.User, names, true)
+			}
+		} else if !g.DeviceOnly {
 			field = "push_setup"
 			syncResult = s.syncTemplate(r.Context(), g.User, names[0], false)
 		}

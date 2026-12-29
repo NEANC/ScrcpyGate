@@ -43,14 +43,6 @@ func (s *Server) overviewAlas(ctx context.Context, probe bool) (M, error) {
 	if e != nil {
 		return nil, e
 	}
-	owners := map[string]assignment{}
-	for i, a := range bindings {
-		if a.Device != "" && !strings.HasPrefix(a.Device, "dev_") {
-			a.Device = s.db.PublicID(a.Device)
-			bindings[i] = a
-		}
-		owners[a.Name] = a
-	}
 	configured := v.enabled && !v.keyFailed
 	state := "disabled"
 	message := ""
@@ -118,12 +110,10 @@ func (s *Server) overviewAlas(ctx context.Context, probe bool) (M, error) {
 	running, failed := 0, 0
 	task := ""
 	var checkedAt int64
-	for _, st := range statuses {
+	for _, st := range annotateConfigStatuses(statuses, bindings) {
 		checked, _ := st["checked_at"].(int64)
 		checkedAt = max(checkedAt, checked)
 		n, _ := st["config"].(string)
-		owner := owners[n]
-		st["username"], st["device_id"] = owner.User, owner.Device
 		if st["status"] == "running" {
 			running++
 			selected = n

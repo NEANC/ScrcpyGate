@@ -136,6 +136,13 @@ CREATE TABLE IF NOT EXISTS user_video_preferences (
             updated_at INTEGER NOT NULL,
             FOREIGN KEY(username) REFERENCES users(username) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS device_alas_configs (
+            config_key TEXT PRIMARY KEY NOT NULL,
+            config_name TEXT NOT NULL,
+            device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+            updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_device_alas_configs_device ON device_alas_configs(device_id);
 CREATE TABLE IF NOT EXISTS user_alas_configs (
             username TEXT NOT NULL,
             config_name TEXT NOT NULL,

@@ -289,9 +289,31 @@ func (s *Server) updateAlas(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// Status cards have one owner slot. Prefer a device-scoped grant, then a
+// device-only mapping, and never attribute a mapping to an unrelated account.
+func annotateConfigStatuses(statuses []M, bindings []assignment) []M {
+	owners := map[string]assignment{}
+	for _, a := range bindings {
+		key := strings.ToLower(a.Name)
+		if previous, ok := owners[key]; ok && previous.Device != "" && (a.DeviceOnly || a.Device == "") {
+			continue
+		}
+		owners[key] = a
+	}
+	for _, st := range statuses {
+		name, _ := st["config"].(string)
+		owner := owners[strings.ToLower(name)]
+		st["username"], st["device_id"] = owner.User, owner.Device
+		if owner.DeviceOnly {
+			st["device_only"] = true
+		}
+	}
+	return statuses
+}
+
 // boundConfigs returns the persisted names even if a remote instance is offline.
 func (s *Server) boundConfigs() ([]string, error) {
-	rows, e := s.db.Query("SELECT DISTINCT config_name FROM user_alas_configs ORDER BY config_name")
+	rows, e := s.db.Query("SELECT config_name FROM user_alas_configs UNION SELECT config_name FROM device_alas_configs ORDER BY config_name")
 	if e != nil {
 		return nil, e
 	}
@@ -453,7 +475,7 @@ func (s *Server) alasSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	status["config_statuses"] = []M{}
 	if discoveryErr == nil || !v.enabled {
-		status["config_statuses"] = s.configStatuses(r.Context(), v, status, bound, names)
+		status["config_statuses"] = annotateConfigStatuses(s.configStatuses(r.Context(), v, status, bound, names), all)
 	}
 	status["settings"], status["enabled"], status["password_set"], status["bound_configs"] = v.public(), v.enabled, v.password != "" || v.keyFailed, bound
 	if status["error"] == nil {

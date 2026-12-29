@@ -22,8 +22,11 @@ func confirmedALASFailure(state string) bool {
 // armALASGuard records that this named instance was confirmed running under this account.
 func (s *Server) armALASGuard(v alasSettingsSnapshot, name, owner string) {
 	_, _ = s.db.Exec(`INSERT INTO alas_instance_guards(config_key,config_name,client_key,owner,enabled,attempts,next_attempt_at,updated_at)
-VALUES(lower(?),?,?,?,1,0,0,unixepoch()) ON CONFLICT(config_key) DO UPDATE SET config_name=excluded.config_name,client_key=excluded.client_key,owner=excluded.owner,enabled=1,attempts=0,next_attempt_at=0,updated_at=unixepoch()
-WHERE alas_instance_guards.client_key!=excluded.client_key`, name, name, alasClientFingerprint(v), owner)
+SELECT lower(?),?,?,?,1,0,0,unixepoch()
+ WHERE NOT EXISTS(SELECT 1 FROM device_alas_configs WHERE config_key=?)
+ OR EXISTS(SELECT 1 FROM user_alas_configs WHERE config_key=?)
+ ON CONFLICT(config_key) DO UPDATE SET config_name=excluded.config_name,client_key=excluded.client_key,owner=excluded.owner,enabled=1,attempts=0,next_attempt_at=0,updated_at=unixepoch()
+WHERE alas_instance_guards.client_key!=excluded.client_key`, name, name, alasClientFingerprint(v), owner, strings.ToLower(name), strings.ToLower(name))
 }
 
 // armRunningALASGuard records a running instance only when an active account may run it.

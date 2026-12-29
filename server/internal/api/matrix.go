@@ -15,15 +15,16 @@ import (
 var errGrant = errors.New("invalid permissions")
 
 type matrixRow struct {
-	ID      string `json:"device_id"`
-	Config  string `json:"config_name"`
-	View    bool   `json:"can_view"`
-	Control bool   `json:"can_control"`
-	Run     bool   `json:"can_run"`
-	Edit    bool   `json:"can_edit"`
-	Grant   bool   `json:"grant_view"`
-	Default bool   `json:"is_default"`
-	Enabled *bool  `json:"enabled"`
+	DeviceOnly bool   `json:"device_only"`
+	ID         string `json:"device_id"`
+	Config     string `json:"config_name"`
+	View       bool   `json:"can_view"`
+	Control    bool   `json:"can_control"`
+	Run        bool   `json:"can_run"`
+	Edit       bool   `json:"can_edit"`
+	Grant      bool   `json:"grant_view"`
+	Default    bool   `json:"is_default"`
+	Enabled    *bool  `json:"enabled"`
 }
 
 // matrixRows normalizes cached camelCase submissions and resolves device references before the write.
@@ -87,7 +88,7 @@ func replaceGrants(tx *sql.Tx, user string, devices, configs []matrixRow) (int, 
 		for _, c := range configs {
 			name := alas.Name(c.Config)
 			key := strings.ToLower(name)
-			if name == "" || seen[key] || strings.IndexFunc(name, unicode.IsSpace) >= 0 {
+			if c.DeviceOnly || name == "" || seen[key] || strings.IndexFunc(name, unicode.IsSpace) >= 0 {
 				return 0, 0, errGrant
 			}
 			seen[key] = true
@@ -95,8 +96,7 @@ func replaceGrants(tx *sql.Tx, user string, devices, configs []matrixRow) (int, 
 				continue
 			}
 			if c.ID != "" {
-				var conflict bool
-				if e := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM user_alas_configs WHERE config_key=? AND device_id<>?)", key, c.ID).Scan(&conflict); e != nil || conflict {
+				if conflict, e := configDeviceConflict(tx, key, c.ID, user); e != nil || conflict {
 					return 0, 0, errGrant
 				}
 				if !admin && !slices.Contains(keep, c.ID) {
