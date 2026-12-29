@@ -121,7 +121,7 @@ watch(
 );
 </script>
 <template>
-  <AlasEditor v-if="props.enabled && props.inline && props.config" :config="props.config" :device-id="props.deviceId" />
+  <AlasEditor v-if="props.enabled && props.inline && props.config" :config="props.config" :device-id="props.deviceId" inline />
   <section v-else-if="props.enabled && !props.inline" class="alas-card">
     <header>
       <span class="icon"><Bot /></span>

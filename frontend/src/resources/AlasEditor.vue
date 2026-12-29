@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { RefreshCw, Save } from '@lucide/vue';
+import { ExternalLink, RefreshCw, Save } from '@lucide/vue';
 import { ApiError, request } from '../api';
 import { errorText, t } from '../app';
 
@@ -31,7 +31,7 @@ interface Page {
   can_edit: boolean;
 }
 
-const props = defineProps<{ config: string; deviceId?: string }>();
+const props = defineProps<{ config: string; deviceId?: string; inline?: boolean }>();
 const page = ref<Page>();
 const task = ref('');
 const notice = ref('');
@@ -41,6 +41,17 @@ const loading = ref(false);
 const saving = ref(false);
 let sequence = 0;
 const query = computed(() => ({ config: props.config, ...(props.deviceId ? { device_id: props.deviceId } : {}) }));
+
+const standalone = computed(() => {
+  const params = new URLSearchParams({ alas: props.config });
+  if (props.deviceId) params.set('device', props.deviceId);
+  return '/mirror?' + params;
+});
+
+function refresh() {
+  if (draft.value && !confirm(t('刷新将丢弃未保存的修改，继续吗？', 'Discard unsaved changes and refresh?'))) return;
+  void load();
+}
 
 // Ignore responses from an older config or device selection.
 async function load(change?: { revision: string; changes: Record<string, unknown> }) {
@@ -122,7 +133,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="alas-editor" :aria-busy="loading || saving">
+  <section class="alas-editor" :class="{ inline }" :aria-busy="loading || saving">
     <div class="editor-toolbar">
       <label class="sr-only" :for="`alas-task-${config}`">{{ t('选择任务', 'Select task') }}</label>
       <select
@@ -133,10 +144,16 @@ onBeforeUnmount(() => {
       >
         <option v-for="item in page?.tasks ?? []" :key="item.id" :value="item.id">{{ item.label }}</option>
       </select>
-      <button class="btn" type="button" :disabled="loading || saving" @click="load()">
-        <RefreshCw />
-        {{ t('刷新', 'Refresh') }}
-      </button>
+      <Teleport to="#alas-actions" :disabled="!inline">
+        <button :class="{ btn: !inline }" type="button" :disabled="loading || saving" @click="refresh"
+          :aria-label="t('刷新 ALAS', 'Refresh ALAS')" :title="t('刷新 ALAS', 'Refresh ALAS')">
+          <RefreshCw :class="{ spin: loading }" />
+          <span v-if="!inline">{{ t('刷新', 'Refresh') }}</span>
+        </button>
+        <a v-if="inline" :href="standalone" target="_blank" rel="noopener noreferrer"
+          :aria-label="t('在新窗口打开 ALAS', 'Open ALAS in new window')"
+          :title="t('在新窗口打开 ALAS', 'Open ALAS in new window')"><ExternalLink /></a>
+      </Teleport>
       <span role="status">{{ failure || notice }}</span>
     </div>
     <p v-if="!page && !failure" class="muted">{{ t('正在加载 ALAS 字段…', 'Loading ALAS fields…') }}</p>
@@ -197,6 +214,7 @@ onBeforeUnmount(() => {
   gap: 12px;
   min-width: 0;
 }
+.alas-editor.inline { zoom: var(--alas-scale, 1); }
 .editor-toolbar {
   display: flex;
   align-items: center;

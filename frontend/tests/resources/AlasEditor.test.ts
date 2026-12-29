@@ -21,6 +21,18 @@ const page = (config: string, revision: string, value: string) => ({
 describe('AlasEditor', () => {
   beforeEach(() => request.mockReset());
 
+  it('leaves the current field untouched when a refresh is cancelled', async () => {
+    request.mockResolvedValue(page('alpha', 'rev-1', 'Before'));
+    const wrapper = mount(AlasEditor, { props: { config: 'alpha' } });
+    await flushPromises();
+    await wrapper.get('input').setValue('Draft');
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await wrapper.get('.editor-toolbar button').trigger('click');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(wrapper.get<HTMLInputElement>('input').element.value).toBe('Draft');
+    wrapper.unmount();
+  });
+
   it('discards an earlier instance response after the selected config changes', async () => {
     let resolveOld!: (value: unknown) => void;
     request.mockImplementation((...args: unknown[]) => {

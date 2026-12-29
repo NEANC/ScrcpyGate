@@ -24,6 +24,7 @@ import Notifications from '../components/Notifications.vue';
 import Preferences from '../components/Preferences.vue';
 import QualityPanel from './QualityPanel.vue';
 import AlasPanel from './AlasPanel.vue';
+import AlasTools from './AlasTools.vue';
 import DeviceSidebar from './DeviceSidebar.vue';
 import Divider from './Divider.vue';
 import ViewerTile from './ViewerTile.vue';
@@ -50,7 +51,9 @@ interface Snapshot {
   quality?: { selected_preset_name: string };
   user?: { username: string; is_admin: boolean; alas_visible: boolean; is_active: boolean };
 }
-const initialDevice = new URLSearchParams(location.search).get('device');
+const initialQuery = new URLSearchParams(location.search);
+const initialDevice = initialQuery.get('device');
+let initialAlas = initialQuery.get('alas');
 const mode = ref<Layout>(
   !initialDevice && session.is_admin && preference('scrcpygate-view-mode') === 'grid' ? 'grid' : 'single',
 );
@@ -111,6 +114,7 @@ const visibleTiles = computed(() => {
 });
 const viewportWidth = ref(window.innerWidth);
 const narrow = computed(() => viewportWidth.value <= 900);
+const compactSync = computed(() => narrow.value || (isSplit.value && viewportWidth.value < 1840));
 const touch = window.matchMedia?.('(pointer: coarse)').matches;
 const directionKey = computed(() => previews.value ? 'scrcpygate-grid-orientation' : 'scrcpygate-view-orientation');
 const directions = ref<Record<string, Orientation>>({
@@ -179,6 +183,10 @@ function resizePreview(event: Event) {
 }
 
 const showEditor = computed(() => visibleAlas.value && (isSplit.value || mode.value === 'alas'));
+const alasScaleKey = 'scrcpygate-alas-scale:' + session.username;
+const savedScale = Number(preference(alasScaleKey));
+const alasZoom = ref(savedScale >= 50 && savedScale <= 150 && savedScale % 5 === 0 ? savedScale : 100);
+watch(alasZoom, value => preference(alasScaleKey, String(value)));
 const liveIds = computed(() =>
   [...states.value].filter(([, s]) => ['starting', 'playing', 'retrying'].includes(s)).map(([id]) => id),
 );
@@ -306,6 +314,16 @@ async function instances(reset = false, probe = reset) {
     const data = await catalogue(probe);
     if (stamp !== catalogGeneration) return;
     configs.value = data.configs ?? [];
+    // A new window can select only an instance returned for this account and device.
+    if (initialAlas) {
+      const requested = configs.value.find(item => item.config_name === initialAlas);
+      initialAlas = null;
+      const url = new URL(location.href);
+      url.searchParams.delete('alas');
+      history.replaceState(null, '', url);
+      if (requested && (session.is_admin || initialDevice === scope.value)) openConfig(requested);
+      else toast(t('没有访问权限', 'Access denied'), 'error');
+    }
     if (!selectedConfig.value)
       current.value =
         configs.value.find((item) => item.config_name === data.default_config)?.config_name ||
@@ -328,7 +346,7 @@ function sync(value: boolean) {
   if (syncing.value === value) return;
   for (const v of viewers.values()) v.cancelInput?.();
   syncing.value = value && owned.value.size >= 2;
-  if (syncing.value && narrow.value) toast(t('操作和粘贴内容将同步', 'Input and pasted text are shared'), 'info');
+  if (syncing.value && compactSync.value) toast(t('操作和粘贴内容将同步', 'Input and pasted text are shared'), 'info');
 }
 
 // Leaving multi-control releases just the preview leases.
@@ -566,7 +584,7 @@ onBeforeUnmount(() => {
             <Link2 /><span>{{ t('同步', 'Sync') }} · </span>{{ owned.size }}
           </button>
         </div>
-        <small v-if="syncing && !narrow" class="sync-note">{{ t('操作和粘贴内容将同步', 'Input and pasted text are shared') }}</small>
+        <small v-if="syncing && !compactSync" class="sync-note">{{ t('操作和粘贴内容将同步', 'Input and pasted text are shared') }}</small>
       </div>
       <div v-else-if="mode === 'alas'" class="truncate current">ALAS · {{ current }}</div>
       <div v-else-if="sessionDevice && features.status !== false" class="status" role="region" tabindex="0" :aria-label="t('设备状态', 'Device status')">
@@ -580,6 +598,8 @@ onBeforeUnmount(() => {
           <small>{{ t('画质', 'Quality') }}</small><b>{{ t(snapshot?.quality?.selected_preset_name || '') }}</b>{{ measurements }}
         </span>
       </div>
+      <AlasTools v-if="showEditor && current" v-model="alasZoom"
+        :compact="narrow || (previews && viewportWidth < 1280)" />
       <div class="utilities">
         <Preferences v-if="!preferencesOpen" expanded />
         <a v-if="session.is_admin" class="btn admin-link" href="/admin" :aria-label="t('后台管理', 'Administration')">
@@ -696,7 +716,7 @@ onBeforeUnmount(() => {
             :initial="suggestedSplit"
             pane
           />
-          <section class="edit-area">
+          <section class="edit-area" :style="{ '--alas-scale': alasZoom / 100 }">
             <h2 class="mb-3 truncate">{{ current || t('选择 ALAS 实例', 'Select an ALAS instance') }}</h2>
             <AlasPanel v-if="current" :enabled="visibleAlas" :device-id="activeId" :config="current" inline />
           </section>
@@ -834,7 +854,7 @@ onBeforeUnmount(() => {
 .sizing > span:last-of-type { min-width: 44px; text-align: center; }
 @media (min-width: 901px) {
   .console .direction { order: 1; }
-  .console .utilities { order: 2; }
+  .utilities { order: 3; }
 }
 .sync-note { color: var(--primary); }
 .utilities { gap: 5px; margin-left: auto; }
@@ -863,6 +883,19 @@ onBeforeUnmount(() => {
   .zoom { width: 70px; }
   .sizing > span:first-of-type { display: none; }
 }
+@media (min-width: 901px) and (max-width: 1550px) {
+  .console.linked { padding-inline: 10px; gap: 7px; }
+  .console.linked :is(h1, .admin-link span, .account span, .sizing > span:first-of-type) { display: none; }
+  .console.linked .views { margin-left: 0; }
+  .console.linked .grouped button { padding-inline: 7px; }
+  .console.linked .zoom { width: 70px; }
+  .console.linked .utilities :deep(.language span),
+  .console.linked .utilities :deep(.language .arrow) { display: none; }
+}
+@media (min-width: 901px) and (max-width: 1060px) {
+  .console.linked :is(.views, .sizing) button span,
+  .console.linked [data-grid="sync"] span { display: none; }
+}
 @media (max-width: 900px) {
   .mobile, .open-side:not(.collapsed), .settings { display: inline-flex; }
   .sidebar { display: none; position: fixed; inset: 0 auto 0 0; width: min(85vw, 330px); z-index: 21; }
@@ -886,6 +919,8 @@ onBeforeUnmount(() => {
   .grouped button { min-width: 42px; height: 36px; }
   .views button { padding-inline: 7px; }
   .current { display: none; }
+  .bar .alas-tools { order: 0; margin-left: auto; }
+  .bar .alas-tools + .utilities { margin-left: 0; }
 }
 @media (max-width: 540px) {
   .views button span, .console .utilities > :not(.settings) { display: none; }
@@ -897,6 +932,12 @@ onBeforeUnmount(() => {
 @media (max-width: 360px) {
   .bar.console { padding-inline: 3px; gap: 1px; }
   .console .utilities { display: none; }
+}
+@media (max-width: 415px) {
+  .bar.console.linked { padding-inline: 3px; gap: 1px; }
+  .console.linked .grouped button { min-width: 29px; padding-inline: 2px; }
+  .console.linked .direction { width: 52px; }
+  .console.linked .open-side { width: 26px; }
 }
 .panes {
   display: flex;

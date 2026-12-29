@@ -330,6 +330,23 @@ def check_mirror(page, url):
     field = page.locator(".edit-area input")
     field.fill("draft")
     expect(field).to_have_value("draft")
+    tools = page.locator(".bar .alas-tools")
+    expect(tools.locator("#alas-actions button")).to_be_visible()
+    link = tools.locator("a")
+    expect(link).to_have_attribute("target", "_blank")
+    assert "alas=Demo" in link.get_attribute("href")
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    tools.locator("#alas-actions button").click()
+    expect(field).to_have_value("draft")
+    scale = tools.locator("input")
+    area = page.locator(".edit-area")
+    fixed = area.bounding_box()
+    for _ in range(4):
+        scale.press("ArrowLeft")
+    expect(scale).to_have_value("80")
+    assert area.bounding_box() == fixed
+    assert field.evaluate("el => getComputedStyle(el.closest('.alas-editor')).zoom") == "0.8"
+    expect(field).to_have_value("draft")
     split = page.locator('[data-layout="split"]')
     expect(split).to_have_attribute("aria-pressed", "false")
     expect(page.locator(".workspace")).to_be_hidden()
@@ -348,6 +365,11 @@ def check_mirror(page, url):
     assert pane.bounding_box()["width"] > width
     page.set_viewport_size({"width": 390, "height": 844})
     expect(divider).to_have_attribute("aria-orientation", "horizontal")
+    tools.locator(".toggle").click()
+    expect(scale).to_have_value("80")
+    tools.locator("#alas-controls > button").click()
+    expect(scale).to_have_value("100")
+    page.keyboard.press("Escape")
     height = pane.bounding_box()["height"]
     drag(divider, dy=52)
     assert pane.bounding_box()["height"] > height
@@ -357,6 +379,13 @@ def check_mirror(page, url):
     with page.expect_response("**/api/alas/config-fields*"):
         page.locator('[data-config="Second"]').click()
     expect(page.locator(".edit-area h2")).to_have_text("Second")
+    with page.expect_response("**/api/alas/config-fields*"):
+        tools.locator("#alas-actions button").click()
+    with page.expect_popup() as opened:
+        link.click()
+    popup = opened.value
+    assert "alas=Second" in popup.url and "device=test1" in popup.url
+    popup.close()
     assert len(video) == 1
     page.locator('[data-device="test2"]').click()
     await_count(page, video, 3)
@@ -413,8 +442,12 @@ def check_mirror(page, url):
     assert targets == {c.url for c in control} and len(targets) == 2, targets
     page.set_viewport_size({"width": 390, "height": 844})
     expect(page.locator("[data-grid=fit]")).to_be_visible()
-    for width in (320, 390):
+    for width in (320, 375, 390):
         page.set_viewport_size({"width": width, "height": 844})
+        tools.locator(".toggle").click()
+        expect(scale).to_be_visible()
+        assert tools.locator("#alas-controls").evaluate("el => el.scrollWidth <= el.clientWidth")
+        page.keyboard.press("Escape")
         assert page.locator(".grid-tools").evaluate("(row)=>row.scrollWidth<=row.clientWidth")
         assert page.locator(".bar").evaluate("(bar)=>bar.clientHeight < 60 && bar.scrollWidth <= bar.clientWidth")
     control[1].send(json.dumps({"type": "control_released"}))
