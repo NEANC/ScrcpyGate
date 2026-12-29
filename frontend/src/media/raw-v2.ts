@@ -64,7 +64,8 @@ export class RawStartupQueue {
       this.startedAt = performance.now();
     }
     const previous = this.frames.at(-1);
-    this.bytes += packet.payload.byteLength;
+    // 完整关键帧已受协议单包上限约束，单独保留最新一张，其他帧共用 4 MiB。
+    if (!packet.keyframe || !packet.containsConfig) this.bytes += packet.payload.byteLength;
     if (
       this.bytes > 4_194_304 || this.frames.length >= 24 || performance.now() - this.startedAt > 350 ||
       (!packet.keyframe && (!previous || packet.discontinuity ||

@@ -43,6 +43,36 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('keeps a large configured keyframe and the next delta while checking support', async () => {
+  const { player, chunks, reset } = setup();
+  const first = packet(1);
+  const payload = new Uint8Array(4_194_305);
+  payload.set(first.payload);
+  player.feed({ ...first, payload });
+  player.feed(packet(2, false));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(reset).not.toHaveBeenCalled();
+  expect(chunks.map((c) => c.type)).toEqual(['key', 'delta']);
+  expect(chunks[0].data).toBe(payload);
+  player.close();
+});
+
+it('falls back if fresh keyframe chains repeatedly expire during the support check', async () => {
+  const { player, reset, fallback } = setup();
+  vi.spyOn(VideoDecoder, 'isConfigSupported').mockImplementation(async (config) => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return { supported: true, config };
+  });
+  for (const sequence of [1, 3]) {
+    player.feed(packet(sequence));
+    player.feed(packet(sequence + 1, false));
+    await vi.advanceTimersByTimeAsync(401);
+  }
+  expect(fallback).toHaveBeenCalledOnce();
+  expect(reset).toHaveBeenCalledOnce();
+  player.close();
+});
+
 it('decodes a continuous Annex B chain and closes even late frames', async () => {
   const { player, canvas, drawImage, onDraw, suspend, configurations, chunks, callbacks } = setup();
   player.feed(packet(1));

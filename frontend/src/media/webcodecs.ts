@@ -81,11 +81,7 @@ export function openDecoder(
       if (token !== version) return;
       if (!support.supported) return failed('unsupported');
       const frames = startup.current();
-      if (!frames.length) {
-        reset();
-        requestKeyframe();
-        return;
-      }
+      if (!frames.length) return failed('startup_queue');
       startMs = frames[0].publishedMs;
       decoder = new VideoDecoder({
         // Draw immediately and close every output, including retired generations.

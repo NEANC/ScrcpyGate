@@ -296,10 +296,20 @@ def await_count(page, items, n):
 
 
 def check_webcodecs(page, url):
-    """Verify default WebCodecs pixels, input and RTC round trip without downloading the muxer."""
+    """Verify WebCodecs, RTC and lazy MSE fallback on one controlled session."""
     requests = []
     page.on("request", lambda r: requests.append(r.url))
     video, control, messages = cast_setup(page, url)
+
+    def check_touch(surface):
+        """Check that a single click reaches the original device exactly once."""
+        start = len(messages)
+        surface.click()
+        page.wait_for_timeout(100)
+        touches = [m[1] for m in messages[start:] if isinstance(m, tuple) and m[1][0] == 2]
+        assert [m[1] for m in touches] == [0, 1]
+        assert struct.unpack_from(">HH", touches[0], 18) == (320, 180)
+
     frame = h264()
     video[0].send(packet(frame, 1))
     wait_frame(page, 320)
@@ -308,15 +318,29 @@ def check_webcodecs(page, url):
     page.locator("[data-action=acquire]").first.click()
     await_count(page, control, 1)
     expect(page.locator(".tile.owned")).to_have_count(1)
-    canvas.click()
-    page.wait_for_timeout(100)
-    touches = [m[1] for m in messages if isinstance(m, tuple) and m[1][0] == 2]
-    assert [m[1] for m in touches] == [0, 1]
-    assert struct.unpack_from(">HH", touches[0], 18) == (320, 180)
+    check_touch(canvas)
     webrtc(page, video, messages, frame)
     expect(canvas).to_be_visible()
     assert not any("jmuxer" in path.lower() for path in requests)
-    print("Automatic WebCodecs pixels, touch and fallback OK")
+
+    # Skip one sequence to rebuild the decoder, then reject both probes.
+    page.evaluate("""() => {
+        window.probes = []
+        VideoDecoder.isConfigSupported = async config => {
+            window.probes.push(config.hardwareAcceleration)
+            return {supported: false, config}
+        }
+    }""")
+    video[0].send(packet(frame, 62))
+    screen = page.locator(".screen video[aria-label]")
+    expect(screen).to_be_visible()
+    wait_frame(page, 320)
+    assert page.evaluate("window.probes") == ["no-preference", "prefer-software"]
+    assert sum("jmuxer" in path.lower() for path in requests) == 1
+    check_touch(screen)
+    assert len(video) == len(control) == 1
+    assert sum(isinstance(m, dict) and m.get("type") == "acquire_control" for m in messages) == 1
+    print("Automatic WebCodecs, RTC and MSE fallback with touch OK")
 
 
 def check_mirror(page, url):

@@ -181,6 +181,15 @@ describe('Raw v2 video', () => {
     }
   });
 
+  it('still caps the deltas following a configured keyframe at 4 MiB', () => {
+    const queue = new RawStartupQueue();
+    queue.keep({ ...parseRawPacket(packet(1)), containsConfig: true });
+    queue.keep({ ...parseRawPacket(packet(2, false)), payload: new Uint8Array(4_194_304) });
+    expect(queue.current()).toHaveLength(2);
+    queue.keep(parseRawPacket(packet(3, false)));
+    expect(queue.current()).toHaveLength(0);
+  });
+
   it('drops expired and oversized startup queues and cancels pending IDR retries on disposal', () => {
     vi.useFakeTimers();
     try {
