@@ -389,6 +389,29 @@ def check_mirror(page, url):
     page.get_by_role("button", name="展开设备列表").click()
     expect(page.locator('.sidebar [data-device="test1"]')).to_be_visible()
     assert page.evaluate("document.body.scrollWidth<=innerWidth")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.locator('[data-layout="grid"]').click()
+    fit = page.locator('[data-grid="fit"]')
+    expect(fit).to_have_attribute("aria-pressed", "false")
+    expect(page.locator(".zoom")).to_have_value("40")
+    tiles = page.locator(".tiles .tile")
+    expect(tiles).to_have_count(3)  # Two playing devices and one idle slot.
+    page.wait_for_function("document.querySelector('.tile').offsetWidth === 522")
+    before = tiles.first.bounding_box()
+    assert before["y"] == page.locator(".bar").bounding_box()["height"] + 12
+    assert tiles.nth(1).bounding_box()["x"] - before["x"] == 534
+    assert tiles.last.bounding_box()["y"] - before["y"] == before["height"] + 12
+    playing = page.locator(".tiles .tile.playing")
+    expect(playing).to_have_count(2)
+    playing.first.locator('[data-action="watch"]').click()
+    expect(playing).to_have_count(1)
+    assert tiles.first.bounding_box() == before
+    fit.click()
+    expect(fit).to_have_attribute("aria-pressed", "true")
+    assert tiles.first.bounding_box()["y"] == before["y"]
+    assert tiles.first.bounding_box()["width"] == tiles.last.bounding_box()["width"]
+    fit.click()
+    assert tiles.first.bounding_box() == before
     print("Linked views and synchronized controls OK")
 
 

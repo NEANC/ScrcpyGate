@@ -73,7 +73,9 @@ const side = ref(Math.min(440, Math.max(205, Number(preference(sideKey)) || 248)
 const stacked = ref(false),
   panes = ref<HTMLElement>();
 const axis = computed(() => (stacked.value ? 'height' : 'width'));
-const zoom = ref(Number(preference('scrcpygate-grid-zoom')) || 0);
+const scaleKey = 'scrcpygate-grid-scale';
+const zoom = ref(Number(preference(scaleKey)) || 40);
+const automatic = ref(false);
 const fps = ref(Number(preference('scrcpygate-grid-fps')) || 1);
 const watchAuto = ref(preference('scrcpygate-watch-auto-control') === '1');
 const fullscreenAuto = ref(preference('scrcpygate-fullscreen-auto-control') !== '0');
@@ -120,12 +122,17 @@ const orientation = computed({
     preference(directionKey.value, value);
   },
 });
-const aspects = computed(() => visibleTiles.value.map(d => ratios.value.get(d.id) || (orientation.value === 'portrait' ? 9 / 16 : 16 / 9)));
+// Console slots stay fixed while a decoder starts, stops or switches protocols.
+const portrait = computed(() => orientation.value === 'portrait');
+const aspects = computed(() => visibleTiles.value.map(d =>
+  (isSplit.value && ratios.value.get(d.id)) || (portrait.value ? 9 / 16 : 16 / 9),
+));
+const tileWidth = computed(() => automatic.value ? 0 : (portrait.value ? 720 : 1280) * zoom.value / 100 + 10);
 const gap = computed(() => narrow.value ? 8 : 12);
 // Header, footer, padding, border and gaps of a compact tile.
 const chrome = computed(() => narrow.value || touch ? 96 : 77);
 const paneWidth = ref(0);
-const grid = computed(() => fitGrid(bounds.value.width, bounds.value.height, aspects.value, zoom.value, gap.value, chrome.value));
+const grid = computed(() => fitGrid(bounds.value.width, bounds.value.height, aspects.value, tileWidth.value, gap.value, chrome.value));
 const tileStyles = computed(() => {
   if (!previews.value) return;
   const { widths, height } = grid.value;
@@ -157,8 +164,13 @@ const division = computed({
 });
 
 function autoArrange() {
-  zoom.value = 0;
-  split.value = {};
+  automatic.value = !automatic.value;
+  if (automatic.value && isSplit.value) split.value = {};
+}
+
+function resizePreview(event: Event) {
+  automatic.value = false;
+  zoom.value = Number((event.target as HTMLInputElement).value);
 }
 
 const showEditor = computed(() => visibleAlas.value && (isSplit.value || mode.value === 'alas'));
@@ -447,7 +459,7 @@ watch([visibleAlas, scope], () => {
 });
 watch(selected, () => { measurements.value = ''; });
 watch(side, (v) => preference(sideKey, String(v)));
-watch(zoom, (v) => preference('scrcpygate-grid-zoom', String(v)));
+watch(zoom, (v) => preference(scaleKey, String(v)));
 watch(watchAuto, (v) => preference('scrcpygate-watch-auto-control', v ? '1' : '0'));
 watch(fullscreenAuto, (v) => preference('scrcpygate-fullscreen-auto-control', v ? '1' : '0'));
 watch(fps, async (value) => {
@@ -520,12 +532,13 @@ onBeforeUnmount(() => {
       </select>
       <div v-if="previews" class="grid-tools">
         <div class="grouped sizing">
-          <button :aria-pressed="!zoom && (!isSplit || !split[axis])" :title="t('自动排列', 'Auto fit')" :aria-label="t('自动排列', 'Auto fit')" data-grid="fit" @click="autoArrange">
-            <Grid2X2 />
+          <button :aria-pressed="automatic" :title="t('自动排列', 'Auto fit')" :aria-label="t('自动排列', 'Auto fit')" data-grid="fit" @click="autoArrange">
+            <Grid2X2 /><span>{{ t('自动排列', 'Auto fit') }}</span>
           </button>
-          <input class="zoom" type="range" min="170" max="680" step="10" :value="zoom || grid.widths[0]"
-            :aria-label="t('预览宽度', 'Preview width')" @input="zoom = Number(($event.target as HTMLInputElement).value)" />
-          <span>{{ zoom ? zoom + ' px' : t('自动', 'Auto') }}</span>
+          <span>{{ t('缩放', 'Zoom') }}</span>
+          <input class="zoom" type="range" min="25" max="100" step="5" :value="zoom"
+            :aria-label="t('缩放', 'Zoom')" @input="resizePreview" />
+          <span>{{ automatic ? t('自动', 'Auto') : zoom + '%' }}</span>
           <select v-model.number="fps" :aria-label="t('预览帧率', 'Preview rate')">
             <option v-for="n in [1, 2, 5, 10]" :key="n" :value="n">{{ n }} fps</option>
           </select>
@@ -714,14 +727,14 @@ onBeforeUnmount(() => {
             </select>
           </label>
           <label v-if="previews" class="field">
-            {{ t('预览宽度', 'Preview width') }}
+            {{ t('缩放', 'Zoom') }} · {{ automatic ? t('自动', 'Auto') : zoom + '%' }}
             <input
               type="range"
-              min="170"
-              max="680"
-              step="10"
-              :value="zoom || grid.widths[0]"
-              @input="zoom = Number(($event.target as HTMLInputElement).value)"
+              min="25"
+              max="100"
+              step="5"
+              :value="zoom"
+              @input="resizePreview"
             />
           </label>
           <a class="btn" href="/admin">{{ t('后台管理', 'Administration') }}</a>
@@ -791,7 +804,7 @@ onBeforeUnmount(() => {
   font-weight: var(--ui-weight);
   color: var(--muted);
 }
-.views button:hover, .grouped button:hover:not(:disabled) { background: var(--hover); }
+.views button:hover, .grouped button:where(:hover:not(:disabled)) { background: var(--hover); }
 .views button[aria-pressed='true'], .device { background: var(--panel); color: var(--text); box-shadow: 0 1px 4px #0001; }
 .status {
   min-width: 0;
@@ -812,6 +825,12 @@ onBeforeUnmount(() => {
 .grouped button[aria-pressed='true'], .grouped button[data-grid='start']:not(:disabled) { background: var(--solid); color: white; }
 .grouped select { min-height: 30px; width: auto; padding: 3px 4px; background: var(--segment); border: 0; }
 .zoom { width: 96px; }
+.sizing > span { font-size: var(--ui-meta); padding-inline: 4px; }
+.sizing > span:last-of-type { min-width: 44px; text-align: center; }
+@media (min-width: 901px) {
+  .console .direction { order: 1; }
+  .console .utilities { order: 2; }
+}
 .sync-note { color: var(--primary); }
 .utilities { gap: 5px; margin-left: auto; }
 .status + .utilities, .current + .utilities { margin-left: 0; }
@@ -837,6 +856,7 @@ onBeforeUnmount(() => {
   .grouped button { padding-inline: 7px; }
   .views { margin-left: 0; }
   .zoom { width: 70px; }
+  .sizing > span:first-of-type { display: none; }
 }
 @media (max-width: 900px) {
   .mobile, .open-side:not(.collapsed), .settings { display: inline-flex; }
@@ -845,7 +865,7 @@ onBeforeUnmount(() => {
   .shade { display: block; position: fixed; inset: 0; background: #11111866; z-index: 20; }
   .bar { min-height: 50px; flex-wrap: wrap; gap: 3px; padding: 4px 8px; }
   .identity { gap: 5px; }
-  .app-icon, .account span, .sizing > :not(button), .admin-link { display: none; }
+  .app-icon, .account span, .sizing > :not(button), .sizing button span, .admin-link { display: none; }
   .account { border: none; padding: 5px; }
   .account b { width: 26px; height: 26px; }
   .utilities { gap: 2px; }
@@ -888,7 +908,7 @@ onBeforeUnmount(() => {
   overscroll-behavior: contain;
   padding: 10px 18px 16px;
 }
-.workspace.previews { padding-block: 14px; }
+.workspace.previews { padding-block: 12px; }
 .workspace.split {
   flex: 0 0 var(--split);
 }
@@ -900,7 +920,7 @@ onBeforeUnmount(() => {
 .stacked .edit-area {
   min-height: 200px;
 }
-.previews .tiles { place-content: safe center; }
+.previews .tiles { place-content: start safe center; }
 .tiles {
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
