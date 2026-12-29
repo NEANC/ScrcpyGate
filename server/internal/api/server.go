@@ -43,6 +43,8 @@ type Server struct {
 	mirrors      *mirror.Manager
 	leaseMu      [64]sync.Mutex
 	alasWrite    sync.Mutex
+	relayMu      sync.Mutex
+	relayWake    chan struct{}
 	webUITickets sync.Map
 	settingsMu   sync.Mutex
 	alasStatusMu sync.Mutex
@@ -79,6 +81,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	if e = g.RevokeStaleOIDC(issuer, clientID); e != nil {
 		return nil, e
 	}
+	s.relayWake = make(chan struct{}, 1)
 	s.logs.server = s
 	s.live.init()
 	s.devices = device.New(db, c, root)
@@ -126,6 +129,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		s.Post("/api/auth/oidc/start", s.oidcStart)
 		s.Post("/api/auth/oidc/finish", s.oidcFinish)
 	}
+	s.Post(relayPath, s.receiveALAS)
 	s.Get(webUIPath+"socket", s.webUISocket)
 	s.Group(func(r chi.Router) {
 		r.Use(s.authorize)
@@ -177,6 +181,8 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 			r.Delete("/api/account/oidc", s.oidcAccount)
 		}
 		r.Post("/api/account/password-reminder/dismiss", s.dismiss)
+		r.Get("/api/admin/alas/relay", s.alasRelay)
+		r.Put("/api/admin/alas/relay", s.alasRelay)
 		r.Post("/api/admin/alas/check", s.alasCheck)
 		r.Get("/api/admin/alas/configs", s.alasCatalog)
 		r.Get("/api/admin/alas/menu", s.alasMenu)

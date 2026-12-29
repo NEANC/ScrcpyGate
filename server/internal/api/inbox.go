@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,25 +11,31 @@ import (
 
 // notice stores only a structured, recipient-specific event and keeps the latest 100.
 func (s *Server) notice(name, kind, severity, link, dedupe string, data M) {
-	payload, e := json.Marshal(data)
-	if e != nil {
-		return
-	}
 	tx, e := s.db.Begin()
 	if e != nil {
 		return
 	}
 	defer tx.Rollback()
-	res, e := tx.Exec("INSERT OR IGNORE INTO user_notifications(username,kind,severity,data_json,href,dedupe_key,created_at) VALUES(?,?,?,?,?,?,unixepoch())", name, kind, severity, string(payload), link, dedupe)
-	if e != nil {
-		return
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return
-	}
-	if _, e = tx.Exec("DELETE FROM user_notifications WHERE username=? AND id IN (SELECT id FROM user_notifications WHERE username=? ORDER BY id DESC LIMIT -1 OFFSET 100)", name, name); e == nil {
+	if insertNotice(tx, name, kind, severity, link, dedupe, data) == nil {
 		tx.Commit()
 	}
+}
+
+// insertNotice keeps the inbox limit inside the caller's transaction.
+func insertNotice(tx *sql.Tx, name, kind, severity, link, dedupe string, data M) error {
+	payload, e := json.Marshal(data)
+	if e != nil {
+		return e
+	}
+	res, e := tx.Exec("INSERT OR IGNORE INTO user_notifications(username,kind,severity,data_json,href,dedupe_key,created_at) VALUES(?,?,?,?,?,?,unixepoch())", name, kind, severity, string(payload), link, dedupe)
+	if e != nil {
+		return e
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	_, e = tx.Exec("DELETE FROM user_notifications WHERE username=? AND id IN (SELECT id FROM user_notifications WHERE username=? ORDER BY id DESC LIMIT -1 OFFSET 100)", name, name)
+	return e
 }
 
 // expiryNotice derives one reminder per state and expiration deadline on the next inbox read.

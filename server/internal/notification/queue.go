@@ -22,7 +22,7 @@ import (
 
 const setting = "push_onepush_config"
 
-var titles = map[string]string{"device_offline": "设备离线", "account_expiring": "账户即将到期", "account_expired": "账户已到期"}
+var titles = map[string]string{"device_offline": "设备离线", "account_expiring": "账户即将到期", "account_expired": "账户已到期", "alas_error": "ALAS 实例异常"}
 var variables = []string{"event", "username", "qq", "device", "title", "message", "expires_at", "days"}
 var defaultTemplate = map[string]any{"user_id": "{qq}", "title": "{title}", "content": "{message}", "event": "{event}"}
 var recipientFields = map[string]string{"gocqhttp": "user_id", "bark": "key", "dingtalk": "token", "discord": "webhook", "pushplus": "topic", "pushdeer": "pushkey", "qmsg": "qq", "serverchan": "sckey", "serverchanturbo": "sctkey", "smtp": "to", "telegram": "userid", "wechatworkapp": "touser", "wechatworkbot": "key", "lark": "webhook", "gotify": "token", "ntfy": "topic", "wpush": "apikey"}
@@ -50,9 +50,14 @@ type Config struct {
 
 // load returns only authenticated configuration from the legacy encrypted setting.
 func (q Queue) load() (Config, error) {
+	return q.loadFrom(q.DB)
+}
+
+// loadFrom reads the channel within the incoming alert transaction.
+func (q Queue) loadFrom(db interface{ QueryRow(string, ...any) *sql.Row }) (Config, error) {
 	c := Config{Provider: "custom", Method: "POST", Events: []string{}}
 	var raw string
-	if e := q.DB.QueryRow("SELECT value FROM settings WHERE key=?", setting).Scan(&raw); e != nil && !errors.Is(e, sql.ErrNoRows) {
+	if e := db.QueryRow("SELECT value FROM settings WHERE key=?", setting).Scan(&raw); e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return c, e
 	}
 	if raw == "" {
@@ -206,6 +211,7 @@ func (q Queue) Save(c Config) error {
 func samples() map[string]map[string]string {
 	return map[string]map[string]string{
 		"test":             {"title": "ScrcpyGate", "message": "Test notification"},
+		"alas_error":       {"title": "[测试] ALAS 实例异常", "message": "Demo-01 · alas · ScriptError", "device": "Demo-01"},
 		"device_offline":   {"title": "[测试] 设备离线", "message": "Demo-01", "device": "Demo-01"},
 		"account_expiring": {"title": "[测试] 账户即将到期", "message": "3 天 · 示例账户", "days": "3"},
 		"account_expired":  {"title": "[测试] 账户已到期", "message": "0 天 · 示例账户", "days": "0"},
@@ -361,6 +367,19 @@ func (q Queue) Offline(id, name string, now int64) error {
 	return e
 }
 
+// QueueALASError shares the inbox transaction so a retry cannot enqueue twice.
+func (q Queue) QueueALASError(tx *sql.Tx, key, device, message string, now int64) error {
+	c, err := q.loadFrom(tx)
+	if err != nil || !c.Enabled || !slices.Contains(c.Events, "alas_error") {
+		return err
+	}
+	data, _ := json.Marshal(map[string]string{"device": device, "message": message})
+	_, err = tx.Exec(`INSERT OR IGNORE INTO push_deliveries(event_key,username,event,data_json,created_at)
+ SELECT ?||username,username,'alas_error',?,? FROM users WHERE role='admin' AND enabled=1
+ AND must_change_password=0 AND (expires_at IS NULL OR expires_at>?)`, key+":", string(data), now, now)
+	return err
+}
+
 // Tick is called by one serial worker. It coalesces account events and retries a bounded batch.
 func (q Queue) Tick(ctx context.Context, now int64) error {
 	c, e := q.load()
@@ -411,10 +430,10 @@ func (q Queue) Tick(ctx context.Context, now int64) error {
 func (q Queue) deliver(ctx context.Context, c Config, now, id int64) error {
 	var event, user, raw, qq string
 	var created, expires int64
-	var enabled bool
+	var enabled, admin bool
 	var attempts int
-	e := q.DB.QueryRow(`SELECT event,p.username,data_json,p.created_at,attempts,u.qq,u.enabled,coalesce(u.expires_at,0)
- FROM push_deliveries p JOIN users u USING(username) WHERE p.id=? AND p.state='pending'`, id).Scan(&event, &user, &raw, &created, &attempts, &qq, &enabled, &expires)
+	e := q.DB.QueryRow(`SELECT event,p.username,data_json,p.created_at,attempts,u.qq,u.enabled,coalesce(u.expires_at,0),u.role='admin' AND u.must_change_password=0
+ FROM push_deliveries p JOIN users u USING(username) WHERE p.id=? AND p.state='pending'`, id).Scan(&event, &user, &raw, &created, &attempts, &qq, &enabled, &expires, &admin)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil
 	}
@@ -422,12 +441,14 @@ func (q Queue) deliver(ctx context.Context, c Config, now, id int64) error {
 		return e
 	}
 	var d struct {
-		Device  string
-		Days    int
-		Expires int64 `json:"expires_at"`
+		Device, Message string
+		Days            int
+		Expires         int64 `json:"expires_at"`
 	}
 	skip := json.Unmarshal([]byte(raw), &d) != nil || !enabled || (qq == "" && c.Provider == "gocqhttp") || !slices.Contains(c.Events, event) || titles[event] == ""
-	if event == "device_offline" {
+	if event == "alas_error" {
+		skip = skip || !admin || now-created > 3600 || expires > 0 && expires <= now || d.Message == ""
+	} else if event == "device_offline" {
 		skip = skip || now-created > 3600 || expires > 0 && expires <= now
 		d.Device = Label(d.Device)
 	} else {
@@ -438,6 +459,9 @@ func (q Queue) deliver(ctx context.Context, c Config, now, id int64) error {
 		return e
 	}
 	v := map[string]string{"title": titles[event], "event": event, "username": user, "qq": qq, "message": d.Device, "device": d.Device}
+	if event == "alas_error" {
+		v["message"] = d.Message
+	}
 	if d.Expires != 0 {
 		v["days"] = strconv.Itoa(d.Days)
 		v["expires_at"] = time.Unix(d.Expires, 0).UTC().Format("2006-01-02 15:04 UTC")

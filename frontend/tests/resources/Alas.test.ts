@@ -107,6 +107,41 @@ describe('Alas', () => {
     wrapper.unmount();
   });
 
+  it('saves relay settings without submitting unsaved passwords and confirms replacement per instance', async () => {
+    const relay = { enabled: false, origin: 'http://scrcpygate:5000', items: {} };
+    const active = {
+      ...relay,
+      enabled: true,
+      items: { farm: { name: 'farm', state: 'manual', revision: 'previous' } },
+    };
+    request.mockResolvedValueOnce(overview)
+      .mockResolvedValueOnce({ settings: { ...overview.settings, relay } })
+      .mockResolvedValueOnce(active)
+      .mockResolvedValueOnce(active);
+    const wrapper = mount(Alas);
+    await flushPromises();
+    await wrapper.findAll('button').find(b => b.text().includes('连接设置'))!.trigger('click');
+    await flushPromises();
+    await wrapper.get('dialog input[type=password]').setValue('unsaved');
+    await wrapper.get('dialog fieldset input[type=checkbox]').setValue(true);
+    await wrapper.get('dialog fieldset button').trigger('click');
+    await flushPromises();
+    expect(request).toHaveBeenLastCalledWith('/api/admin/alas/relay', {
+      method: 'PUT', body: { enabled: true, origin: relay.origin },
+    });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    const replace = wrapper.get('dialog fieldset div button');
+    await replace.trigger('click');
+    expect(request).toHaveBeenCalledTimes(3);
+    await replace.trigger('click');
+    await flushPromises();
+    expect(request).toHaveBeenLastCalledWith('/api/admin/alas/relay', {
+      method: 'PUT', body: { enabled: true, origin: relay.origin, replace: 'farm', revision: 'previous' },
+    });
+    confirm.mockRestore();
+    wrapper.unmount();
+  });
+
   it('allows retry inside the dialog after a local settings read fails', async () => {
     request.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('retry'))
       .mockResolvedValueOnce({ settings: overview.settings });
