@@ -21,7 +21,9 @@ PUBLIC_BASE_URL=https://gate.example.com
 | `TRUSTED_PROXY_IPS` | 配置公网地址后只信任 Docker 网桥的宿主机地址 | 代理在别处时填网关实际看到的代理 IP，多个用逗号分隔 |
 | `WEB_SCRCPY_DATA_HOST` | 项目自己的 `data` 卷 | 迁移时填可写的数据目录绝对路径 |
 | `SCRCPYGATE_IMAGE` | `ghcr.io/neanc/scrcpygate:latest` | [固定版本或使用本地镜像](ci-cd.zh.md#手动部署) |
-| `ALAS_IMAGE` | `ghcr.io/neanc/scrcpygate:alas` | 指定整套版的 amd64 ALAS 镜像 |
+| `ALAS_IMAGE` | `ghcr.io/neanc/alas-alpine-runtime:latest` | 单独选择 ALAS 运行环境版本（Linux amd64） |
+| `ALAS_REPO_PATH` | `./AzurLaneAutoScript` | 指向含 `gui.py` 的可写 ALAS 目录。相对路径以整套版 Compose 文件所在目录为准 |
+| `REDROID_IMAGE` | `redroid/redroid:12.0.0-latest` | 单独选择与现有 Android 数据兼容的 ReDroid 镜像 |
 | `SCRCPYGATE_WS_ONLY` | `false` | 设为 `true` 强制使用 WebSocket 投屏。无需 UDP 时也可删除端口映射 |
 | `SG_RTC_UDP_PORT` | `5001` | 同时更改宿主机和容器的 [WebRTC](../../rtc/README.md) UDP 端口 |
 | `SG_RTC_LAN_IP` | 优先取 `WEB_SCRCPY_BIND`，其次取 `PUBLIC_BASE_URL` 中的私网 IPv4 | 自动值为空或指向另一台代理时，填设备和内网浏览器可达的 Docker 宿主机 IPv4 |

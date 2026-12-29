@@ -15,7 +15,7 @@
 
 工作流检查 Go、OnePush Python 文件、前端、两套 Compose 配置、依赖和敏感信息。在原生 amd64 和 arm64 环境构建网关，验证首次登录、改密、持久化和 ALAS 默认绑定。两种架构均通过扫描后，发布作业校验镜像文件，组合多架构镜像，生成来源证明和软件物料清单（SBOM），最后更新标签。
 
-[Bundled ALAS](../../.github/workflows/ALAS.yml) 在配套镜像或工作流变更时构建 amd64 镜像，断网验证首次启动和配置保留。PR 仅验证，推送到 `master` 或在 `master` 手动运行时发布 `ghcr.io/neanc/scrcpygate:alas`。首次使用整套版前，确认该标签已发布。
+ScrcpyGate 的发布流程只构建网关。[ALAS 运行时](https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS/tree/master/Docker)、ALAS 源码和 ReDroid 各自由对应项目维护和发布。
 
 特权 ReDroid 与真机投屏单独验收。手动运行 `Upstream Canary` 可以试验新版 [scrcpy](https://github.com/Genymobile/scrcpy)。
 
@@ -36,12 +36,15 @@ docker compose pull scrcpygate
 docker compose up -d --wait
 ```
 
-整套版同时更新网关和 ALAS。配置、日志和截图保留在卷内，ALAS 源码随镜像更新。
+整套版每次只更新选中的服务。将 `service` 设为 `scrcpygate`、`alas` 或 `redroid`。切换 Android 版本前核对数据兼容性。
 
 ```sh
-docker compose -f compose.full.yaml pull scrcpygate alas
-docker compose -f compose.full.yaml up -d --wait
+service=scrcpygate
+docker compose -f compose.full.yaml pull "$service"
+docker compose -f compose.full.yaml up -d --no-deps --wait "$service"
 ```
+
+更新 `alas` 镜像只替换运行环境。源码按 ALAS 自身的更新策略维护。若需手动更新，先停 ALAS，在独立目录中执行 `git pull --ff-only`，再启动 ALAS。首次从旧卷切换时先[迁移配置](guide.zh.md#从旧版升级)。
 
 ### 从 Actions 导入镜像
 

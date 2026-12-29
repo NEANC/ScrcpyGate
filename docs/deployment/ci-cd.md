@@ -15,7 +15,7 @@
 
 The workflow checks Go, OnePush Python files, frontend code, both Compose configurations, dependencies and secrets. Native amd64 and arm64 jobs build the gateway and check first login, password rotation, persistence and the default ALAS binding. After both images pass scanning, the publishing job verifies the files, assembles the multi-platform image, attests provenance and software bills of materials (SBOMs), then updates the tags.
 
-[Bundled ALAS](../../.github/workflows/ALAS.yml) builds the amd64 companion image on changes to the image or workflow and tests cold starts and persisted profiles offline. Pull requests only verify the image. A matching push to `master` or manual run on `master` publishes `ghcr.io/neanc/scrcpygate:alas`. Check that tag before the first full deployment.
+ScrcpyGate publishes only the gateway. The [ALAS runtime](https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS/tree/master/Docker), ALAS source and ReDroid have their own release processes.
 
 Test privileged ReDroid and real devices separately. Run `Upstream Canary` manually to try newer [scrcpy](https://github.com/Genymobile/scrcpy) versions.
 
@@ -36,12 +36,15 @@ docker compose pull scrcpygate
 docker compose up -d --wait
 ```
 
-Update the gateway and ALAS together in a full deployment. The image supplies ALAS code. Profiles, logs and screenshots stay on the volume.
+In a full deployment, select one service at a time. Set `service` to `scrcpygate`, `alas` or `redroid`. Check Android data compatibility before changing Android versions.
 
 ```sh
-docker compose -f compose.full.yaml pull scrcpygate alas
-docker compose -f compose.full.yaml up -d --wait
+service=scrcpygate
+docker compose -f compose.full.yaml pull "$service"
+docker compose -f compose.full.yaml up -d --no-deps --wait "$service"
 ```
+
+Pulling `alas` updates only its runtime. ALAS manages its own source updates. To update manually, stop ALAS, run `git pull --ff-only` in its checkout and start ALAS again. [Migrate old profiles](guide.md#upgrade-from-earlier-versions) before switching from the original volume layout.
 
 ### Import an Actions artifact
 

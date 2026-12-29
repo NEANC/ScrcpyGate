@@ -12,7 +12,7 @@ ssh -N -L 5000:127.0.0.1:5000 user@server
 
 ### Docker Compose
 
-按 [快速开始](../../README.zh.md#快速开始) 只下载所需的一个文件。网关镜像 `ghcr.io/neanc/scrcpygate:latest` 支持 Linux amd64 和 arm64。整套版需要 x86_64 主机。
+按[快速开始](../../README.zh.md#快速开始)选择一份 Compose 文件。网关镜像支持 Linux amd64 和 arm64。整套版还需准备独立的 ALAS 目录，已有旧卷请先[迁移配置](#从旧版升级)。
 
 | 目标 | 启动命令 | 首次配置 |
 | --- | --- | --- |
@@ -40,8 +40,35 @@ unset password
 
 - 使用支持 BinderFS 和 PSI 的 Linux x86_64 主机。只有 ReDroid 使用 `privileged`。先确认主机允许特权 Android 容器，避免让多个实例争用同一组旧式 Binder 设备。若 Android 报错无法打开 Binder 驱动，检查 ReDroid 容器内的 Binder 设备权限，或使用支持 BinderFS 的主机。
 - 首次创建管理员时，网关将 `ReDroid 01` 和默认配置 `alas` 绑定到 `admin`，通过内部网络访问 `http://alas:22267`。已有管理员时保留设置与绑定。ALAS 默认不设密码，也不向宿主机发布端口。仅允许可信服务加入该网络。
-- `ghcr.io/neanc/scrcpygate:alas` 已包含 [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript) 和 [NEANC 的 Pixi 环境](https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS/tree/master/Docker)。镜像拉取完成后可离线启动。空的 `alas` 卷会生成 `config/alas.json`，设备为 `redroid:5555`。新安装默认关闭 ALAS 内置更新。
-- 三项服务健康后，在工作台打开 `ReDroid 01` 即可投屏。ALAS 默认空闲。请自行安装游戏、登录并选择要运行的任务。
+- Compose 将 `./AzurLaneAutoScript` 挂载到 [ALAS 运行时](https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS/tree/master/Docker)的 `/AzurLaneAutoScript`，目录中必须有 `gui.py`。可在 `.env` 用 `ALAS_REPO_PATH` 指向其他可写目录。同一目录只运行一个 ALAS。运行时维护 `config/deploy.yaml`，ALAS 自行管理更新，网关不挂载这个目录。
+- 网关绑定只决定访问权限。新建配置后，在 `alas` 的「模拟器设置 → 模拟器 Serial」填 `redroid:5555` 并保存。已有配置请确认实例名、地址和 WebUI 密码。ALAS 默认空闲，投屏无需先运行游戏。
+
+### Docker run
+
+不用 Compose 时，可以只启动网关。以下命令在 Linux 上创建独立网络，只有网关发布端口。
+
+```sh
+docker network create gate
+docker run -d --name scrcpygate --network gate --restart unless-stopped \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  -p 127.0.0.1:5000:5000 -p 5001:5001/udp -v gate-data:/app/data \
+  -e SCRCPYGATE_COMPOSE_DEFAULTS=true ghcr.io/neanc/scrcpygate:latest
+```
+
+需要 ReDroid 或 ALAS 时按需执行对应命令。主机要求同整套版。先按[快速开始](../../README.zh.md#快速开始)准备 ALAS 目录，或将挂载源替换成已有目录的绝对路径。
+
+```sh
+docker run -d --name redroid --network gate --restart unless-stopped \
+  --privileged -v redroid-data:/data redroid/redroid:12.0.0-latest \
+  androidboot.use_memfd=1 androidboot.redroid_width=1280 androidboot.redroid_height=720 \
+  androidboot.redroid_dpi=240 androidboot.redroid_fps=15 androidboot.redroid_gpu_mode=guest
+
+docker run -d --name alas --network gate --restart unless-stopped --init \
+  --mount "type=bind,src=$PWD/AzurLaneAutoScript,dst=/AzurLaneAutoScript" \
+  -e TZ=Asia/Shanghai ghcr.io/neanc/alas-alpine-runtime:latest
+```
+
+登录后添加设备 `redroid:5555`，按[连接已有 ALAS](#连接已有-alas)填写 `http://alas:22267`。若希望首次创建管理员时自动绑定这两个地址，在网关镜像名前加 `-e SCRCPYGATE_FULL=true`。改用其他服务名时请手动配置。在 ALAS 中也要将模拟器 Serial 设为 `redroid:5555`。
 
 ## 连接设备
 
@@ -100,7 +127,22 @@ docker compose exec scrcpygate adb devices -l
 
 ### 从旧版升级
 
-先停服备份数据库、密钥、配置和设备授权。保留原项目名与 `alas` 卷，使用一份新的 `compose.full.yaml` 重建。原卷挂载到 `/data`，继续使用已有配置及 `config/deploy.yaml`，运行镜像内的 ALAS，忽略卷内旧源码。请核对旧配置的自动更新选项。停用旧启动器并移除旧模块挂载。独立版需启动原生 WebUI 并检查密码，旧 API 令牌不能代替密码。回退期内保留旧 `link` 卷，避免执行 `docker compose down -v`。
+**新版不会自动读取旧 `alas` 卷。** 保留项目名和原卷，先[备份](#备份与恢复)。使用旧版整套部署且仍有 ALAS 容器时，在替换 Compose 文件前执行以下命令。示例需要全新的备份目录和 ALAS 目录，仅复制用户配置并保留上游模板。
+
+```sh
+docker compose -f compose.full.yaml stop alas
+old=$(docker compose -f compose.full.yaml ps -aq alas)
+mkdir -p backups
+backup=$(mktemp -d ./backups/alas.XXXXXXXX)
+docker cp "$old:/data/config/." "$backup/"
+git clone --depth 1 https://github.com/LmeSzinc/AzurLaneAutoScript.git AzurLaneAutoScript
+cp -n "$backup/deploy.yaml" "$backup"/*.json AzurLaneAutoScript/config/
+```
+
+如果只剩卷，用 `docker volume ls` 核对卷名，将旧卷以只读方式挂到临时容器，从其中的 `config/` 取回配置。日志和截图仍在旧卷的 `log/`、`screenshot/`。已有独立目录时，先对比同名文件再迁移，避免覆盖。
+
+换用新版 `compose.full.yaml`，清除旧 `ALAS_IMAGE` 覆盖，移除旧启动器挂载。检查 `config/deploy.yaml` 的自动更新和 `Run` 设置。原生 ALAS 可能把纯数字密码解析为整数，尤其会丢失前导零。请改用含字母的密码，并在网关连接设置中同步。保留旧卷直至验证通过，勿执行 `docker compose down -v`。
+
 ## 安全与反向代理
 
 在根目录 `.env` 写入唯一必需的公网设置，替换为浏览器实际使用的 HTTPS 地址，带上非标准端口。
@@ -134,10 +176,10 @@ location / {
 
 先执行 `docker compose stop`，再用存储系统做一致性快照或归档。用 `docker compose config --volumes` 核对卷名，默认物理卷名前缀为项目名加下划线。
 
-| 卷 | 内容 |
+| 存储位置 | 内容 |
 | --- | --- |
 | `data` | 主库 `webscrcpy.db`、加密密钥、ADB 身份和日志 |
-| `alas` | `/data` 中的 ALAS 配置、WebUI 设置、日志和截图 |
+| `ALAS_REPO_PATH` 指向的宿主机目录 | ALAS 的 `config/`、`log/`、`screenshot/` 和当前源码版本，需单独备份 |
 | `redroid` | 整套版的 Android 用户数据 |
 
 另存 `.env`、外部密钥和自定义挂载目录。备份含敏感数据，限制访问。恢复时使用同一快照的所有卷并保留文件权限，再启动同一项目。
@@ -154,7 +196,7 @@ location / {
 
 ### 更新版本
 
-先停服备份，再更新所用的单份 Compose 文件。按 [手动部署](ci-cd.zh.md#手动部署) 拉取镜像，整套版同时重建网关和 ALAS 容器。检查登录、设备、配置和投屏。回退时恢复原镜像、Compose 文件和升级前的数据快照。
+备份后按[手动部署](ci-cd.zh.md#手动部署)单独更新所需服务。检查登录、设备、配置和投屏。回退时恢复该服务原来的镜像、配置及相应数据快照。
 
 ## 常见问题
 
@@ -163,7 +205,7 @@ location / {
 | 外部电脑无法打开 5000 | 默认是回环绑定，使用 SSH 隧道或 HTTPS 反代 |
 | 登录后又回到登录页 | 检查浏览器地址是否与 `PUBLIC_BASE_URL` 一致，检查代理的 Host、协议和可信来源 |
 | 网页正常，投屏断开 | 检查 WebSocket 升级头、代理空闲超时及设备授权 |
-| 整套启动长时间等待 | 用 `docker compose -f compose.full.yaml logs --tail 80 alas redroid` 检查镜像拉取、内存、Binder 和 PSI |
+| 整套启动失败或长时间等待 | 先检查 `ALAS_REPO_PATH` 和 `gui.py`，再用 `docker compose -f compose.full.yaml logs --tail 80 alas redroid` 检查 WebUI、内存、Binder 和 PSI |
 | 切换入口后像新安装 | 核对项目名称、卷和 `WEB_SCRCPY_DATA_HOST`，不要删除旧卷 |
 
 ## 本地开发

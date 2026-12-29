@@ -24,16 +24,18 @@ services:
       - ${WEB_SCRCPY_DATA_HOST:-data}:/app/data
 
   alas:
-    image: ${ALAS_IMAGE:-ghcr.io/neanc/scrcpygate:alas}
+    image: ${ALAS_IMAGE:-ghcr.io/neanc/alas-alpine-runtime:latest}
     restart: unless-stopped
     init: true
-    depends_on:
-      redroid:
-        condition: service_started
     environment:
       TZ: Asia/Shanghai
     volumes:
-      - alas:/data
+      # The runtime expects an independent ALAS checkout containing gui.py.
+      - type: bind
+        source: ${ALAS_REPO_PATH:-./AzurLaneAutoScript}
+        target: /AzurLaneAutoScript
+        bind:
+          create_host_path: false
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:22267/"]
       interval: 10s
@@ -41,7 +43,7 @@ services:
       start_period: 1m
 
   redroid:
-    image: redroid/redroid:12.0.0-latest
+    image: ${REDROID_IMAGE:-redroid/redroid:12.0.0-latest}
     privileged: true
     healthcheck:
       test: ["CMD", "/system/bin/sh", "-c", 'test "$$(getprop sys.boot_completed)" = 1']
@@ -61,5 +63,4 @@ services:
 
 volumes:
   data:
-  alas:
   redroid:

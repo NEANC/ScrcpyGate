@@ -12,7 +12,7 @@ ssh -N -L 5000:127.0.0.1:5000 user@server
 
 ### Docker Compose
 
-Download just one file from [Quick start](../../README.md#quick-start). Both use `ghcr.io/neanc/scrcpygate:latest` for Linux amd64 or arm64. The full stack requires an x86_64 host.
+Choose one Compose file in [Quick start](../../README.md#quick-start). The gateway runs on Linux amd64 and arm64. For the full stack, prepare an independent ALAS checkout. [Migrate old profiles](#upgrade-from-earlier-versions) before switching.
 
 | Goal | Start | First setup |
 | --- | --- | --- |
@@ -40,8 +40,35 @@ unset password
 
 - Use an x86_64 Linux host with BinderFS and PSI. Only ReDroid runs with `privileged` access. Check that the host permits privileged Android containers. Multiple instances cannot share one legacy set of Binder devices. If Android reports that it cannot open the Binder driver, check access to the Binder devices inside ReDroid or switch to a BinderFS host.
 - When creating the first admin, the gateway binds `ReDroid 01` and the default `alas` profile to `admin`. It connects to `http://alas:22267` on the private network. Existing accounts keep their settings and bindings. The default ALAS service has no password or published port. Only attach trusted services to its network.
-- `ghcr.io/neanc/scrcpygate:alas` packages [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript) with [NEANC’s Pixi environment](https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS/tree/master/Docker). After pulling the images the stack can start offline. An empty `alas` volume gets `config/alas.json` targeting `redroid:5555`. New installations disable the built-in updater.
-- Open `ReDroid 01` in the workbench after all three services are healthy. ALAS starts idle. Install the game, sign in and choose the tasks yourself.
+- Compose mounts `./AzurLaneAutoScript` at `/AzurLaneAutoScript` for the [ALAS runtime](https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS/tree/master/Docker). Set `ALAS_REPO_PATH` in `.env` to use another writable checkout containing `gui.py`. Run only one ALAS per directory. The runtime manages `config/deploy.yaml`, ALAS manages its updates and the gateway has no access to the checkout.
+- Gateway assignments control access. In a new `alas` profile, set the emulator serial to `redroid:5555` and save. For an existing installation check the profile name, device address and WebUI password. ALAS starts idle. Streaming works without a running game.
+
+### Docker run
+
+To run the gateway alone without Compose, create a private Docker network and publish only the gateway ports.
+
+```sh
+docker network create gate
+docker run -d --name scrcpygate --network gate --restart unless-stopped \
+  --cap-drop ALL --security-opt no-new-privileges:true \
+  -p 127.0.0.1:5000:5000 -p 5001:5001/udp -v gate-data:/app/data \
+  -e SCRCPYGATE_COMPOSE_DEFAULTS=true ghcr.io/neanc/scrcpygate:latest
+```
+
+Run either of the following commands to add ReDroid or ALAS. The host requirements above still apply. Prepare ALAS as in [Quick start](../../README.md#quick-start) or substitute the absolute path of your checkout.
+
+```sh
+docker run -d --name redroid --network gate --restart unless-stopped \
+  --privileged -v redroid-data:/data redroid/redroid:12.0.0-latest \
+  androidboot.use_memfd=1 androidboot.redroid_width=1280 androidboot.redroid_height=720 \
+  androidboot.redroid_dpi=240 androidboot.redroid_fps=15 androidboot.redroid_gpu_mode=guest
+
+docker run -d --name alas --network gate --restart unless-stopped --init \
+  --mount "type=bind,src=$PWD/AzurLaneAutoScript,dst=/AzurLaneAutoScript" \
+  -e TZ=Asia/Shanghai ghcr.io/neanc/alas-alpine-runtime:latest
+```
+
+After signing in, add `redroid:5555` and [connect ALAS](#connect-an-existing-installation) at `http://alas:22267`. To preset those addresses when creating the first admin, add `-e SCRCPYGATE_FULL=true` before the gateway image name. Configure other service names manually. Set the emulator serial in ALAS to `redroid:5555` as well.
 
 ## Connect a device
 
@@ -103,7 +130,21 @@ The gateway opens native PyWebIO at `/?app=index&session=NEW`. The browser only 
 
 ### Upgrade from earlier versions
 
-Stop the deployment and back up the database, keys, profiles and device authorizations. Keep the project name and `alas` volume. The new `compose.full.yaml` mounts that volume at `/data` and runs ALAS from the image, ignoring any old checkout. Existing profiles and `config/deploy.yaml` are preserved. Review legacy auto-update settings. Retire old launchers and module mounts. For standalone setups start the native WebUI and check its password. API tokens cannot replace it. Keep the unused `link` volume for rollback and avoid `docker compose down -v`.
+**The new deployment does not read the old `alas` volume automatically.** Keep the project name and old volumes. [Back up](#backups-and-recovery) first. If the old ALAS container still exists, run these commands before replacing the old Compose file. Use a fresh checkout. The copy preserves upstream templates.
+
+```sh
+docker compose -f compose.full.yaml stop alas
+old=$(docker compose -f compose.full.yaml ps -aq alas)
+mkdir -p backups
+backup=$(mktemp -d ./backups/alas.XXXXXXXX)
+docker cp "$old:/data/config/." "$backup/"
+git clone --depth 1 https://github.com/LmeSzinc/AzurLaneAutoScript.git AzurLaneAutoScript
+cp -n "$backup/deploy.yaml" "$backup"/*.json AzurLaneAutoScript/config/
+```
+
+If you have only the volume, check its name with `docker volume ls`, mount it read-only in a temporary container and recover the files from `config/`. Logs and screenshots remain in `log/` and `screenshot/` on the old volume. Compare files before importing into an existing checkout.
+
+Switch to the new `compose.full.yaml`, remove any old `ALAS_IMAGE` override and retire custom launcher mounts. Review update settings and `Run` in `config/deploy.yaml`. Native ALAS may parse all-digit passwords as integers, dropping leading zeros. Choose a password containing letters and update the gateway connection settings too. Keep old volumes for rollback and avoid `docker compose down -v`.
 
 ## Security model
 
@@ -138,10 +179,10 @@ Keep ADB and ALAS private. The HTTPS proxy supports streaming over WebSocket. Fo
 
 Run `docker compose stop` before taking a consistent snapshot or archive. Use `docker compose config --volumes` to list volume keys. Physical names normally start with the project name followed by an underscore.
 
-| Volume | Contents |
+| Storage | Contents |
 | --- | --- |
 | `data` | Main database `webscrcpy.db`, encryption key, ADB identity and logs |
-| `alas` | ALAS profiles, WebUI settings, logs and screenshots under `/data` |
+| Host checkout at `ALAS_REPO_PATH` | Back up `config/`, `log/`, `screenshot/` and the ALAS source revision separately |
 | `redroid` | Android user data |
 
 Save `.env`, external keys and custom bind mounts separately. Restrict access to backups. Restore all volumes from the same snapshot with their permissions intact, then start the same project.
@@ -158,7 +199,7 @@ The next stream probes encoder capabilities again and caches them in the main da
 
 ### Updates
 
-Back up the stopped project, update its Compose file and [pull the images](ci-cd.md#deploy-manually). Recreate both the gateway and ALAS for a full deployment. Check login, device access, profiles and streaming. To roll back, restore the previous images, Compose file and matching volume snapshots.
+Back up and [update the selected service](ci-cd.md#deploy-manually) independently. Check login, device access, profiles and streaming. To roll back, restore that service’s previous image, configuration and matching data snapshot.
 
 ## Troubleshooting
 
@@ -167,7 +208,7 @@ Back up the stopped project, update its Compose file and [pull the images](ci-cd
 | Cannot open port 5000 remotely | Use SSH or the HTTPS proxy for the loopback listener |
 | Redirected back to login | Check the URL against `PUBLIC_BASE_URL`, forwarded Host and scheme, and trusted proxy IP |
 | Page works but streaming disconnects | Check WebSocket upgrade headers, idle timeout and device authorization |
-| Full startup takes a long time | Check `docker compose -f compose.full.yaml logs --tail 80 alas redroid`, image pulls, available memory, Binder and PSI |
+| Full stack fails or starts slowly | Check `ALAS_REPO_PATH` and `gui.py`, then `docker compose -f compose.full.yaml logs --tail 80 alas redroid`, WebUI availability, memory, Binder and PSI |
 | Switching projects looks like a fresh install | Check project name, volumes and `WEB_SCRCPY_DATA_HOST` before removing anything |
 
 ## Development

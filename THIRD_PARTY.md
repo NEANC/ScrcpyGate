@@ -85,7 +85,15 @@ golang.org/x/crypto and x/net for credentials and HTML parsing, and modernc.org/
 for local storage. See [server/go.mod](server/go.mod) and [server/go.sum](server/go.sum)
 for the complete module versions and checksums. The gateway image and Windows archive
 include the corresponding Go and module notices under `licenses/`. The Python delivery
-worker retains OnePush 1.10.0. The Go gateway connects to the built-in ALAS PyWebIO WebSocket. The optional companion image bundles [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript/tree/c2905a574e1be21d385e7d92aed2fc98d7dbb3b2) (GPL-3.0) with [NEANC’s Pixi Docker environment](https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS/tree/master/Docker). The [image recipe](Dockerfile.alas) preserves leading zeros in WebUI passwords and disables built-in updates by default. Its [entrypoint](docker/alas.sh) initializes profiles on a persistent volume.
+worker retains OnePush 1.10.0.
+
+## External services
+
+The gateway connects to [AzurLaneAutoScript](https://github.com/LmeSzinc/AzurLaneAutoScript)
+(GPL-3.0) via its native PyWebIO WebSocket and to [ReDroid](https://github.com/remote-android/redroid-doc)
+via ADB. The optional full Compose file runs a separate ALAS checkout with
+[NEANC's Alpine runtime](https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS/tree/master/Docker).
+ScrcpyGate does not patch or distribute either project's source or images.
 
 ## Optional WebRTC helpers
 

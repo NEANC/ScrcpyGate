@@ -26,7 +26,7 @@ ScrcpyGate 是基于 [scrcpy](https://github.com/Genymobile/scrcpy) 的自托管
 
 ## 快速开始
 
-安装 Docker Engine 和 Compose 2.24+，在空目录中**任选一套**。Compose 会拉取 `ghcr.io/neanc/scrcpygate:latest`，无需源码或 `.env`。
+安装 Docker Engine 和 Compose 2.24+，在空目录中**任选一套**。网关使用 `ghcr.io/neanc/scrcpygate:latest`，无需下载 ScrcpyGate 源码。也可以[逐个运行容器](docs/deployment/guide.zh.md#docker-run)。
 
 ### 独立网关
 
@@ -41,14 +41,17 @@ docker compose up -d --wait
 
 ### 网关、ALAS 与 ReDroid
 
-在支持 BinderFS 和 PSI 的 Linux x86_64 主机上使用 [compose.full.yaml](compose.full.yaml)。仅 ReDroid 需要特权容器。配套镜像 `ghcr.io/neanc/scrcpygate:alas` 已包含 [ALAS 源码](https://github.com/LmeSzinc/AzurLaneAutoScript) 和 [NEANC 的 Pixi 环境](https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS/tree/master/Docker)，首次启动无需从 GitHub 克隆仓库。
+在支持 BinderFS 和 PSI 的 Linux x86_64 主机上使用 [compose.full.yaml](compose.full.yaml)。仅 ReDroid 需要特权容器。三个项目各自更新，Compose 负责连接它们。
+
+[`ghcr.io/neanc/alas-alpine-runtime:latest`](https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS/tree/master/Docker) 只提供运行环境。首次安装需单独克隆 ALAS。已有目录时，在 `.env` 设置 `ALAS_REPO_PATH=/实际路径/AzurLaneAutoScript`，跳过克隆。**使用过旧版 `alas` 卷的用户请先[迁移配置](docs/deployment/guide.zh.md#从旧版升级)。**
 
 ```sh
 curl -fLO https://raw.githubusercontent.com/NEANC/ScrcpyGate/master/compose.full.yaml
+git clone --depth 1 https://github.com/LmeSzinc/AzurLaneAutoScript.git AzurLaneAutoScript
 docker compose -f compose.full.yaml up -d --wait
 ```
 
-创建首个管理员时，网关通过内部网络连接 ALAS，将 `ReDroid 01` 和默认配置 `alas` 绑定到 `admin`。不会安装游戏或启动游戏任务。两套部署使用独立数据卷，默认占用相同的本机端口。
+创建首个管理员时，网关在自己的数据库中把 `ReDroid 01` 和配置 `alas` 绑定到 `admin`。首次使用新配置时，在 ALAS 的模拟器设置中把设备序列号从 `auto` 改为 `redroid:5555`。网关不会安装游戏或启动任务。
 
 ### 登录和对外访问
 
@@ -75,7 +78,7 @@ docker compose -f compose.full.yaml up -d --wait
 
 在「配置目录」按 ADB 地址匹配管理员设备，或在「用户与归属」指定用户、设备及配置。网关通过原生 WebSocket 连接 ALAS。普通用户只能访问获授权的配置，管理员可从「原生 WebUI」进入完整页面。
 
-旧版升级时保留数据卷与绑定，停用旧启动器，使用 ALAS 自带 WebUI。旧接口令牌不能用作 WebUI 密码。
+旧接口令牌不能用作 WebUI 密码。升级时请先[迁移旧配置](docs/deployment/guide.zh.md#从旧版升级)。
 
 [查看地址示例、配置关联和故障排查 →](docs/deployment/guide.zh.md#连接-alas)
 
@@ -97,7 +100,7 @@ flowchart LR
 
 默认 `shared`：一个观看端持续高 RTT 或报告 WebRTC 丢包，可能让同一设备的所有人一起降码率。
 多人共用、以操作者体验为主时，可选 `controller_first`（控制者优先）。旁观者反馈不好本身不会拖低健康控制者；
-实际上行预算和服务端队列丢帧仍然会降码率。它不生成第二路独立画质。[设置、生效时间与回退](docs/deployment/configuration.zh.md#encoder)。
+实际上行预算和服务端队列丢帧仍然会降码率。它不生成第二路独立画质。[设置、生效时间与回退](docs/deployment/configuration.zh.md#自动码率反馈)。
 
 ## 使用文档
 

@@ -26,7 +26,7 @@ ScrcpyGate is a self-hosted [scrcpy](https://github.com/Genymobile/scrcpy) gatew
 
 ## Quick start
 
-Use Docker Engine with Compose 2.24+ in an empty directory. **Choose one deployment.** Compose pulls `ghcr.io/neanc/scrcpygate:latest`. No source checkout or `.env` file is needed.
+Use Docker Engine with Compose 2.24+ in an empty directory. **Choose one deployment.** Both use the prebuilt gateway `ghcr.io/neanc/scrcpygate:latest`. You can also [run each container separately](docs/deployment/guide.md#docker-run).
 
 ### Gateway only
 
@@ -41,14 +41,17 @@ In **Devices → Add device**, enter an ADB address. A bare IP uses port `5555`.
 
 ### Gateway, ALAS and ReDroid
 
-Choose [compose.full.yaml](compose.full.yaml) on a Linux x86_64 host with BinderFS and PSI. Only ReDroid runs privileged. The companion image `ghcr.io/neanc/scrcpygate:alas` includes [ALAS](https://github.com/LmeSzinc/AzurLaneAutoScript) and [NEANC’s Pixi environment](https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS/tree/master/Docker). Startup requires no Git checkout.
+Choose [compose.full.yaml](compose.full.yaml) on a Linux x86_64 host with BinderFS and PSI. Only ReDroid runs privileged. Compose connects three independently upgradable services.
+
+[`ghcr.io/neanc/alas-alpine-runtime:latest`](https://github.com/NEANC/Linux-X86-Conda-or-Pixi-ALAS/tree/master/Docker) supplies the runtime only. Clone ALAS once. To reuse an existing checkout, set `ALAS_REPO_PATH=/path/to/AzurLaneAutoScript` in `.env` and skip the clone. **If you used the old `alas` volume, [migrate your profiles first](docs/deployment/guide.md#upgrade-from-earlier-versions).**
 
 ```sh
 curl -fLO https://raw.githubusercontent.com/NEANC/ScrcpyGate/master/compose.full.yaml
+git clone --depth 1 https://github.com/LmeSzinc/AzurLaneAutoScript.git AzurLaneAutoScript
 docker compose -f compose.full.yaml up -d --wait
 ```
 
-When you create the first administrator, the gateway connects to ALAS on the private network and binds the `ReDroid 01` device and default `alas` profile to `admin`. No game is installed or started. The two projects use separate data volumes and the same default host port.
+When you create the first administrator, the gateway assigns `ReDroid 01` and the `alas` profile to `admin` in its own database. In a fresh ALAS profile, change the emulator serial from `auto` to `redroid:5555`. The gateway does not install games or start tasks.
 
 ### Sign in and share access
 
@@ -75,7 +78,7 @@ The full deployment is already connected. For a standalone gateway, enable ALAS 
 
 Under **Config directory**, match administrator devices by ADB address or assign a user, device and profile manually. The gateway talks to ALAS over its native WebSocket. Regular users only see authorized profiles. **Native WebUI** opens the complete ALAS site for administrators through the gateway.
 
-When upgrading, keep your data volumes and bindings. Stop the old launcher and start the built-in ALAS WebUI. Its password is independent of the retired API token.
+The retired API token cannot replace the WebUI password. [Migrate existing profiles](docs/deployment/guide.md#upgrade-from-earlier-versions) before upgrading.
 
 [See network examples, user bindings and troubleshooting →](docs/deployment/guide.md#connect-alas)
 

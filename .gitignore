@@ -28,6 +28,7 @@ CLAUDE.md
 .env
 .env.*
 !.env.example
+/AzurLaneAutoScript/
 data/
 browser-data/
 backups/

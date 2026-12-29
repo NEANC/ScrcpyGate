@@ -21,7 +21,9 @@ Apply changes with `docker compose up -d --wait scrcpygate` or `docker compose -
 | `TRUSTED_PROXY_IPS` | With a public URL, trust only the host end of the Docker bridge | For another proxy, enter the actual source IP seen by the gateway. Separate multiple IPs with commas |
 | `WEB_SCRCPY_DATA_HOST` | Project-specific `data` volume | Use an absolute writable directory when migrating |
 | `SCRCPYGATE_IMAGE` | `ghcr.io/neanc/scrcpygate:latest` | Select a [versioned or local image](ci-cd.md#deploy-manually) matching the project files |
-| `ALAS_IMAGE` | `ghcr.io/neanc/scrcpygate:alas` | Override the full stack’s amd64 ALAS image |
+| `ALAS_IMAGE` | `ghcr.io/neanc/alas-alpine-runtime:latest` | Select the ALAS runtime version independently (Linux amd64) |
+| `ALAS_REPO_PATH` | `./AzurLaneAutoScript` | Writable ALAS checkout containing `gui.py`. Relative paths resolve beside the full Compose file |
+| `REDROID_IMAGE` | `redroid/redroid:12.0.0-latest` | Select a ReDroid image compatible with the existing Android data |
 | `SCRCPYGATE_WS_ONLY` | `false` | Force WebSocket video with `true`. Remove the UDP mapping too if unused |
 | `SG_RTC_UDP_PORT` | `5001` | Change the shared host and container [WebRTC](../../rtc/README.md) UDP port |
 | `SG_RTC_LAN_IP` | First private IPv4 from `WEB_SCRCPY_BIND`, then `PUBLIC_BASE_URL` | Set the Docker host IPv4 reachable by devices and LAN viewers if missing or if the URL points to a separate proxy |

@@ -55,11 +55,16 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(set(services), {"scrcpygate", "redroid", "alas"})
         gateway, alas, redroid = (services[key] for key in ("scrcpygate", "alas", "redroid"))
         self.assertEqual(gateway["image"], "ghcr.io/neanc/scrcpygate:latest")
-        self.assertNotIn("build", gateway)
         self.assertEqual(gateway["ports"][0]["published"], "15400")
+        for service in services.values():
+            self.assertFalse(service.get("depends_on"))
+            self.assertNotIn("build", service)
+            self.assertIsNone(service.get("entrypoint"))
         self.assertNotIn("PYTHONPATH", alas["environment"])
         self.assertIn(alas["healthcheck"]["start_period"], {"1m", "1m0s"})
-        self.assertFalse(any(v["type"] == "bind" for svc in services.values() for v in svc["volumes"]))
+        for service, source, target in ((gateway, "data", "/app/data"), (redroid, "redroid", "/data")):
+            mount, = service["volumes"]
+            self.assertEqual((mount["type"], mount["source"], mount["target"]), ("volume", source, target))
         self.assertEqual(gateway["environment"]["PUBLIC_BASE_URL"], url)
         self.assertEqual(gateway["environment"]["SCRCPYGATE_FULL"], "true")
         self.assertTrue(redroid["privileged"])
@@ -67,13 +72,26 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(set(gateway["cap_drop"]), {"ALL"})
         self.assertFalse(alas.get("privileged"))
         self.assertFalse(redroid.get("ports") or alas.get("ports"))
-        self.assertEqual(alas["image"], "ghcr.io/neanc/scrcpygate:alas")
+        self.assertEqual(alas["image"], "ghcr.io/neanc/alas-alpine-runtime:latest")
+        self.assertEqual(redroid["image"], "redroid/redroid:12.0.0-latest")
         self.assertIsNone(alas.get("command"))
-        mounts = {v["source"]: v for v in alas["volumes"]}
-        self.assertEqual(set(mounts), {"alas"})
-        self.assertEqual(mounts["alas"]["target"], "/data")
+        mount, = alas["volumes"]
+        self.assertEqual((mount["type"], mount["target"]), ("bind", "/AzurLaneAutoScript"))
+        self.assertEqual(Path(mount["source"]).name, "AzurLaneAutoScript")
+        self.assertFalse(mount.get("bind", {}).get("create_host_path"))
+        self.assertFalse(mount.get("read_only"))
         self.assertNotIn("PUBLIC_BASE_URL", alas["environment"])
         self.assertNotEqual(model["name"], self.render("compose.yaml")["name"])
+
+    def test_independent_services(self):
+        """An existing ALAS checkout and pinned services need no gateway rebuild or source access."""
+        with tempfile.TemporaryDirectory(prefix="ALAS checkout ") as checkout:
+            services = self.render("compose.full.yaml", ALAS_REPO_PATH=checkout,
+                                   ALAS_IMAGE="alas:local", REDROID_IMAGE="redroid:local")["services"]
+            self.assertEqual(services["alas"]["image"], "alas:local")
+            self.assertEqual(Path(services["alas"]["volumes"][0]["source"]), Path(checkout))
+            self.assertEqual(services["redroid"]["image"], "redroid:local")
+            self.assertEqual(services["scrcpygate"], self.render("compose.full.yaml")["services"]["scrcpygate"])
 
     def test_same_gateway(self):
         """Both files accept the same port and transport overrides without a sibling YAML file."""
