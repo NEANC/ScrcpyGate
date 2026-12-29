@@ -6,6 +6,8 @@ import {
   LayoutGrid,
   Link2,
   PanelLeftOpen,
+  PanelTopClose,
+  PanelTopOpen,
   Monitor,
   MousePointer2,
   Play,
@@ -142,18 +144,21 @@ const portrait = computed(() => orientation.value === 'portrait');
 const aspects = computed(() => visibleTiles.value.map(d =>
   (isSplit.value && ratios.value.get(d.id)) || (portrait.value ? 9 / 16 : 16 / 9),
 ));
-const manualWidth = computed(() => (portrait.value ? 720 : 1280) * zoom.value / 100 + 10);
+const headerLabel = computed(() => prefs.value.hideHeaders
+  ? t('显示设备栏', 'Show device headers') : t('隐藏设备栏', 'Hide device headers'));
+const inset = computed(() => prefs.value.hideHeaders ? 2 : 10);
+const manualWidth = computed(() => (portrait.value ? 720 : 1280) * zoom.value / 100 + inset.value);
 const gap = computed(() => narrow.value ? 8 : 12);
 const headerHeight = computed(() => viewportWidth.value <= 720 || touch ? 36 : tileHeader);
-const chrome = computed(() => headerHeight.value + tileSpacing);
+const chrome = computed(() => prefs.value.hideHeaders ? 2 : headerHeight.value + tileSpacing);
 const paneSize = ref({ width: window.innerWidth - side.value, height: window.innerHeight });
 const grid = computed(() => fitGrid(
-  bounds.value.width, bounds.value.height, aspects.value, automatic.value ? 0 : manualWidth.value, gap.value, chrome.value,
+  bounds.value.width, bounds.value.height, aspects.value, automatic.value ? 0 : manualWidth.value, gap.value, chrome.value, inset.value,
 ));
 const tileStyles = computed(() => {
   if (!previews.value) return;
   const { widths, height } = grid.value;
-  const rows = aspects.value.map((ratio, i) => (widths[i % widths.length] - 10) / ratio);
+  const rows = aspects.value.map((ratio, i) => (widths[i % widths.length] - inset.value) / ratio);
   const tracks = [];
   for (let i = 0; i < rows.length; i += widths.length) {
     const picture = height || Math.max(...rows.slice(i, i + widths.length));
@@ -177,7 +182,7 @@ const suggestedSplit = computed(() => {
   if (!aspects.value.length) return Math.round(width * 0.32);
   const padding = 2 * gap.value;
   const limit = width - 20 - Math.min(520, width / 2);
-  const { widths } = fitGrid(limit - padding, height - padding, aspects.value, 0, gap.value, chrome.value);
+  const { widths } = fitGrid(limit - padding, height - padding, aspects.value, 0, gap.value, chrome.value, inset.value);
   // Base the initial pane on the saved scale, independently of the auto-fit toggle.
   const cards = widths.reduce((sum, w) => sum + Math.min(w, manualWidth.value), 0);
   return Math.ceil(cards + padding + gap.value * (widths.length - 1));
@@ -618,6 +623,10 @@ onBeforeUnmount(() => {
           <button :aria-pressed="automatic" :title="t('自动排列', 'Auto fit')" :aria-label="t('自动排列', 'Auto fit')" data-grid="fit" @click="automatic = !automatic">
             <Grid2X2 /><span>{{ t('自动排列', 'Auto fit') }}</span>
           </button>
+          <button data-grid="headers" :aria-pressed="prefs.hideHeaders" :title="headerLabel" :aria-label="headerLabel"
+            @click="prefs.hideHeaders = !prefs.hideHeaders">
+            <PanelTopOpen v-if="prefs.hideHeaders" /><PanelTopClose v-else />
+          </button>
           <span>{{ t('投屏缩放', 'Preview zoom') }}</span>
           <input class="zoom" type="range" v-bind="previewZoom" :value="zoom"
             :aria-label="t('投屏缩放', 'Preview zoom')" :aria-valuetext="zoom + '%'" @input="resizePreview" />
@@ -731,6 +740,7 @@ onBeforeUnmount(() => {
               :key="device.id + ':' + (previews ? fps : 0)"
               :device="device"
               :grid="previews"
+              :hide-header="prefs.hideHeaders"
               :narrow="previews && grid.widths[index % grid.widths.length] < 200"
               :fps="fps"
               :orientation="orientation"
@@ -999,6 +1009,10 @@ onBeforeUnmount(() => {
 @media (max-width: 360px) {
   .bar.console { padding-inline: 3px; gap: 1px; }
   .console .utilities { display: none; }
+}
+@media (max-width: 440px) {
+  .console:has([data-grid="sync"]) .direction { display: none; }
+  .bar.console .views { margin-left: 0; }
 }
 @media (max-width: 415px) {
   .bar.console.linked { padding-inline: 3px; gap: 1px; }

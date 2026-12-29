@@ -116,8 +116,7 @@ export const tileHeader = 28;
 export const tileSpacing = 15; // Padding and borders (10px) plus the gap above the picture (5px).
 
 // Each column accommodates its widest screen. Maximize the common picture height, not the card area.
-export function fitGrid(width: number, height: number, ratios: number[], zoom = 0, gap = 12, chrome = tileHeader + tileSpacing) {
-  const inset = 10; // Two 4px paddings and two 1px borders.
+export function fitGrid(width: number, height: number, ratios: number[], zoom = 0, gap = 12, chrome = tileHeader + tileSpacing, inset = 10) {
   const limit = Math.max(1, Math.min(ratios.length, Math.floor((width + gap) / ((zoom || minTileWidth) + gap))));
   const minHeight = ratios.reduce((min, r) => Math.max(min, 44 / r), 44);
   let best = 0;

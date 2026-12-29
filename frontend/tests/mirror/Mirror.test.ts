@@ -221,6 +221,22 @@ describe('mirror workbench', () => {
     page.unmount();
   });
 
+  it('hides all preview headers without remounting viewers or removing the restore button', async () => {
+    const page = mountWorkbench();
+    await flushPromises();
+    await page.get('[data-layout="grid"]').trigger('click');
+    const viewer = state.viewers.get('a')!;
+    const button = page.get('[data-grid="headers"]');
+    await button.trigger('click');
+    expect(page.find('.tile header').exists()).toBe(false);
+    expect(page.findAll('.tile.bare')).toHaveLength(3);
+    expect(button.attributes('aria-label')).toBe('显示设备栏');
+    await button.trigger('click');
+    expect(page.findAll('.tile header')).toHaveLength(3);
+    expect(viewer.destroy).not.toHaveBeenCalled();
+    page.unmount();
+  });
+
   it('retains preview zoom at both endpoints independently of ALAS', async () => {
     for (const value of ['20', '150']) {
       const page = mountWorkbench();

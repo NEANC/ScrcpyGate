@@ -32,6 +32,7 @@ const props = defineProps<{
   device: MirrorDevice;
   grid: boolean;
   narrow?: boolean;
+  hideHeader?: boolean;
   fps: number;
   orientation: Orientation;
   controlMode: boolean;
@@ -74,6 +75,7 @@ const fullscreen = ref(false),
   textValue = ref('');
 const stats = ref<Record<string, unknown>>({});
 const compact = computed(() => props.grid && !fullscreen.value);
+watch(() => props.hideHeader, () => { menu.value = ''; });
 const activeScreen = computed(() => rtcMounted.value && stats.value.protocol === 'webrtc' ? 'rtc' : 'ws');
 const playing = computed(() => state.value === 'playing');
 const live = computed(() => playing.value || state.value === 'starting' || state.value === 'retrying');
@@ -373,13 +375,13 @@ onBeforeUnmount(() => {
   <article
     ref="tile"
     class="tile"
-    :class="{ compact, playing, owned, synced }"
+    :class="{ compact, playing, owned, synced, bare: compact && hideHeader }"
     :style="{ '--ratio': ratio }"
     @fullscreenchange="syncFullscreen"
     @keydown.esc="menu = ''"
     @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (menu = '')"
   >
-    <header v-if="compact">
+    <header v-if="compact && !hideHeader">
       <i :class="{ online: device.online }" :title="deviceStatus(device)" />
       <strong class="truncate" :title="device.name">{{ device.name }}</strong>
       <span class="truncate">{{ deviceStatus(device) }}</span>
@@ -508,6 +510,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: 11px;
 }
+.compact.bare { padding: 0; gap: 0; overflow: hidden; }
 .compact.playing {
   border-color: var(--blue);
   box-shadow: 0 10px 28px -14px #007aff73;

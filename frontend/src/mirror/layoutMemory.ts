@@ -11,6 +11,7 @@ interface WorkspaceLayout {
   config: string;
   automatic: boolean;
   collapsed: boolean;
+  hideHeaders: boolean;
   zoom: number;
   width?: number;
   height?: number;
@@ -39,6 +40,7 @@ export function layoutMemory(username: string, screen: 'phone' | 'desktop') {
     linked: Array.isArray(data.linked) ? data.linked.filter(id => typeof id === 'string').slice(0, 12) : [],
     automatic: data.automatic === true,
     collapsed: data.collapsed === true,
+    hideHeaders: data.hideHeaders === true,
     zoom: Number.isFinite(zoom) && zoom >= previewZoom.min && zoom <= previewZoom.max && zoom % previewZoom.step === 0 ? zoom : 40,
     width: ratio(data.width),
     height: ratio(data.height),
