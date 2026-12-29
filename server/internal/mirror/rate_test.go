@@ -7,6 +7,37 @@ import (
 	"time"
 )
 
+// TestAutoFanout counts every recipient even when only the controller supplies feedback.
+func TestAutoFanout(t *testing.T) {
+	r := rateState{ceiling: 3000000, target: 3000000, budget: 8000000}
+	for i, want := range []int{3000000, 3000000, 2600000, 2000000} {
+		if got := r.decide(i+1, false, true, time.Now()); got != want {
+			t.Fatalf("%d viewers: %d, want %d", i+1, got, want)
+		}
+	}
+}
+
+// TestRateEvidence stops privileging missing or stale controller feedback on both transports.
+func TestRateEvidence(t *testing.T) {
+	now := time.Now()
+	r := rateState{ceiling: 4000000, target: 4000000, budget: 8000000, prefer: true}
+	owner := &Viewer{ID: "a", User: "user", Frames: make(chan []byte, 1)}
+	other := &Viewer{ID: "b", Frames: make(chan []byte, 1)}
+	viewers := map[string]*Viewer{"a": owner, "b": other}
+	other.feedback = feedback{received: now, bad: 2}
+	for _, f := range []feedback{{}, {received: now.Add(-evidenceAge)}, {received: now, media: true, mediaAt: now.Add(-evidenceAge)}} {
+		owner.feedback = f
+		if got := r.evaluate(now, 0, viewers, "user", "a"); got != 2800000 {
+			t.Errorf("missing or stale controller ignored congestion: %v, %d", f, got)
+		}
+	}
+	owner.feedback = feedback{received: now}
+	other.Frames <- nil
+	if r.evaluate(now, 0, viewers, "user", "a") != 2800000 {
+		t.Fatal("ignored full spectator queue")
+	}
+}
+
 // TestRateControl sends one actual bitrate command and checks controller priority, fanout and measured congestion.
 func TestRateControl(t *testing.T) {
 	a, b := net.Pipe()

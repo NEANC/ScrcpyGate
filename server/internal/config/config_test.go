@@ -52,6 +52,24 @@ func TestDeploymentEnvironment(t *testing.T) {
 	}
 }
 
+// TestAutoBudgetDefaults keeps editor defaults and device overrides independent.
+func TestAutoBudgetDefaults(t *testing.T) {
+	t.Setenv("SG_AUTO_RATE_POLICY", "")
+	t.Setenv("SG_AUTO_UPLINK_MBPS", "")
+	c := &Config{}
+	fields := map[string]any{}
+	for _, f := range c.Fields("quality", true) {
+		fields[f.Name] = f.Default
+	}
+	if fields["SG_AUTO_RATE_POLICY"] != "controller_first" || fields["SG_AUTO_UPLINK_MBPS"] != float64(10) {
+		t.Fatal("unexpected automatic network defaults")
+	}
+	d := c.Encoder(`{"SG_AUTO_RATE_POLICY":"shared","SG_AUTO_UPLINK_MBPS":6.5}`)
+	if d.String("SG_AUTO_RATE_POLICY", "") != "shared" || d.Rate("SG_AUTO_UPLINK_MBPS", 0) != 6500000 {
+		t.Fatal("lost explicit device policy")
+	}
+}
+
 // TestExactFieldNames rejects composite YAML keys and deployment keys inside a device override.
 func TestExactFieldNames(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")

@@ -242,7 +242,7 @@ func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d 
 	var rate *rateState
 	if opts.Auto {
 		budget := max(100000, c.Rate("SG_AUTO_UPLINK_MBPS", 10000000)*4/5)
-		rate = &rateState{ceiling: bitrate, target: min(bitrate, budget), budget: budget, prefer: c.String("SG_AUTO_RATE_POLICY", "shared") == "controller_first", done: make(chan struct{})}
+		rate = &rateState{ceiling: bitrate, target: min(bitrate, budget), budget: budget, prefer: c.String("SG_AUTO_RATE_POLICY", "controller_first") == "controller_first", done: make(chan struct{})}
 		opts.Bitrate = rate.target
 	}
 	o := opts

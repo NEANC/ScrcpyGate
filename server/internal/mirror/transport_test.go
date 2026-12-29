@@ -154,7 +154,9 @@ func TestTransport(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	opts := Options{Profile: "balanced", Bitrate: 3000000, Size: 1280, FPS: 30, Mode: "raw"}
+	t.Setenv("SG_AUTO_RATE_POLICY", "")
+	t.Setenv("SG_AUTO_UPLINK_MBPS", "")
+	opts := Options{Profile: "balanced", Bitrate: 3000000, Size: 1280, FPS: 30, Mode: "raw", Auto: true}
 	src, e := Open(ctx, c, ".", adb, device.Device{Address: "emulator-5554"}, nil, opts, &rtc.Hub{})
 	if e != nil {
 		t.Fatal(e)
@@ -162,6 +164,9 @@ func TestTransport(t *testing.T) {
 	defer src.Close()
 	if src.Fallback != "upstream_prepare" || src.RTC != nil {
 		t.Fatal("failed RTC setup did not fall back")
+	}
+	if src.rate == nil || !src.rate.prefer || src.rate.budget != 8000000 || src.rate.target != 3000000 {
+		t.Fatalf("unexpected auto budget: %+v", src.rate)
 	}
 	if strings.Contains(launcher.Load().(string), "send_dummy_byte=false") {
 		t.Fatal("forwarded connections still need the listener acknowledgement")
