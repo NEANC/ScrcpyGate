@@ -462,6 +462,38 @@ describe('Viewer lifecycle and input', () => {
     viewer.destroy();
   });
 
+  it('coalesces a second keyframe request during cooldown and cancels it on recovery', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const { viewer } = setup();
+    try {
+      await play(viewer);
+      const socket = sockets[0];
+      const reset = JSON.stringify({ type: 'player_reset' });
+      socket.message(packet(3, false));
+      socket.message(packet(4));
+      await vi.advanceTimersByTimeAsync(400);
+      socket.message(packet(6, false));
+      socket.message(packet(8, false));
+      await vi.advanceTimersByTimeAsync(599);
+      expect(socket.sent.filter((m) => m === reset)).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(socket.sent.filter((m) => m === reset)).toHaveLength(2);
+      socket.message(packet(9));
+      socket.message(packet(11, false));
+      socket.message(packet(12));
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(socket.sent.filter((m) => m === reset)).toHaveLength(2);
+      socket.message(packet(14, false));
+      socket.message(packet(16, false));
+      await viewer.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      viewer.destroy();
+      vi.useRealTimers();
+    }
+  });
+
   it('buffers legacy parameter sets while loading and ignores a retired import', async () => {
     vi.stubGlobal('WebSocket', FakeSocket);
     vi.stubGlobal('fetch', async () => Response.json({ ok: true, viewer_token: 'one' }));
