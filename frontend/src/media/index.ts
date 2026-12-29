@@ -41,8 +41,7 @@ interface StartResponse {
   viewer_token?: string;
 }
 let synchronizedTargets: () => Viewer[] = () => [];
-const viewerVideos = new WeakMap<Viewer, HTMLVideoElement>();
-const viewerControlSockets = new WeakMap<Viewer, WebSocket>();
+const syncReceivers = new WeakMap<Viewer, (packet: ArrayBuffer) => void>();
 const watches = new WeakMap<Viewer, ReturnType<typeof joinWatch>>();
 
 /** 设置触控同步目标，由工作台返回当前已授权的同步组。 */
@@ -77,6 +76,8 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   let loaded: (() => void) | undefined;
   let lastRate = 1;
   let frameReported = false;
+  let surface: HTMLVideoElement | undefined;
+  const syncedDown = new Map<string, ArrayBuffer>();
   let retryTimer = 0;
   let retryCount = 0;
   let controlHeartbeat = 0;
@@ -160,18 +161,15 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     receiver?.close();
     receiver = undefined;
     if (rtcEpoch >= 0) void options.mountRtc?.(false);
-    if (rtcActive) setSurface(video);
     rtcActive = false;
   }
 
   // Stop the retired receiver before switching to a new epoch or returning to MSE.
   function fallbackRtc(reason: string, notify = true) {
     const wasActive = rtcActive;
+    if (wasActive) suspendInput();
     closeRtc();
     if (wasActive) {
-      frameReported = false;
-      if (videoSocket) awaitFrame(videoSocket);
-      options.onState('starting');
       startMuxer();
     }
     options.onStats?.({ protocol, fallback: reason });
@@ -190,12 +188,12 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     receiver = openReceiver(screen, {
       send: (message) => sendToSocket(socket, JSON.stringify({ ...message, rtc_epoch: epoch })),
       stats: (data) => options.onStats?.(data),
+      suspend: suspendInput,
       show: () => {
-        if (socket !== videoSocket || epoch !== rtcEpoch) return;
+        if (!receiver || socket !== videoSocket || epoch !== rtcEpoch) return;
+        if (!rtcActive) disposePlayer();
         rtcActive = true;
-        setSurface(screen);
-        disposePlayer();
-        reportFrameOnce();
+        reportFrameOnce(screen);
         options.onStats?.({ protocol: 'webrtc' });
       },
       fallback: (reason) => {
@@ -207,6 +205,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   /** 关闭当前视频 socket、RTC peer 和 MSE 解码器。 */
   function closeVideo(): void {
     const socket = videoSocket;
+    setSurface(undefined);
     clearTimeout(frameTimeout);
     watches.get(viewer)?.leave();
     watches.delete(viewer);
@@ -221,10 +220,39 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     disposePlayer();
   }
 
-  /** 切换画面时先抬起旧触点，控制租约和心跳保持不变。 */
-  function setSurface(screen: HTMLVideoElement) {
-    viewerVideos.set(viewer, screen);
-    if (owned) bindInput(screen);
+  /** 等到新画面真正出图后再接受输入，保留控制租约和心跳。 */
+  function suspendInput() {
+    if (!surface || !videoSocket) return;
+    setSurface(undefined);
+    frameReported = false;
+    awaitFrame(videoSocket);
+    options.onState('starting');
+  }
+
+  /** 切换画面前先按原画面尺寸释放手势。 */
+  function setSurface(screen?: HTMLVideoElement) {
+    if (surface === screen) return;
+    if (owned) bindInput();
+    surface = screen;
+    if (owned && surface) bindInput(surface);
+  }
+
+  /** 同步目标单独掉线时只释放该目标收到的操作，恢复后忽略旧手势。 */
+  function receiveSynced(data: ArrayBuffer) {
+    if (!owned || !surface) return;
+    const packet = remapInput(data, surface);
+    if (!packet) return;
+    const view = new DataView(packet);
+    const type = view.getUint8(0);
+    if (type === 0 || type === 2 || type === 4) {
+      const id = type === 2 ? view.getBigInt64(2) : type === 0 ? view.getInt32(2) : 0;
+      const key = `${type}:${id}`;
+      const action = view.getUint8(1);
+      if (action !== 0 && !syncedDown.has(key)) return;
+      if (action === 1) syncedDown.delete(key);
+      else syncedDown.set(key, packet);
+    }
+    if (sendToSocket(controlSocket, packet)) watches.get(viewer)?.control(true);
   }
 
   /** 仅在当前受控画面上监听输入。 */
@@ -235,6 +263,13 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       keyboard = undefined;
       pointer?.();
       pointer = undefined;
+      for (const packet of syncedDown.values()) {
+        const up = new DataView(packet.slice(0));
+        up.setUint8(1, 1);
+        if (up.getUint8(0) === 2) up.setUint16(22, 0);
+        sendToSocket(controlSocket, up.buffer);
+      }
+      syncedDown.clear();
       clearing = false;
     }
     if (screen) {
@@ -257,7 +292,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       window.clearInterval(controlHeartbeat);
       controlHeartbeat = 0;
     } else {
-      bindInput(viewerVideos.get(viewer));
+      bindInput(surface);
       controlHeartbeat = window.setInterval(
         () => sendToSocket(controlSocket, JSON.stringify({ type: 'control_keepalive' })),
         30_000,
@@ -391,7 +426,8 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   }
 
   // Do not wait for another packet after the only frame of a static screen.
-  function reportFrameOnce() {
+  function reportFrameOnce(screen = video) {
+    setSurface(screen);
     if (frameReported) return;
     clearTimeout(frameTimeout);
     frameReported = true;
@@ -495,7 +531,6 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     finish?.(false);
     setOwned(false);
     controlSocket = null;
-    viewerControlSockets.delete(viewer);
     if (!socket) return;
     if (held) sendToSocket(socket, JSON.stringify({ type: 'release_control' }));
     socket.onclose = socket.onerror = socket.onmessage = socket.onopen = null;
@@ -510,7 +545,6 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     const socket = (controlSocket = new WebSocket(
       wsUrl(`/ws/devices/${encodeURIComponent(options.deviceId)}/control`),
     ));
-    viewerControlSockets.set(viewer, socket);
     pending = new Promise<boolean>((resolve) => {
       const timer = window.setTimeout(release, 8000);
       finish = (ok) => {
@@ -592,7 +626,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     acquire,
     release,
     send(data) {
-      if (!owned) return false;
+      if (!owned || !surface) return false;
       const sent = sendToSocket(controlSocket, data);
       if (!sent && !clearing) release();
       if (sent) {
@@ -600,13 +634,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         const targets = synchronizedTargets();
         if (!targets.includes(viewer)) return true;
         for (const target of targets) {
-          if (target !== viewer && target.owned) {
-            const destination = viewerVideos.get(target);
-            if (!destination) continue;
-            const packet = remapInput(data, destination);
-            if (packet && sendToSocket(viewerControlSockets.get(target) || null, packet))
-              watches.get(target)?.control(true);
-          }
+          if (target !== viewer) syncReceivers.get(target)?.(data);
         }
       }
       return sent;
@@ -689,6 +717,6 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       return rtcActive ? 'webrtc' : protocol;
     },
   };
-  viewerVideos.set(viewer, video);
+  syncReceivers.set(viewer, receiveSynced);
   return viewer;
 }

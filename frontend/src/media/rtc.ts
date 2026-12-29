@@ -17,6 +17,7 @@ interface Feedback {
 interface Hooks {
   send: (message: Record<string, unknown>) => void;
   fallback: (reason: string) => void;
+  suspend: () => void;
   show: () => void;
   stats: (metrics: Record<string, unknown>) => void;
 }
@@ -115,13 +116,13 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
     restartAnswered = false;
   let pending = false,
     lastFeedback = 0,
-    refreshed = false,
     generation = 0;
   let feedback: Feedback | undefined;
   let observe = decodeHealth();
   let receiver: RTCRtpTransceiver;
   let interval = 0,
     disconnect = 0,
+    recovery = 0,
     frame = 0,
     loaded = 0,
     statsTimeout = 0;
@@ -143,6 +144,7 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
     finishIce?.();
     clearTimeout(startup);
     clearTimeout(disconnect);
+    clearTimeout(recovery);
     clearTimeout(statsTimeout);
     clearInterval(interval);
     document.removeEventListener('visibilitychange', reset);
@@ -155,8 +157,34 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
   // Report just the first failure, even when the peer and its track fail together.
   function fail(reason: string) {
     if (closed) return;
+    if (playing && !recovery) hooks.suspend();
     close();
     hooks.fallback(reason);
+  }
+
+  // Keep a single deadline even if ICE oscillates between connecting and connected.
+  function suspend() {
+    if (recovery) return;
+    hooks.suspend();
+    recovery = window.setTimeout(() => fail('recovery_timeout'), 1950);
+  }
+
+  // A connected peer can still display the image from before the interruption.
+  function resumeFrame() {
+    if (closed || !recovery || pc.connectionState !== 'connected') return;
+    clearTimeout(recovery);
+    recovery = 0;
+    stopProbe();
+    hooks.show();
+  }
+
+  // Request a current image after a transport recovery or confirmed decoder stall.
+  function refresh() {
+    reset();
+    stopProbe();
+    frame = probe.requestVideoFrameCallback?.(resumeFrame) ?? 0;
+    hooks.send({ type: 'rtc_refresh' });
+    void poll();
   }
 
   // Earlier samples cannot establish a stall across tab suspension or an ICE restart.
@@ -166,7 +194,6 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
     clearTimeout(statsTimeout);
     observe = decodeHealth();
     feedback = undefined;
-    refreshed = false;
   }
 
   // Bound every read. Missing statistics alone do not imply a decoder failure.
@@ -204,12 +231,10 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
         lastFeedback = performance.now();
       }
       hooks.stats({ ...data, rttMs, protocol: 'webrtc' });
-      if (data.fps) refreshed = false;
-      if (data.stalled) {
-        if (refreshed) return fail('decoder_stalled');
-        refreshed = true;
-        observe = decodeHealth();
-        hooks.send({ type: 'rtc_refresh' });
+      if (recovery && !frame && data.fps) resumeFrame();
+      if (data.stalled && !recovery) {
+        suspend();
+        refresh();
       }
     } catch {
       /* Restricted browsers can disable statistics while still decoding. */
@@ -296,11 +321,11 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
     if (!restarting || !restartAnswered || pc.connectionState !== 'connected' || pc.signalingState !== 'stable') return;
     restarting = false;
     clearTimeout(disconnect);
-    reset();
-    hooks.send({ type: 'rtc_refresh' });
+    refresh();
   }
   pc.onconnectionstatechange = () => {
     if (closed) return;
+    if (pc.connectionState === 'failed') return fail('failed');
     if (restarting) {
       recover();
       return;
@@ -310,15 +335,17 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
       connected = true;
       hooks.send({ type: 'rtc_connected' });
     }
-    if (pc.connectionState !== 'disconnected' && pc.connectionState !== 'failed') return;
-    if (!playing || restarted) {
+    if (pc.connectionState === 'connected' && recovery) return refresh();
+    if (pc.connectionState !== 'disconnected') return;
+    if (!playing) {
       disconnect = window.setTimeout(() => fail('disconnected'), 1800);
       return;
     }
+    suspend();
+    if (restarted) return;
     disconnect = window.setTimeout(() => {
       if (closed || pc.connectionState === 'connected') return;
       restarted = restarting = true;
-      disconnect = window.setTimeout(() => fail('restart_timeout'), 4500);
       void offer(true);
     }, 450);
   };

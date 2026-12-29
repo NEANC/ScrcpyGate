@@ -162,7 +162,7 @@ function disabled(id: string) {
   if (id === 'watch') return !live.value && !props.device.online;
   if (id === 'acquire') return !owned.value && (!allowed.value || !playing.value);
   if (['more', 'fullscreen', 'rotate', 'reset_view', '@alas', 'auto_control'].includes(id)) return false;
-  return id === 'shot' ? !playing.value : !owned.value;
+  return !playing.value || (id !== 'shot' && !owned.value);
 }
 
 // Apply transport changes without carrying RTT or throughput over from the retired transport.
@@ -174,16 +174,22 @@ function updateStats(value: Record<string, unknown>) {
   }
 }
 
-// A reconnect does not grant control automatically if permissions changed during negotiation.
+let firstPlayback = true;
+// Only the first frame of an explicit watch can request an automatic lease.
 function updateState(next: ViewerState, message = '') {
   state.value = next;
   detail.value = message;
   if (!live.value) {
+    firstPlayback = true;
     stats.value = {};
     if (!props.grid) emit('stats', '');
   }
   emit('state', next);
-  if (playing.value && !props.grid && props.watchAuto && allowed.value) void viewer.value?.acquire(false, true);
+  if (!playing.value) closeText();
+  if (playing.value && firstPlayback) {
+    firstPlayback = false;
+    if (!props.grid && props.watchAuto && allowed.value) void viewer.value?.acquire(false, true);
+  }
 }
 
 // Confirm takeover of another connection even when it is signed in to this same account.

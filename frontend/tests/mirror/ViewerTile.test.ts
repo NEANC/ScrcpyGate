@@ -4,11 +4,11 @@ import { expect, it, vi } from 'vitest';
 import type { ViewerOptions } from '../../src/media';
 import ViewerTile from '../../src/mirror/ViewerTile.vue';
 
-const media = vi.hoisted(() => ({ key: vi.fn(), setRotation: vi.fn(), options: {} as ViewerOptions }));
+const media = vi.hoisted(() => ({ key: vi.fn(), acquire: vi.fn(), setRotation: vi.fn(), options: {} as ViewerOptions }));
 vi.mock('../../src/media', () => ({
   createViewer: (_video: HTMLVideoElement, options: ViewerOptions) => {
     media.options = options;
-    return { key: media.key, release: vi.fn(), destroy: vi.fn(), setRotation: media.setRotation };
+    return { key: media.key, acquire: media.acquire, release: vi.fn(), destroy: vi.fn(), setRotation: media.setRotation };
   },
 }));
 
@@ -19,6 +19,14 @@ function mountTile() {
     actions: ['watch', 'acquire', 'nav', 'rotate'], moreActions: [], features: {},
   } });
 }
+
+it('does not reacquire a lease when only the player recovers', async () => {
+  const tile = mountTile();
+  await tile.setProps({ watchAuto: true });
+  for (const state of ['starting', 'playing', 'starting', 'playing'] as const) media.options.onState(state);
+  expect(media.acquire).toHaveBeenCalledOnce();
+  tile.unmount();
+});
 
 it('keeps preview and open in the card header and moves control into the menu on narrow tiles', async () => {
   const tile = mountTile();
