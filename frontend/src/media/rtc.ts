@@ -123,6 +123,7 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
   let interval = 0,
     disconnect = 0,
     recovery = 0,
+    probeEpoch = 0,
     frame = 0,
     loaded = 0,
     statsTimeout = 0;
@@ -131,6 +132,7 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
 
   // Stop waiting for the first frame without detaching the only decoded image.
   function stopProbe() {
+    probeEpoch++;
     if (frame) probe.cancelVideoFrameCallback?.(frame);
     frame = 0;
     clearTimeout(loaded);
@@ -171,7 +173,7 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
 
   // A connected peer can still display the image from before the interruption.
   function resumeFrame() {
-    if (closed || !recovery || pc.connectionState !== 'connected') return;
+    if (closed || !recovery || restarting || pc.connectionState !== 'connected') return;
     clearTimeout(recovery);
     recovery = 0;
     stopProbe();
@@ -182,7 +184,10 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
   function refresh() {
     reset();
     stopProbe();
-    frame = probe.requestVideoFrameCallback?.(resumeFrame) ?? 0;
+    const epoch = probeEpoch;
+    frame = probe.requestVideoFrameCallback?.(() => {
+      if (epoch === probeEpoch) resumeFrame();
+    }) ?? 0;
     hooks.send({ type: 'rtc_refresh' });
     void poll();
   }
@@ -198,7 +203,7 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
 
   // Bound every read. Missing statistics alone do not imply a decoder failure.
   async function poll() {
-    if (pending || closed || document.hidden || restarting) return;
+    if (pending || closed || document.hidden || restarting || pc.connectionState !== 'connected') return;
     pending = true;
     const stamp = ++generation;
     statsTimeout = window.setTimeout(() => {
@@ -248,7 +253,8 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
 
   // A receiver without a frame callback still has to prove it has a current image.
   function present() {
-    if (closed || playing || probe.readyState < 2 || !probe.videoWidth || !probe.videoHeight || !probe.srcObject)
+    if (closed || playing || pc.connectionState !== 'connected' || probe.readyState < 2 ||
+        !probe.videoWidth || !probe.videoHeight || !probe.srcObject)
       return;
     playing = true;
     clearTimeout(startup);
@@ -334,13 +340,14 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
     if (pc.connectionState === 'connected' && !connected) {
       connected = true;
       hooks.send({ type: 'rtc_connected' });
+      if (!playing) present();
     }
     if (pc.connectionState === 'connected' && recovery) return refresh();
     if (pc.connectionState !== 'disconnected') return;
-    if (!playing) {
-      disconnect = window.setTimeout(() => fail('disconnected'), 1800);
-      return;
-    }
+    // WS still owns the picture before takeover. Abandon the disconnected candidate.
+    if (!playing) return fail('disconnected');
+    stopProbe();
+    reset();
     suspend();
     if (restarted) return;
     disconnect = window.setTimeout(() => {

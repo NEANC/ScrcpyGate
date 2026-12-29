@@ -14,6 +14,7 @@ export function openDecoder(
   onDraw: () => void,
   onError: (reason: string, frames: RawPacket[]) => void,
   requestKeyframe: () => void,
+  suspendInput: () => void,
 ) {
   const context = canvas.getContext('2d', { alpha: false });
   const startup = new RawStartupQueue();
@@ -24,6 +25,7 @@ export function openDecoder(
 
   /** 令旧能力探测、解码输出和计时器一同失效。 */
   function reset() {
+    if (drawn && !closed) suspendInput();
     version++;
     clearTimeout(deadline);
     deadline = busyFrom = 0;

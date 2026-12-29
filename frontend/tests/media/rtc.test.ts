@@ -66,7 +66,7 @@ it('declines unsupported H.264 before opening any peer', () => {
   expect(peer).not.toHaveBeenCalled();
 });
 
-it.each(['timeout', 'recovered', 'failed'])('bounds recovery from the disconnect event (%s)', async (scenario) => {
+it.each(['timeout', 'recovered', 'failed', 'before-show', 'late-frame', 'early-frame'])('bounds recovery from the disconnect event (%s)', async (scenario) => {
   vi.useFakeTimers();
   let pc!: Peer;
   class Peer {
@@ -92,14 +92,44 @@ it.each(['timeout', 'recovered', 'failed'])('bounds recovery from the disconnect
   const hooks = { send: vi.fn(), fallback: vi.fn(), show: vi.fn(), stats: vi.fn(), suspend: vi.fn() };
   const session = openReceiver(video, hooks)!;
   pc.ontrack({ track: { kind: 'video', muted: true }, streams: [{}] });
+  if (scenario === 'before-show') {
+    video.dispatchEvent(new Event('loadeddata'));
+    pc.connectionState = 'disconnected';
+    pc.onconnectionstatechange();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(hooks.show).not.toHaveBeenCalled();
+    session.close();
+    return;
+  }
+  if (scenario === 'early-frame') pc.connectionState = 'connecting';
   present(0, {} as VideoFrameCallbackMetadata);
+  if (scenario === 'early-frame') {
+    expect(hooks.show).not.toHaveBeenCalled();
+    pc.connectionState = 'connected';
+    pc.onconnectionstatechange();
+    expect(hooks.show).toHaveBeenCalledOnce();
+    session.close();
+    return;
+  }
   await vi.advanceTimersByTimeAsync(12500);
   expect(hooks.suspend).not.toHaveBeenCalled();
   pc.connectionState = scenario === 'failed' ? 'failed' : 'disconnected';
   pc.onconnectionstatechange();
   expect(hooks.suspend).toHaveBeenCalledOnce();
   if (scenario === 'failed') expect(hooks.fallback).toHaveBeenCalledOnce();
-  else if (scenario === 'recovered') {
+  else if (scenario === 'late-frame') {
+    pc.connectionState = 'connected';
+    pc.onconnectionstatechange();
+    const late = present;
+    pc.connectionState = 'disconnected';
+    pc.onconnectionstatechange();
+    pc.connectionState = 'connected';
+    pc.onconnectionstatechange();
+    late(1, {} as VideoFrameCallbackMetadata);
+    expect(hooks.show).toHaveBeenCalledOnce();
+    present(2, {} as VideoFrameCallbackMetadata);
+    expect(hooks.show).toHaveBeenCalledTimes(2);
+  } else if (scenario === 'recovered') {
     pc.connectionState = 'connected';
     pc.onconnectionstatechange();
     expect(hooks.show).toHaveBeenCalledOnce();
@@ -124,6 +154,7 @@ it('keeps the one decoded frame on the very same element until shutdown', async 
     getCapabilities: () => ({ codecs: [{ mimeType: 'video/H264', sdpFmtpLine: 'packetization-mode=1' }] }),
   });
   vi.stubGlobal('RTCPeerConnection', class {
+    connectionState = 'connected';
     ontrack = vi.fn();
     constructor() { pc = this; }
     addTransceiver = () => ({ setCodecPreferences: vi.fn() });

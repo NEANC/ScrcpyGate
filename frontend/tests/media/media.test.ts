@@ -433,6 +433,28 @@ describe('Viewer lifecycle and input', () => {
     }
   });
 
+  it('releases a drag at the original resolution before RTC takes over', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    let show!: () => void;
+    vi.spyOn(rtc, 'openReceiver').mockImplementation((_screen, h) => {
+      show = h.show;
+      return { close: vi.fn(), answer: vi.fn(), feedback: vi.fn() };
+    });
+    const { video, viewer } = setup(async () => setup().video);
+    await play(viewer);
+    sockets[0].message(JSON.stringify({ type: 'rtc_ready', rtc_epoch: 1 }));
+    const acquired = viewer.acquire();
+    sockets[1].open();
+    sockets[1].message(JSON.stringify({ type: 'control_lock', ok: true }));
+    await acquired;
+    video.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerId: 3, clientX: 40, clientY: 30 }));
+    video.load = () => Object.defineProperties(video, { videoWidth: { value: 0 }, videoHeight: { value: 0 } });
+    show();
+    const up = new DataView(sockets[1].sent.at(-1) as ArrayBuffer);
+    viewer.destroy();
+    expect([up.getUint8(1), up.getUint16(18), up.getUint16(20)]).toEqual([1, 720, 1280]);
+  });
+
   it('blocks stale local and synchronized input until a new frame', async () => {
     vi.stubGlobal('WebSocket', FakeSocket);
     vi.stubGlobal('fetch', async () => Response.json({ ok: true, viewer_token: 't' }));

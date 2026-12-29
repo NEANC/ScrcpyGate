@@ -33,8 +33,9 @@ function setup(supported = true) {
     close = vi.fn();
     decodeQueueSize = 0;
   });
-  const player = openDecoder(canvas, onDraw, fallback, reset);
-  return { player, canvas, drawImage, onDraw, fallback, reset, configurations, chunks, callbacks };
+  const suspend = vi.fn();
+  const player = openDecoder(canvas, onDraw, fallback, reset, suspend);
+  return { player, canvas, drawImage, onDraw, fallback, reset, suspend, configurations, chunks, callbacks };
 }
 
 afterEach(() => {
@@ -43,7 +44,7 @@ afterEach(() => {
 });
 
 it('decodes a continuous Annex B chain and closes even late frames', async () => {
-  const { player, canvas, drawImage, onDraw, configurations, chunks, callbacks } = setup();
+  const { player, canvas, drawImage, onDraw, suspend, configurations, chunks, callbacks } = setup();
   player.feed(packet(1));
   player.feed(packet(2, false));
   await vi.advanceTimersByTimeAsync(1);
@@ -54,6 +55,7 @@ it('decodes a continuous Annex B chain and closes even late frames', async () =>
   expect([canvas.width, canvas.height]).toEqual([320, 180]);
   expect(frame.close).toHaveBeenCalledOnce();
   player.feed({ ...packet(3), configGeneration: 2 });
+  expect(suspend).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(1);
   expect(configurations).toHaveLength(2);
   player.close();

@@ -176,10 +176,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         options.onStats?.({ protocol, player: 'webcodecs', width: canvas.width, height: canvas.height });
         reportFrameOnce(canvas);
       }
-    }, useMuxer, () => {
-      suspendInput();
-      requestKeyframe();
-    });
+    }, useMuxer, requestKeyframe, suspendInput);
     const frames = startup.take();
     if (!frames.length && !awaitingKeyframe) requestKeyframe();
     for (const frame of frames) decoder?.feed(frame);
@@ -282,7 +279,10 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       suspend: suspendInput,
       show: () => {
         if (!receiver || socket !== videoSocket || epoch !== rtcEpoch) return;
-        if (!rtcActive) disposePlayer();
+        if (!rtcActive) {
+          setSurface(screen);
+          disposePlayer();
+        }
         rtcActive = true;
         reportFrameOnce(screen);
         options.onStats?.({ protocol: 'webrtc' });
@@ -487,10 +487,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       if (sequenceGap || configChanged || packet.discontinuity) {
         startup.clear(player ?? undefined);
         decoder?.reset();
-        if (!packet.keyframe) {
-          if (useNative) suspendInput();
-          requestKeyframe();
-        }
+        if (!packet.keyframe) requestKeyframe();
       }
       lastSequence = packet.sequence;
       lastGeneration = packet.configGeneration;
@@ -511,7 +508,6 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     } catch (error) {
       startup.clear(player ?? undefined);
       decoder?.reset();
-      if (useNative) suspendInput();
       requestKeyframe();
       options.onNotice(error instanceof Error ? error.message : '视频帧无效');
     }
