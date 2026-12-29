@@ -42,6 +42,7 @@ const props = defineProps<{
   moreActions: string[];
   features: Record<string, boolean>;
   alasStatus?: string;
+  alasDetails?: string[];
 }>();
 const emit = defineEmits<{
   stats: [summary: string];
@@ -382,6 +383,10 @@ onBeforeUnmount(() => {
       <i :class="{ online: device.online }" :title="deviceStatus(device)" />
       <strong class="truncate" :title="device.name">{{ device.name }}</strong>
       <span class="truncate">{{ deviceStatus(device) }}</span>
+      <small v-if="alasStatus" class="alas-state" :data-state="alasStatus"
+        :title="alasDetails?.join('\n')" :aria-label="'ALAS · ' + formatAlas(alasStatus)">
+        <Bot /><b>{{ formatAlas(alasStatus) }}</b>
+      </small>
       <button v-if="!narrow && visible.includes('acquire')" data-action="acquire" :disabled="disabled('acquire')"
         :title="labels.acquire" :aria-label="labels.acquire" :class="{ active: owned }" @click="run('acquire')">
         <MousePointerClick />
@@ -465,6 +470,10 @@ onBeforeUnmount(() => {
         <ChevronUp v-if="dockHidden" /><ChevronDown v-else />
       </button>
       <div v-if="menu" class="popup" role="group">
+        <div v-if="compact && alasDetails?.length" class="alas-details">
+          <strong>ALAS</strong>
+          <div v-for="item in alasDetails" :key="item">{{ item }}</div>
+        </div>
         <button v-for="id in compact ? gridMenu : secondary" :key="id" :data-action="id" :disabled="disabled(id)" @click="run(id)">
           <component :is="icons[id]" v-if="icons[id]" />{{ labels[id] }}
         </button>
@@ -541,6 +550,27 @@ header span {
   margin-left: auto;
   color: var(--muted);
   font-size: var(--ui-meta);
+}
+.alas-state {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  padding: 3px 5px;
+  border-radius: 6px;
+  color: var(--muted);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: var(--ui-meta);
+}
+.alas-state svg.lucide { width: 15px; height: 15px; }
+.alas-state[data-state='running'] { color: var(--success); }
+.alas-state:is([data-state='paused'], [data-state='waiting'], [data-state='updating']) { color: var(--warning); }
+.alas-state:is([data-state='error'], [data-state='missing'], [data-state='disconnected']) { color: var(--danger); }
+.alas-details {
+  font-size: var(--ui-meta);
+  padding: 4px 6px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border);
 }
 header button {
   flex: none;
@@ -780,6 +810,7 @@ header button:hover:enabled,
 }
 .compact footer { display: contents; }
 .compact .popup {
+  max-width: min(260px, 90%);
   top: calc(var(--tile-header, 28px) + 8px);
   bottom: auto;
   max-height: calc(100% - var(--tile-header, 28px) - 12px);
@@ -808,12 +839,18 @@ header button:hover:enabled,
   header span { display: none; }
   header strong { margin-right: auto; }
 }
+@container viewer (max-width: 265px) {
+  .alas-state b { display: none; }
+  .alas-state { padding: 2px; }
+}
 /* Preserve distinguishing suffixes such as device numbers when names are truncated. */
 @container viewer (max-width: 190px) {
   header strong { direction: rtl; text-align: left; }
 }
 @container viewer (max-width: 160px) {
   header { gap: 1px; padding-left: 2px; }
+  header button { width: min(24px, 20cqw); }
+  .alas-state { padding: 0; background: none; }
   header strong { margin-left: 2px; font-size: var(--ui-meta); }
 }
 @media (pointer: coarse), (max-width: 720px) {

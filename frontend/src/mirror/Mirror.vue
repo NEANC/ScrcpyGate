@@ -37,6 +37,7 @@ import {
   type Orientation,
   alasStatus,
   normalizeDevice,
+  previewStatuses,
   selectVisibleDevices,
   deviceStatus,
   type Instance,
@@ -230,6 +231,11 @@ const collapsed = computed({
   set: (value: boolean) => { if (!narrow.value) desktop.collapsed = value; },
 });
 const measurements = ref('');
+const cardStatuses = computed(() =>
+  previews.value && session.is_admin && visibleAlas.value && !configError.value &&
+  features.value.status !== false && features.value.status_alas !== false
+    ? previewStatuses(configs.value) : undefined,
+);
 const boundStatus = computed(() =>
   features.value.status_alas !== false && selectedConfig.value?.device_id === selected.value
     ? selectedConfig.value.status : undefined,
@@ -719,7 +725,8 @@ onBeforeUnmount(() => {
               :actions="primary"
               :more-actions="secondary"
               :features="features"
-              :alas-status="device.id === selected ? boundStatus : undefined"
+              :alas-status="previews ? cardStatuses?.get(device.id)?.status : device.id === selected ? boundStatus : undefined"
+              :alas-details="cardStatuses?.get(device.id)?.details"
               @stats="measurements = $event"
               :control-mode="controlMode"
               :synced="syncing && owned.has(device.id)"

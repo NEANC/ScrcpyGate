@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { canControlDevice, displayAngle, fitGrid, normalizeDevice, selectVisibleDevices } from '../../src/mirror/model';
+import { canControlDevice, displayAngle, fitGrid, normalizeDevice, previewStatuses, selectVisibleDevices } from '../../src/mirror/model';
 
 describe('mirror device model', () => {
+  it('prioritizes failures, preserves per-instance detail and skips unbound configs', () => {
+    const statuses = previewStatuses([
+      { device_id: 'a', config_name: 'Daily', status: 'running' },
+      { device_id: 'a', config_name: 'Event', status: 'error' },
+      { device_id: 'b', config_name: 'Test', status: 'paused' },
+      { device_id: '', config_name: 'Global', status: 'running' },
+    ]);
+    expect(statuses.size).toBe(2);
+    expect(statuses.get('a')).toEqual({ status: 'error', details: ['Daily · 运行中', 'Event · 异常'] });
+    expect(statuses.get('b')?.status).toBe('paused');
+  });
+
+
   it('normalizes device presence and keeps view and control permissions separate', () => {
     expect(normalizeDevice({ id: 'a', status: 'ready', can_view: true, can_control: false })).toMatchObject({
       id: 'a',

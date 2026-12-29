@@ -26,6 +26,7 @@ export function alasStatus(status = 'unknown') {
   const labels: Record<string, string> = {
     running: t('运行中', 'Running'),
     stopped: t('已停止', 'Stopped'),
+    paused: t('已暂停', 'Paused'),
     idle: t('空闲', 'Idle'),
     starting: t('启动中', 'Starting'),
     stopping: t('停止中', 'Stopping'),
@@ -37,6 +38,23 @@ export function alasStatus(status = 'unknown') {
     disabled: t('已禁用', 'Disabled'),
   };
   return labels[status] ?? status;
+}
+
+// A device can have multiple bound instances. Surface failures ahead of ongoing work.
+export function previewStatuses(configs: Instance[]) {
+  const devices = new Map<string, { status: string; details: string[] }>();
+  const priorities: Record<string, number> = {
+    error: 5, disconnected: 5, missing: 5, running: 4, updating: 3, starting: 3, stopping: 3,
+    paused: 2, waiting: 2, idle: 2, unknown: 1,
+  };
+  for (const { device_id, config_name, status = 'unknown' } of configs) {
+    if (!device_id) continue;
+    const entry = devices.get(device_id) ?? { status, details: [] as string[] };
+    if ((priorities[status] ?? 0) > (priorities[entry.status] ?? 0)) entry.status = status;
+    entry.details.push(config_name + ' · ' + alasStatus(status));
+    devices.set(device_id, entry);
+  }
+  return devices;
 }
 
 export type Layout = 'single' | 'grid' | 'split' | 'alas';

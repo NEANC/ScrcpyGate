@@ -245,6 +245,23 @@ describe('mirror workbench', () => {
     again.unmount();
   });
 
+  it('shows ALAS only on the bound card and honors status visibility', async () => {
+    const page = mountWorkbench();
+    await flushPromises();
+    await page.get('[data-layout="grid"]').trigger('click');
+    expect(page.findAll('.alas-state')).toHaveLength(1);
+    expect(page.get('.tile header .alas-state').attributes('data-state')).toBe('running');
+    expect(page.get('.alas-state').attributes('title')).toBe('Demo · 运行中');
+    await page.get('.tile header [aria-expanded]').trigger('click');
+    expect(page.get('.alas-details').text()).toContain('Demo · 运行中');
+    state.toggles = { status_alas: false };
+    await page.get('button[aria-label="刷新设备"]').trigger('click');
+    await flushPromises();
+    expect(page.find('.alas-state').exists()).toBe(false);
+    expect(page.find('.alas-details').exists()).toBe(false);
+    page.unmount();
+  });
+
   it('keeps account expiry beside preferences and shows remaining days only near expiry', async () => {
     const page = mountWorkbench();
     try {
