@@ -245,6 +245,25 @@ describe('mirror workbench', () => {
     again.unmount();
   });
 
+  it('keeps account expiry beside preferences and shows remaining days only near expiry', async () => {
+    const page = mountWorkbench();
+    try {
+      await flushPromises();
+      const button = page.get('.side-options .expiry');
+      expect(button.attributes('title')).toContain('长期有效');
+      expect(button.text()).toBe('');
+      session.expires_at = Math.floor(Date.now() / 1000) + 2 * 86400;
+      await flushPromises();
+      expect(button.attributes('data-state')).toBe('urgent');
+      expect(button.text()).toBe('2天');
+      await button.trigger('click');
+      expect(page.findComponent({ name: 'Account' }).exists()).toBe(true);
+    } finally {
+      session.expires_at = null;
+      page.unmount();
+    }
+  });
+
   it('restores split proportions and permitted cards without starting streams or control', async () => {
     const page = mountWorkbench();
     await flushPromises();

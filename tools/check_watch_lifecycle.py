@@ -473,6 +473,10 @@ def check_mirror(page, url):
     expect(page.locator(".tile.synced")).to_have_count(0)
     page.get_by_role("button", name="展开设备列表").click()
     sidebar = page.locator(".sidebar.opened")
+    expiry = sidebar.locator(".expiry")
+    expect(expiry).to_be_visible()
+    assert expiry.bounding_box()["y"] == sidebar.locator("summary").bounding_box()["y"]
+    assert sidebar.evaluate("el => el.scrollWidth <= el.clientWidth")
     expect(sidebar.locator('[data-device="test1"]')).to_be_visible()
     for count in (3, 2):
         sidebar.locator('[data-device="test3"]').click()

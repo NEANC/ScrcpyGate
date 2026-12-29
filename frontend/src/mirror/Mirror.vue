@@ -678,6 +678,7 @@ onBeforeUnmount(() => {
       @split="layout(isSplit ? 'single' : 'split')"
       @quality="sidebarOpen = false; qualityOpen = true"
       @alas-settings="showAlasSettings"
+      @account="sidebarOpen = false; accountOpen = true"
       @close="closeSidebar"
     >
       <template #preferences>
