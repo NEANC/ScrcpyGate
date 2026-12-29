@@ -117,7 +117,7 @@ aside {
   overflow-y: auto;
   background: var(--bg);
   border-right: 1px solid var(--border);
-  font-size: 13px;
+  font-size: var(--ui-font);
 }
 .lists {
   flex: 1;
@@ -132,14 +132,14 @@ h2 {
   gap: 6px;
   padding-left: 10px;
   margin: 0 0 4px;
-  font-size: 12px;
-  font-weight: 650;
+  font-size: var(--ui-meta);
+  font-weight: var(--ui-weight);
   color: color-mix(in srgb, var(--text) 75%, transparent);
 }
 h2 span {
   margin-right: auto;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--ui-meta);
   font-weight: 400;
 }
 h2 a, .close-side {
@@ -157,7 +157,7 @@ ul + h2 { margin: 14px 0 6px; }
   border-radius: 8px;
   background: var(--segment);
   color: var(--text);
-  font-size: 11px;
+  font-size: var(--ui-meta);
   min-height: 30px;
   padding: 0 10px;
 }
@@ -204,8 +204,8 @@ h2 a:hover, .close-side:hover, .shortcuts button:hover, summary:hover, .row:enab
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.row strong { font-size: 13px; line-height: 18px; font-weight: 600; }
-small, .state { color: var(--muted); font-size: 11px; line-height: 15px; }
+.row strong { font-size: var(--ui-font); line-height: 18px; font-weight: 600; }
+small, .state { color: var(--muted); font-size: var(--ui-meta); line-height: 15px; }
 small { grid-column: 2; }
 .state { grid-area: 1 / 3 / 3 / 4; min-width: 0; }
 .state::before {
@@ -243,7 +243,7 @@ details[open] summary svg:last-child { transform: rotate(180deg); }
 .expiry span {
   padding: 5px 10px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: var(--ui-meta);
   font-weight: 600;
   color: var(--success);
   background: color-mix(in srgb, currentColor 12%, transparent);

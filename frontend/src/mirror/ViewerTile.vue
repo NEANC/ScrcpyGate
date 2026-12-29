@@ -26,13 +26,13 @@ import { createViewer, type Viewer, type ViewerState } from '../media';
 import { request } from '../api';
 import { errorText, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
-import { alasStatus as formatAlas, canControlDevice, deviceStatus, type MirrorDevice } from './model';
+import { alasStatus as formatAlas, canControlDevice, deviceStatus, displayAngle, type MirrorDevice, type Orientation } from './model';
 
 const props = defineProps<{
   device: MirrorDevice;
   grid: boolean;
   fps: number;
-  portrait: boolean;
+  orientation: Orientation;
   controlMode: boolean;
   watchAuto: boolean;
   fullscreenAuto: boolean;
@@ -55,6 +55,7 @@ const emit = defineEmits<{
 const screens: Record<string, HTMLVideoElement | null> = {};
 const rtcMounted = ref(false);
 const tile = ref<HTMLElement>(),
+  stage = ref<HTMLElement>(),
   viewer = shallowRef<Viewer>();
 const state = ref<ViewerState>('idle'),
   owned = ref(false),
@@ -62,8 +63,9 @@ const state = ref<ViewerState>('idle'),
   detail = ref('');
 const fullscreen = ref(false),
   dockHidden = ref(false),
-  ratio = ref(16 / 9),
-  rotation = ref(0),
+  sourceRatio = ref(16 / 9),
+  viewportRatio = ref(1),
+  manualAngle = ref<number>(),
   menu = ref(''),
   textOpen = ref(false),
   textValue = ref('');
@@ -186,22 +188,29 @@ async function acquire() {
   if (!(await viewer.value.acquire(force, !force))) toast(t('控制权暂不可用', 'Control is unavailable'), 'info');
 }
 
-// Keep the painted rectangle, input transform and layout aspect ratio in step.
-function rotate(degrees: number) {
-  rotation.value = degrees % 360;
-  viewer.value?.setRotation(rotation.value);
+// Keep the last known dimensions while a decoder is idle or switching transports.
+function measureSource() {
   const v = screens[activeScreen.value];
-  if (v?.videoHeight && v.videoWidth) {
-    ratio.value = Math.abs(rotation.value) % 180 ? v.videoHeight / v.videoWidth : v.videoWidth / v.videoHeight;
-    emit('ratio', ratio.value);
-  }
+  if (v?.videoHeight && v.videoWidth) sourceRatio.value = v.videoWidth / v.videoHeight;
 }
 
-// Automatic portrait orientation only turns landscape frames.
-function orient() {
-  const v = screens[activeScreen.value];
-  rotate(props.portrait && v && v.videoWidth > v.videoHeight ? 90 : 0);
-}
+const rotation = computed(() => manualAngle.value ?? displayAngle(props.orientation, sourceRatio.value, viewportRatio.value));
+const ratio = computed(() => rotation.value % 180 ? 1 / sourceRatio.value : sourceRatio.value);
+watch(rotation, angle => viewer.value?.setRotation(angle));
+watch(ratio, value => emit('ratio', value));
+watch(activeScreen, measureSource, { flush: 'post' });
+watch(() => props.orientation, () => { manualAngle.value = undefined; });
+// Grid layout depends on the emitted ratio, so only a single viewer may adapt to its stage.
+watch([stage, () => props.orientation, () => props.grid], ([element, direction, grid], _, cleanup) => {
+  viewportRatio.value = 1;
+  if (!element || grid || direction !== 'auto' || !window.ResizeObserver) return;
+  const observer = new ResizeObserver(([entry]) => {
+    const { width, height } = entry.contentRect;
+    if (width && height) viewportRatio.value = width / height;
+  });
+  observer.observe(element);
+  cleanup(() => observer.disconnect());
+});
 
 // A fullscreen profile is temporary. The gateway decides whether other viewers prevent a change.
 async function syncFullscreen() {
@@ -295,9 +304,11 @@ async function run(id: string) {
         v.send(Uint8Array.of(7).buffer);
         return;
       case 'reset_view':
-        return orient();
+        manualAngle.value = undefined;
+        return;
       case 'rotate':
-        return rotate(rotation.value + 90);
+        manualAngle.value = (rotation.value + 90) % 360;
+        return;
       case 'auto_control':
         return emit('toggleAuto');
       case 'shot':
@@ -323,7 +334,6 @@ async function mountRtc(mount: boolean) {
   return screens.rtc ?? undefined;
 }
 
-watch([() => props.portrait, activeScreen], orient);
 watch(allowed, (ok) => {
   if (!ok) viewer.value?.release();
 });
@@ -346,6 +356,8 @@ onMounted(() => {
       emit('control', ok);
     },
   });
+  viewer.value.setRotation(rotation.value);
+  emit('ratio', ratio.value);
   emit('ready', viewer.value);
 });
 onBeforeUnmount(() => {
@@ -374,7 +386,7 @@ onBeforeUnmount(() => {
       <button v-if="gridMenu.length" class="extras" :data-action="visible.includes('more') ? 'more' : 'grid-tools'" :title="labels.more" :aria-label="labels.more"
         :aria-expanded="!!menu" @click="run('more')"><Ellipsis /></button>
     </header>
-    <div class="stage" @pointerdown="menu = ''">
+    <div ref="stage" class="stage" @pointerdown="menu = ''">
       <div class="screen">
         <video
           v-for="kind in rtcMounted ? ['rtc', 'ws'] : ['ws']"
@@ -388,7 +400,7 @@ onBeforeUnmount(() => {
           :aria-label="kind === activeScreen ? t('设备画面', 'Device screen') + ' ' + device.name : undefined"
           :class="{ turned: rotation % 180 !== 0, 'pointer-events-none opacity-0': kind !== activeScreen }"
           :style="{ transform: 'rotate(' + rotation + 'deg)' }"
-          @resize="kind === activeScreen && orient()"
+          @resize="kind === activeScreen && measureSource()"
         />
         <div v-if="!playing" class="overlay">
           <LoaderCircle v-if="live" class="spin" />
@@ -478,7 +490,6 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .compact {
-  min-height: 175px;
   padding: 4px;
   gap: 5px;
   background: var(--panel);
@@ -503,7 +514,7 @@ header {
   gap: 7px;
   padding: 1px 4px 0;
   height: 21px;
-  font-size: 13px;
+  font-size: var(--ui-font);
 }
 header i {
   flex: none;
@@ -519,7 +530,7 @@ header i.online {
 header span {
   margin-left: auto;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--ui-meta);
 }
 header button {
   flex: none;
@@ -568,11 +579,6 @@ header button {
   border-radius: 0;
   background: #000;
   color: #fff;
-}
-.tile:not(.playing) .screen {
-  width: 100%;
-  height: 100%;
-  aspect-ratio: auto;
 }
 video {
   display: block;
@@ -630,7 +636,7 @@ video.turned {
   color: #fff;
   padding: 3px 8px;
   pointer-events: none;
-  font-size: 12px;
+  font-size: var(--ui-meta);
 }
 footer {
   position: relative;
@@ -658,7 +664,7 @@ footer {
   gap: 10px;
   min-width: 0;
   white-space: nowrap;
-  font: 12px/1.6 system-ui;
+  font: var(--ui-meta)/1.6 system-ui;
   color: var(--muted);
   overflow: auto;
 }
@@ -686,8 +692,8 @@ footer {
   justify-content: center;
   gap: 5px;
   border-radius: 8px;
-  font-size: 12px;
-  font-weight: 550;
+  font-size: var(--ui-meta);
+  font-weight: var(--ui-weight);
   padding: 0 8px;
   min-height: 32px;
   white-space: nowrap;
@@ -714,7 +720,7 @@ footer {
   opacity: .65;
 }
 .dock small {
-  font-size: 10px;
+  font-size: var(--ui-meta);
   font-weight: 400;
 }
 .dock button:hover:enabled,

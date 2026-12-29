@@ -4,21 +4,93 @@ import { expect, it, vi } from 'vitest';
 import type { ViewerOptions } from '../../src/media';
 import ViewerTile from '../../src/mirror/ViewerTile.vue';
 
-const media = vi.hoisted(() => ({ key: vi.fn(), options: {} as ViewerOptions }));
+const media = vi.hoisted(() => ({ key: vi.fn(), setRotation: vi.fn(), options: {} as ViewerOptions }));
 vi.mock('../../src/media', () => ({
   createViewer: (_video: HTMLVideoElement, options: ViewerOptions) => {
     media.options = options;
-    return { key: media.key, release: vi.fn(), destroy: vi.fn(), setRotation: vi.fn() };
+    return { key: media.key, release: vi.fn(), destroy: vi.fn(), setRotation: media.setRotation };
   },
 }));
 
 function mountTile() {
   return mount(ViewerTile, { props: {
     device: { id: 'a', name: 'A', online: true, state: 'device', permission: true, canControl: true, viewers: 0, controller: '' },
-    grid: false, fps: 1, portrait: false, controlMode: false, watchAuto: false, fullscreenAuto: false,
+    grid: false, fps: 1, orientation: 'device', controlMode: false, watchAuto: false, fullscreenAuto: false,
     actions: ['watch', 'acquire', 'nav', 'rotate'], moreActions: [], features: {},
   } });
 }
+
+async function resizeVideo(video: HTMLVideoElement, width: number, height: number) {
+  Object.defineProperties(video, {
+    videoWidth: { configurable: true, value: width },
+    videoHeight: { configurable: true, value: height },
+  });
+  video.dispatchEvent(new Event('resize'));
+  await nextTick();
+}
+
+it('fits the idle screen and keeps manual rotation until reset or a new orientation', async () => {
+  let resize!: (width: number, height: number) => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: ResizeObserverCallback) {
+      resize = (width, height) => callback([{ contentRect: { width, height } } as ResizeObserverEntry], this);
+    }
+    observe = vi.fn();
+    unobserve = vi.fn();
+    disconnect = disconnect;
+  });
+  const tile = mountTile();
+  try {
+    await tile.setProps({ orientation: 'auto', actions: ['rotate', 'reset_view'] });
+    const video = tile.get('video').element;
+    resize(400, 900);
+    await nextTick();
+    expect(tile.emitted('ratio')?.at(-1)).toEqual([9 / 16]);
+    expect(video.style.transform).toBe('rotate(90deg)');
+    await tile.get('[data-action="rotate"]').trigger('click');
+    resize(900, 400);
+    await resizeVideo(video, 1200, 800);
+    expect(video.style.transform).toBe('rotate(180deg)');
+    expect(media.setRotation).toHaveBeenLastCalledWith(180);
+    expect(tile.emitted('ratio')?.at(-1)).toEqual([1.5]);
+    await tile.get('[data-action="reset_view"]').trigger('click');
+    expect(video.style.transform).toBe('rotate(0deg)');
+    await tile.get('[data-action="rotate"]').trigger('click');
+    await tile.setProps({ orientation: 'landscape' });
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(video.style.transform).toBe('rotate(0deg)');
+    await resizeVideo(video, 800, 1200);
+    expect(media.setRotation).toHaveBeenLastCalledWith(90);
+    expect(tile.emitted('ratio')?.at(-1)).toEqual([1.5]);
+  } finally {
+    tile.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('uses only the active decoder dimensions and preserves manual input rotation across transports', async () => {
+  const tile = mountTile();
+  await tile.setProps({ orientation: 'portrait' });
+  const ws = tile.get('video').element;
+  await resizeVideo(ws, 1600, 800);
+  const rtc = (await media.options.mountRtc!(true))!;
+  await resizeVideo(rtc, 600, 800);
+  expect(tile.emitted('ratio')?.at(-1)).toEqual([0.5]);
+  media.options.onStats?.({ protocol: 'webrtc' });
+  await nextTick();
+  expect(rtc.style.transform).toBe('rotate(0deg)');
+  expect(media.setRotation).toHaveBeenLastCalledWith(0);
+  expect(tile.emitted('ratio')?.at(-1)).toEqual([0.75]);
+  await tile.get('[data-action="rotate"]').trigger('click');
+  await tile.get('[data-action="rotate"]').trigger('click');
+  media.options.onStats?.({ protocol: 'ws' });
+  await nextTick();
+  expect(ws.style.transform).toBe('rotate(180deg)');
+  expect(media.setRotation).toHaveBeenLastCalledWith(180);
+  expect(tile.emitted('ratio')?.at(-1)).toEqual([2]);
+  tile.unmount();
+});
 
 it('gates direct navigation on this lease and keeps the same video when hiding the dock', async () => {
   const tile = mountTile();

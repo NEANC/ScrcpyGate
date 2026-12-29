@@ -298,6 +298,15 @@ def check_mirror(page, url):
     video[0].send(packet(frame, 1))
     wait_frame(page, 320)
     webrtc(page, video, messages, frame)
+    direction = page.locator(".bar .direction")
+    for mode in ("portrait", "landscape"):
+        direction.select_option(mode)
+        page.wait_for_function("""portrait => {
+            const video = document.querySelector('video[aria-label]');
+            const box = video.parentElement.getBoundingClientRect();
+            const ratio = video.videoWidth / video.videoHeight;
+            return Math.abs(box.width / box.height - (portrait ? 1 / ratio : ratio)) < 0.01;
+        }""", arg=mode == "portrait")
     # Use the real touch path on list grips and pane separators.
     cdp = page.context.new_cdp_session(page)
 
@@ -321,8 +330,10 @@ def check_mirror(page, url):
     field = page.locator(".edit-area input")
     field.fill("draft")
     expect(field).to_have_value("draft")
-    if page.locator('[data-layout="split"]').get_attribute("aria-pressed") == "false":
-        page.locator('[data-layout="split"]').click()
+    split = page.locator('[data-layout="split"]')
+    expect(split).to_have_attribute("aria-pressed", "false")
+    expect(page.locator(".workspace")).to_be_hidden()
+    split.click()
     expect(field).to_have_value("draft")
     expect(page.locator(".edit-area h2")).to_have_text("Demo")
     divider = page.get_by_role("separator").last
@@ -367,7 +378,11 @@ def check_mirror(page, url):
     targets = {item[0] for item in messages[offset:] if isinstance(item, tuple)}
     assert targets == {c.url for c in control} and len(targets) == 2, targets
     page.set_viewport_size({"width": 390, "height": 844})
-    assert page.locator(".grid-tools").evaluate("(row)=>row.scrollWidth<=row.clientWidth")
+    expect(page.locator("[data-grid=fit]")).to_be_visible()
+    for width in (320, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        assert page.locator(".grid-tools").evaluate("(row)=>row.scrollWidth<=row.clientWidth")
+        assert page.locator(".bar").evaluate("(bar)=>bar.clientHeight < 60 && bar.scrollWidth <= bar.clientWidth")
     control[1].send(json.dumps({"type": "control_released"}))
     expect(sync).to_be_disabled()
     expect(sync).to_have_attribute("aria-pressed", "false")

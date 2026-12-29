@@ -227,7 +227,7 @@ watch(
 .heading small,
 .muted {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--ui-meta);
 }
 .toolbar {
   flex-wrap: wrap;
@@ -238,7 +238,7 @@ watch(
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--ui-meta);
   color: var(--muted);
 }
 select {
@@ -255,7 +255,7 @@ select {
   border-radius: 20px;
   background: var(--panel);
   padding: 3px 8px;
-  font-size: 12px;
+  font-size: var(--ui-meta);
 }
 .status[data-state='running'] {
   color: var(--success, #087a55);

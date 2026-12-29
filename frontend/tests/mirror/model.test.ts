@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gridColumns, canControlDevice, normalizeDevice, selectVisibleDevices } from '../../src/mirror/model';
+import { canControlDevice, displayAngle, fitGrid, normalizeDevice, selectVisibleDevices } from '../../src/mirror/model';
 
 describe('mirror device model', () => {
   it('normalizes device presence and keeps view and control permissions separate', () => {
@@ -27,11 +27,45 @@ describe('mirror device model', () => {
     expect(normalizeDevice({ id: 'b', adb_ok: false, state: 'unauthorized' }).online).toBe(false);
   });
 
-  it('fits portrait and landscape tiles without discarding a narrow display', () => {
-    expect(gridColumns(302, 450, Array(6).fill(9 / 16), 0)).toBe(1);
-    expect(gridColumns(374, 720, Array(6).fill(9 / 16), 0)).toBe(2);
-    expect(gridColumns(1000, 780, Array(4).fill(16 / 9), 0)).toBe(2);
-    expect(gridColumns(1100, 640, Array(4).fill(16 / 9), 450)).toBe(2);
+  it('uses the widest source in each column and reserves minimum width for narrow screens', () => {
+    expect(fitGrid(580, 700, [0.5, 1.5, 0.6, 2])).toEqual({ widths: [158, 410], height: 200 });
+    expect(fitGrid(580, 700, [2, 0.6, 1.5, 0.5])).toEqual({ widths: [410, 158], height: 200 });
+  });
+
+  it('optimizes common picture height within the available rows and columns', () => {
+    expect(fitGrid(374, 720, Array(6).fill(9 / 16))).toEqual({ widths: [158, 158], height: 155 });
+    expect(fitGrid(1000, 780, Array(4).fill(16 / 9))).toEqual({ widths: [494, 494], height: 272.25 });
+    expect(fitGrid(420, 250, [1, 1], 0, 20, 60)).toEqual({ widths: [200, 200], height: 190 });
+  });
+
+  it('balances scrolling rows when the pictures would be too small', () => {
+    expect(fitGrid(302, 450, Array(6).fill(9 / 16))).toEqual({ widths: [302], height: 0 });
+    expect(fitGrid(708, 200, Array(5).fill(0.5))).toEqual({ widths: [228, 228, 228], height: 0 });
+    expect(fitGrid(120, 500, [0.5])).toEqual({ widths: [120], height: 220 });
+    expect(fitGrid(0, 0, [])).toEqual({ widths: [0], height: 0 });
+  });
+
+  it('keeps manual zoom widths unless the viewport is narrower', () => {
+    expect(fitGrid(1100, 640, Array(4).fill(16 / 9), 450)).toEqual({ widths: [450, 450], height: 0 });
+    expect(fitGrid(302, 450, [1, 2], 450)).toEqual({ widths: [302], height: 0 });
+  });
+
+  it('keeps device orientation and rotates only mismatched forced directions', () => {
+    expect(displayAngle('device', 2, 0.5)).toBe(0);
+    expect(displayAngle('portrait', 2, 2)).toBe(90);
+    expect(displayAngle('portrait', 0.5, 2)).toBe(0);
+    expect(displayAngle('landscape', 0.5, 0.5)).toBe(90);
+    expect(displayAngle('landscape', 2, 0.5)).toBe(0);
+    expect(displayAngle('landscape', 1, 2)).toBe(0);
+  });
+
+  it('auto-rotates landscape only when a tall viewport gains more than 20% area', () => {
+    expect(displayAngle('auto', 2, 0.5)).toBe(90);
+    expect(displayAngle('auto', 1.1, 0.5)).toBe(90);
+    expect(displayAngle('auto', 1.09, 0.5)).toBe(0);
+    expect(displayAngle('auto', 2, 0.95)).toBe(0);
+    expect(displayAngle('auto', 2, 1.5)).toBe(0);
+    expect(displayAngle('auto', 0.5, 2)).toBe(0);
   });
 
   it('limits selected devices to visible IDs while retaining order', () => {

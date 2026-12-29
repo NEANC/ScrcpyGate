@@ -28,7 +28,8 @@ import DeviceSidebar from './DeviceSidebar.vue';
 import Divider from './Divider.vue';
 import ViewerTile from './ViewerTile.vue';
 import {
-  gridColumns,
+  fitGrid,
+  type Orientation,
   alasStatus,
   normalizeDevice,
   selectVisibleDevices,
@@ -68,13 +69,12 @@ const configs = ref<Instance[]>([]),
   configError = ref('');
 const sideKey = 'scrcpygate-sidebar-width:' + session.username;
 const side = ref(Math.min(440, Math.max(205, Number(preference(sideKey)) || 248))),
-  split = ref({ width: 50, height: 50 });
+  split = ref<{ width?: number; height?: number }>({});
 const stacked = ref(false),
   panes = ref<HTMLElement>();
 const axis = computed(() => (stacked.value ? 'height' : 'width'));
 const zoom = ref(Number(preference('scrcpygate-grid-zoom')) || 0);
 const fps = ref(Number(preference('scrcpygate-grid-fps')) || 1);
-const orientation = ref(preference('scrcpygate-grid-orientation') || 'device');
 const watchAuto = ref(preference('scrcpygate-watch-auto-control') === '1');
 const fullscreenAuto = ref(preference('scrcpygate-fullscreen-auto-control') !== '0');
 const viewers = shallowReactive(new Map<string, Viewer>());
@@ -106,16 +106,61 @@ const visibleTiles = computed(() => {
     return linked.value.map((id) => devices.value.find((d) => d.id === id)).filter((d): d is MirrorDevice => !!d);
   return sessionDevice.value ? [sessionDevice.value] : [];
 });
-const columns = computed(() =>
-  !previews.value
-    ? 1
-    : gridColumns(
-        bounds.value.width,
-        bounds.value.height,
-        visibleTiles.value.map((d) => ratios.value.get(d.id) || (!isSplit.value && orientation.value === 'portrait' ? 9 / 16 : 16 / 9)),
-        zoom.value,
-      ),
-);
+const narrow = ref(window.innerWidth <= 900);
+const touch = window.matchMedia?.('(pointer: coarse)').matches;
+const directionKey = computed(() => previews.value ? 'scrcpygate-grid-orientation' : 'scrcpygate-view-orientation');
+const directions = ref<Record<string, Orientation>>({
+  'scrcpygate-grid-orientation': (preference('scrcpygate-grid-orientation') as Orientation) || 'device',
+  'scrcpygate-view-orientation': preference('scrcpygate-view-orientation') as Orientation,
+});
+const orientation = computed({
+  get: () => directions.value[directionKey.value] || (narrow.value || touch ? 'portrait' : 'auto'),
+  set(value: Orientation) {
+    directions.value[directionKey.value] = value;
+    preference(directionKey.value, value);
+  },
+});
+const aspects = computed(() => visibleTiles.value.map(d => ratios.value.get(d.id) || (orientation.value === 'portrait' ? 9 / 16 : 16 / 9)));
+const gap = computed(() => narrow.value ? 8 : 12);
+// Header, footer, padding, border and gaps of a compact tile.
+const chrome = computed(() => narrow.value || touch ? 96 : 77);
+const paneWidth = ref(0);
+const grid = computed(() => fitGrid(bounds.value.width, bounds.value.height, aspects.value, zoom.value, gap.value, chrome.value));
+const tileStyles = computed(() => {
+  if (!previews.value) return;
+  const { widths, height } = grid.value;
+  const rows = aspects.value.map((ratio, i) => (widths[i % widths.length] - 10) / ratio);
+  const tracks = [];
+  for (let i = 0; i < rows.length; i += widths.length) {
+    const picture = height || Math.max(...rows.slice(i, i + widths.length));
+    tracks.push(`${Math.floor(picture + chrome.value)}px`);
+  }
+  return {
+    gridTemplateRows: tracks.join(' '),
+    gridTemplateColumns: widths.map(w => `${Math.floor(w)}px`).join(' '),
+  };
+});
+const suggestedSplit = computed(() => {
+  if (stacked.value) return 50;
+  if (!previews.value) return 46;
+  const n = aspects.value.length;
+  const width = paneWidth.value;
+  if (!width || !n) return 32;
+  const limit = width - 20 - Math.min(520, width / 2);
+  const { widths } = fitGrid(limit - 36, bounds.value.height, aspects.value, 0, gap.value, chrome.value);
+  const fitted = widths.reduce((sum, w) => sum + w, 36 + gap.value * (widths.length - 1));
+  return Math.max(28, Math.ceil(100 * fitted / width));
+});
+const division = computed({
+  get: () => split.value[axis.value] ?? suggestedSplit.value,
+  set: (value: number) => { split.value[axis.value] = value; },
+});
+
+function autoArrange() {
+  zoom.value = 0;
+  split.value = {};
+}
+
 const showEditor = computed(() => visibleAlas.value && (isSplit.value || mode.value === 'alas'));
 const liveIds = computed(() =>
   [...states.value].filter(([, s]) => ['starting', 'playing', 'retrying'].includes(s)).map(([id]) => id),
@@ -266,6 +311,7 @@ function sync(value: boolean) {
   if (syncing.value === value) return;
   for (const v of viewers.values()) v.cancelInput?.();
   syncing.value = value && owned.value.size >= 2;
+  if (syncing.value && narrow.value) toast(t('操作和粘贴内容将同步', 'Input and pasted text are shared'), 'info');
 }
 
 // Leaving multi-control releases just the preview leases.
@@ -313,7 +359,7 @@ function openConfig(item: Instance) {
   if (!visibleAlas.value) return;
   current.value = item.config_name;
   sidebarOpen.value = false;
-  if (!showEditor.value) layout(liveIds.value.length ? 'split' : 'alas');
+  if (!showEditor.value) layout('alas');
 }
 
 // Start only requested and authorized tiles. The gateway caps concurrent previews.
@@ -401,7 +447,6 @@ watch([visibleAlas, scope], () => {
 });
 watch(selected, () => { measurements.value = ''; });
 watch(side, (v) => preference(sideKey, String(v)));
-watch(orientation, (v) => preference('scrcpygate-grid-orientation', v));
 watch(zoom, (v) => preference('scrcpygate-grid-zoom', String(v)));
 watch(watchAuto, (v) => preference('scrcpygate-watch-auto-control', v ? '1' : '0'));
 watch(fullscreenAuto, (v) => preference('scrcpygate-fullscreen-auto-control', v ? '1' : '0'));
@@ -425,8 +470,11 @@ onMounted(() => {
   if (window.ResizeObserver) {
     observe = new ResizeObserver((entries) => {
       for (const { target, contentRect } of entries) {
-        if (target === panes.value) stacked.value = contentRect.width < 720;
-        else bounds.value = { width: contentRect.width, height: contentRect.height };
+        if (target === panes.value) {
+          paneWidth.value = contentRect.width;
+          stacked.value = contentRect.width < 720;
+          narrow.value = window.innerWidth <= 900;
+        } else if (contentRect.width) bounds.value = { width: contentRect.width, height: contentRect.height };
       }
     });
     observe.observe(workspace.value!);
@@ -446,7 +494,7 @@ onBeforeUnmount(() => {
 <template>
   <main
     class="workbench h-dvh overflow-hidden bg-surface"
-    :style="{ '--side': side + 'px', '--split': split[axis] + '%' }"
+    :style="{ '--side': side + 'px', '--split': division + '%' }"
     @keydown.esc="sidebarOpen = false"
   >
     <header class="bar" :class="{ console: previews, linked: isSplit }">
@@ -458,29 +506,28 @@ onBeforeUnmount(() => {
         <span class="app-icon"><Monitor /></span>
         <h1>{{ t('投屏工作台', 'Mirror') }}</h1>
         <nav class="views" :aria-label="t('视图布局', 'View layout')">
-          <button v-if="mode !== 'single' && !isGrid" data-layout="single" :aria-label="t('单屏', 'Single')" @click="layout('single')">
-            <Monitor /><span>{{ t('单屏', 'Single') }}</span>
-          </button>
           <button v-if="session.is_admin" data-layout="grid" :aria-pressed="isGrid"
-            :aria-label="t('总控台', 'Console')" @click="layout(isGrid ? 'single' : 'grid')">
+            :aria-label="t('总控台', 'Console')" @click="layout('grid')">
             <LayoutGrid /><span>{{ t('总控台', 'Console') }}</span>
           </button>
         </nav>
       </div>
+      <select v-if="mode !== 'alas'" class="direction" v-model="orientation" :aria-label="t('画面方向', 'Orientation')">
+        <option v-if="!previews" value="auto">{{ t('自动', 'Auto') }}</option>
+        <option value="portrait">{{ t('竖屏', 'Portrait') }}</option>
+        <option value="landscape">{{ t('横屏', 'Landscape') }}</option>
+        <option value="device">{{ narrow ? t('跟随', 'Device') : t('跟随设备', 'Device') }}</option>
+      </select>
       <div v-if="previews" class="grid-tools">
         <div class="grouped sizing">
-          <button :aria-pressed="!zoom" :title="t('自动等分', 'Auto fit')" :aria-label="t('自动等分', 'Auto fit')" @click="zoom = 0">
+          <button :aria-pressed="!zoom && (!isSplit || !split[axis])" :title="t('自动排列', 'Auto fit')" :aria-label="t('自动排列', 'Auto fit')" data-grid="fit" @click="autoArrange">
             <Grid2X2 />
           </button>
-          <input class="zoom" type="range" min="170" max="680" step="10" :value="zoom || bounds.width / columns"
+          <input class="zoom" type="range" min="170" max="680" step="10" :value="zoom || grid.widths[0]"
             :aria-label="t('预览宽度', 'Preview width')" @input="zoom = Number(($event.target as HTMLInputElement).value)" />
           <span>{{ zoom ? zoom + ' px' : t('自动', 'Auto') }}</span>
           <select v-model.number="fps" :aria-label="t('预览帧率', 'Preview rate')">
             <option v-for="n in [1, 2, 5, 10]" :key="n" :value="n">{{ n }} fps</option>
-          </select>
-          <select v-if="!isSplit" v-model="orientation" :aria-label="t('画面方向', 'Orientation')">
-            <option value="portrait">{{ t('统一竖屏', 'Portrait') }}</option>
-            <option value="device">{{ t('跟随设备', 'Device') }}</option>
           </select>
         </div>
         <div class="grouped">
@@ -493,15 +540,15 @@ onBeforeUnmount(() => {
               :aria-label="t('全部预览', 'Start all previews')" :title="t('全部预览', 'Start all previews')" @click="start(visibleTiles.map(d => d.id))"><Play /></button>
             <button :disabled="busy || !liveIds.length" :aria-label="t('全部停止', 'Stop all')" :title="t('全部停止', 'Stop all')" @click="stopAll"><Square /></button>
           </template>
-          <button :disabled="loading" :title="t('刷新设备', 'Refresh devices')" :aria-label="t('刷新设备', 'Refresh devices')" @click="reload">
+          <button class="refresh" :disabled="loading" :title="t('刷新设备', 'Refresh devices')" :aria-label="t('刷新设备', 'Refresh devices')" @click="reload">
             <RefreshCw :class="{ spin: loading }" />
           </button>
           <button v-if="controlMode" data-grid="sync" :disabled="owned.size < 2" :aria-pressed="syncing"
             :aria-label="t('同步控制', 'Sync control')" @click="sync(!syncing)">
-            <Link2 />{{ t('同步', 'Sync') }} · {{ owned.size }}
+            <Link2 /><span>{{ t('同步', 'Sync') }} · </span>{{ owned.size }}
           </button>
         </div>
-        <small v-if="syncing" class="sync-note">{{ t('操作和粘贴内容将同步', 'Input and pasted text are shared') }}</small>
+        <small v-if="syncing && !narrow" class="sync-note">{{ t('操作和粘贴内容将同步', 'Input and pasted text are shared') }}</small>
       </div>
       <div v-else-if="mode === 'alas'" class="truncate current">ALAS · {{ current }}</div>
       <div v-else-if="sessionDevice && features.status !== false" class="status" role="region" tabindex="0" :aria-label="t('设备状态', 'Device status')">
@@ -575,10 +622,7 @@ onBeforeUnmount(() => {
           <div
             v-if="visibleTiles.length"
             class="tiles"
-            :style="{
-              gridTemplateColumns: 'repeat(' + columns + ',minmax(0,1fr))',
-              gridAutoRows: previews ? (zoom ? 'auto' : 'minmax(232px,1fr)') : 'minmax(230px,1fr)',
-            }"
+            :style="tileStyles"
           >
             <ViewerTile
               v-for="device in visibleTiles"
@@ -586,12 +630,7 @@ onBeforeUnmount(() => {
               :device="device"
               :grid="previews"
               :fps="fps"
-              :portrait="previews && !isSplit && orientation === 'portrait'"
-              :style="
-                previews && zoom
-                  ? { height: Math.max(232, zoom / (ratios.get(device.id) || 1.6) + 92) + 'px' }
-                  : undefined
-              "
+              :orientation="orientation"
               :watch-auto="watchAuto && features.auto_control !== false"
               :fullscreen-auto="fullscreenAuto && features.auto_control !== false"
               :actions="primary"
@@ -631,12 +670,12 @@ onBeforeUnmount(() => {
         <template v-if="showEditor">
           <Divider
             v-if="isSplit"
-            v-model="split[axis]"
+            v-model="division"
             :stacked="stacked"
             :label="t('调整联动分区', 'Resize panes')"
             :min="28"
             :max="75"
-            :initial="50"
+            :initial="suggestedSplit"
             percent
           />
           <section class="edit-area">
@@ -674,13 +713,6 @@ onBeforeUnmount(() => {
               <option v-for="n in [1, 2, 5, 10]" :key="n" :value="n">{{ n }} fps</option>
             </select>
           </label>
-          <label class="field">
-            {{ t('画面方向', 'Orientation') }}
-            <select v-model="orientation">
-              <option value="portrait">{{ t('统一竖屏', 'Portrait') }}</option>
-              <option value="device">{{ t('跟随设备', 'Device') }}</option>
-            </select>
-          </label>
           <label v-if="previews" class="field">
             {{ t('预览宽度', 'Preview width') }}
             <input
@@ -688,7 +720,7 @@ onBeforeUnmount(() => {
               min="170"
               max="680"
               step="10"
-              :value="zoom || bounds.width / columns"
+              :value="zoom || grid.widths[0]"
               @input="zoom = Number(($event.target as HTMLInputElement).value)"
             />
           </label>
@@ -710,7 +742,7 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   grid-template-columns: auto auto minmax(0, 1fr);
-  font-size: 13px;
+  font-size: var(--ui-font);
 }
 .sidebar { width: min(var(--side), 32vw); }
 .content { grid-column: 3; grid-row: 2; min-height: 0; }
@@ -755,8 +787,8 @@ onBeforeUnmount(() => {
   height: 32px;
   padding-inline: 10px;
   border-radius: 8px;
-  font-size: 12px;
-  font-weight: 550;
+  font-size: var(--ui-meta);
+  font-weight: var(--ui-weight);
   color: var(--muted);
 }
 .views button:hover, .grouped button:hover:not(:disabled) { background: var(--hover); }
@@ -766,16 +798,17 @@ onBeforeUnmount(() => {
   overflow-x: auto;
   margin-inline: auto;
   scrollbar-width: none;
-  font-size: 12px;
+  font-size: var(--ui-meta);
 }
 .status span { flex: none; padding: 0 6px; gap: 5px; height: 32px; border-radius: 8px; }
 .status b { max-width: 120px; text-overflow: ellipsis; overflow: hidden; }
 .status i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 .status i.online { background: #34c759; }
-.status small { color: var(--muted); font-size: 11px; }
+.status small { color: var(--muted); font-size: var(--ui-meta); }
 .status svg.lucide { width: 13px; height: 13px; }
 .current { margin-inline: auto; font-weight: 600; }
-.grid-tools { flex-wrap: wrap; gap: 8px; padding-block: 5px; }
+.direction { flex: none; width: auto; min-height: 34px; padding: 4px; border: 0; border-radius: 9px; background: var(--segment); font-size: var(--ui-meta); }
+.grid-tools { min-width: 0; overflow-x: auto; scrollbar-width: none; gap: 8px; padding-block: 5px; }
 .grouped button[aria-pressed='true'], .grouped button[data-grid='start']:not(:disabled) { background: var(--solid); color: white; }
 .grouped select { min-height: 30px; width: auto; padding: 3px 4px; background: var(--segment); border: 0; }
 .zoom { width: 96px; }
@@ -787,10 +820,10 @@ onBeforeUnmount(() => {
 .utilities :deep(.language) { background: transparent; border: none; }
 .admin-link { padding: 5px 10px; min-height: 34px; border-radius: 11px; font-weight: 450; }
 .account { border-radius: 24px; border: 1px solid var(--border); padding: 4px 10px; gap: 7px; }
-.account b { width: 22px; height: 22px; border-radius: 50%; background: var(--solid); font-size: 11px; }
-.account span { line-height: 1.2; font-size: 11px; max-width: 92px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-.account small { display: block; color: var(--muted); font-size: 10px; }
-.pref { gap: 7px; font-size: 12px; }
+.account b { width: 22px; height: 22px; border-radius: 50%; background: var(--solid); font-size: var(--ui-meta); }
+.account span { line-height: 1.2; font-size: var(--ui-meta); max-width: 92px; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.account small { display: block; color: var(--muted); font-size: var(--ui-meta); }
+.pref { gap: 7px; font-size: var(--ui-meta); }
 .pref input { flex: none; }
 @media (min-width: 901px) {
   .sidebar.collapsed, .sidebar.collapsed + .divider { display: none; }
@@ -812,25 +845,34 @@ onBeforeUnmount(() => {
   .shade { display: block; position: fixed; inset: 0; background: #11111866; z-index: 20; }
   .bar { min-height: 50px; flex-wrap: wrap; gap: 3px; padding: 4px 8px; }
   .identity { gap: 5px; }
-  .app-icon, .account span, .sizing, .admin-link { display: none; }
+  .app-icon, .account span, .sizing > :not(button), .admin-link { display: none; }
   .account { border: none; padding: 5px; }
   .account b { width: 26px; height: 26px; }
   .utilities { gap: 2px; }
   .bar .utilities { margin-left: auto; }
-  .status, .grid-tools { order: 3; width: 100%; justify-content: safe center; font-size: 11px; }
+  .status { order: 3; width: 100%; justify-content: safe center; font-size: var(--ui-meta); }
   .status span { height: 24px; padding-inline: 4px; }
+  .bar.console { flex-wrap: nowrap; }
+  .bar h1, .console .refresh, .console [data-grid="sync"] span, .console .utilities :deep(.preferences) { display: none; }
+  .console .direction { width: 60px; }
+  .console .grouped { padding: 1px; gap: 1px; }
+  .console .grouped button { min-width: 34px; padding-inline: 4px; }
   .grid-tools { gap: 3px; padding-block: 1px; }
   .grouped button { min-width: 42px; height: 36px; }
-  .bar h1 { font-size: 14px; }
   .views button { padding-inline: 7px; }
-  .sync-note { text-align: center; white-space: normal; }
   .current { display: none; }
 }
 @media (max-width: 540px) {
-  .views button span { display: none; }
+  .views button span, .console .utilities > :not(.settings) { display: none; }
+  .console .utilities { gap: 0; }
+  .console .views button { padding-inline: 5px; }
+  .console .identity { gap: 1px; }
   .bar .utilities :deep(.preferences) { display: none; }
 }
-@media (max-width: 360px) { .bar h1 { display: none; } }
+@media (max-width: 360px) {
+  .bar.console { padding-inline: 3px; gap: 1px; }
+  .console .utilities { display: none; }
+}
 .panes {
   display: flex;
   flex: 1;
@@ -858,8 +900,10 @@ onBeforeUnmount(() => {
 .stacked .edit-area {
   min-height: 200px;
 }
+.previews .tiles { place-content: safe center; }
 .tiles {
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   gap: 12px;
   height: 100%;
 }

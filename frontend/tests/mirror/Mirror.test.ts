@@ -168,6 +168,27 @@ describe('mirror workbench', () => {
     page.unmount();
   });
 
+  it('keeps single and console directions separate and never links implicitly', async () => {
+    const page = mountWorkbench();
+    await flushPromises();
+    await page.get('.direction').setValue('portrait');
+    await page.get('[data-layout="grid"]').trigger('click');
+    expect(page.get<HTMLSelectElement>('.direction').element.value).toBe('device');
+    await page.get('.direction').setValue('landscape');
+    await page.get('.zoom').setValue('400');
+    await page.get('[data-grid="fit"]').trigger('click');
+    expect(page.get('[data-grid="fit"]').attributes('aria-pressed')).toBe('true');
+    await page.get('[data-device="b"]').trigger('click');
+    await flushPromises();
+    expect(page.findAll('video')).toHaveLength(1);
+    expect(page.get<HTMLSelectElement>('.direction').element.value).toBe('portrait');
+    await page.get('[data-config="Demo"]').trigger('click');
+    expect(page.get('[data-layout="split"]').attributes('aria-pressed')).toBe('false');
+    expect(page.find('[data-layout="single"]').exists()).toBe(false);
+    expect(page.get<HTMLElement>('.workspace').element.style.display).toBe('none');
+    page.unmount();
+  });
+
   it('keeps the active video in the split view, and appends a second device as previews', async () => {
     const page = mountWorkbench();
     await flushPromises();

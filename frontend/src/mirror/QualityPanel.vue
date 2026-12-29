@@ -140,7 +140,7 @@ onMounted(() => void load());
 }
 .muted {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--ui-meta);
   color: var(--muted);
 }
 .error {
@@ -155,7 +155,7 @@ onMounted(() => void load());
   margin: 0;
 }
 .presets legend {
-  font-size: 13px;
+  font-size: var(--ui-font);
   color: var(--muted);
   font-weight: 600;
   margin-bottom: 10px;
@@ -191,7 +191,7 @@ onMounted(() => void load());
   gap: 3px;
 }
 .preset small {
-  font-size: 12px;
+  font-size: var(--ui-meta);
   color: var(--muted);
 }
 .field select {
