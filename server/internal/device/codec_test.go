@@ -37,6 +37,7 @@ func TestVideoEncoderList(t *testing.T) {
 
 // TestEncoderTimeout checks that an in-flight listing never holds up capture or starts another probe.
 func TestEncoderTimeout(t *testing.T) {
+	t.Setenv("probe_timeout", "")
 	t.Setenv("SCRCPY_CODEC_PROBE", "true")
 	t.Setenv("ADB_AUTOCONNECT", "true")
 	db, err := storage.Open(t.TempDir())
@@ -52,14 +53,21 @@ func TestEncoderTimeout(t *testing.T) {
 	var calls atomic.Int32
 	m.ADB.Run = func(ctx context.Context, args ...string) (string, error) {
 		cmd := strings.Join(args, " ")
+		deadline, _ := ctx.Deadline()
 		switch {
 		case strings.Contains(cmd, "list_encoders=true"):
+			if time.Until(deadline) < 6*time.Second {
+				t.Error("background listing times out before ReDroid finishes enumerating")
+			}
 			if calls.Add(1) == 1 {
 				close(start)
 				<-release
 			}
 			return "", context.DeadlineExceeded
 		case strings.Contains(cmd, "CodecProbe"):
+			if time.Until(deadline) > 4*time.Second {
+				t.Error("extended the foreground H.264 probe")
+			}
 			return `{"name":"avc.demo","min":1,"max":2000000}`, nil
 		default:
 			return "device", nil

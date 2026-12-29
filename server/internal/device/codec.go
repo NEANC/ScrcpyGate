@@ -92,7 +92,7 @@ func (m *Manager) codec(ctx context.Context, d Device, fingerprint string, force
 	if cached := parseCodec(raw); cached != nil {
 		return cached
 	}
-	result := parseCodec(m.runProbe(ctx, d, jar, "CodecProbe"))
+	result := parseCodec(m.runProbe(ctx, d, jar, 4, "CodecProbe"))
 	if result != nil {
 		m.saveProbe(ctx, key, result, ttl)
 	}
@@ -100,7 +100,7 @@ func (m *Manager) codec(ctx context.Context, d Device, fingerprint string, force
 }
 
 // runProbe uses a private JAR path and cleans it up even after cancellation.
-func (m *Manager) runProbe(ctx context.Context, d Device, jar string, args ...string) string {
+func (m *Manager) runProbe(ctx context.Context, d Device, jar string, defaultSeconds int, args ...string) string {
 	remote := "/data/local/tmp/scrcpygate-" + storage.Token(12) + ".jar"
 	defer m.ADB.Command(context.Background(), d.Address, 2*time.Second, "shell", "rm", "-f", remote)
 	if _, e := m.ADB.Command(ctx, d.Address, 3*time.Second, "push", jar, remote); e != nil {
@@ -110,7 +110,7 @@ func (m *Manager) runProbe(ctx context.Context, d Device, jar string, args ...st
 		return ""
 	}
 	command := append([]string{"shell", "CLASSPATH=" + remote, "app_process", "/"}, args...)
-	out, e := m.ADB.Command(ctx, d.Address, time.Duration(max(1, m.cfg.Int("probe_timeout", 4)))*time.Second, command...)
+	out, e := m.ADB.Command(ctx, d.Address, time.Duration(max(1, m.cfg.Int("probe_timeout", defaultSeconds)))*time.Second, command...)
 	if e != nil {
 		return ""
 	}
@@ -185,7 +185,8 @@ func (m *Manager) listEncoders(ctx context.Context, id string, st Status, force 
 	var names map[string][]string
 	raw, expires := m.cachedProbe(ctx, key, force)
 	if raw == "" || json.Unmarshal([]byte(raw), &names) != nil || names == nil {
-		out := m.runProbe(ctx, d, jar, "com.genymobile.scrcpy.Server", "5.1", "list_encoders=true", "cleanup=false")
+		// ReDroid can spend over five seconds enumerating Android codecs.
+		out := m.runProbe(ctx, d, jar, 8, "com.genymobile.scrcpy.Server", "5.1", "list_encoders=true", "cleanup=false")
 		var err error
 		names, err = parseVideoEncoders(out)
 		if err != nil {
