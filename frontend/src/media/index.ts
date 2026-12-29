@@ -1,4 +1,5 @@
-import { isNewerSequence, parseRawPacket, RawStartupQueue, type JMuxerPlayer } from './raw-v2';
+import { isNewerSequence, parseRawPacket, RawStartupQueue, type JMuxerPlayer, type RawPacket } from './raw-v2';
+import { openDecoder } from './webcodecs';
 import { errorText, t } from '../app';
 import { ApiError, request, wsUrl } from '../api';
 import { attachPointer, remapInput, type Screen } from './pointer';
@@ -44,6 +45,15 @@ let synchronizedTargets: () => Viewer[] = () => [];
 const syncReceivers = new WeakMap<Viewer, (packet: ArrayBuffer) => void>();
 const watches = new WeakMap<Viewer, ReturnType<typeof joinWatch>>();
 
+/** 试验只对可用的安全上下文开启，禁用站点存储时继续兼容播放。 */
+function nativePlayback() {
+  try {
+    return window.isSecureContext && typeof VideoDecoder !== 'undefined' && sessionStorage.getItem('sg.webcodecs') === '1';
+  } catch {
+    return false;
+  }
+}
+
 /** 设置触控同步目标，由工作台返回当前已授权的同步组。 */
 export function setTargets(targets: () => Viewer[]): void {
   synchronizedTargets = targets;
@@ -61,6 +71,10 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     frameTimeout = 0;
   let controlSocket: WebSocket | null = null;
   let player: JMuxerPlayer | null = null;
+  let decoder: ReturnType<typeof openDecoder> | undefined;
+  let useNative = false;
+  let drawnFrames = 0;
+  let nextReset = 0;
   let owned = false;
   let destroyed = false;
   let generation = 0;
@@ -112,6 +126,11 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   /** 清空解码器与视频源，避免会话切换显示上一设备画面。 */
   function disposePlayer(): void {
     playerEpoch++;
+    decoder?.close();
+    decoder = undefined;
+    if (useNative) void options.mountCanvas?.(false);
+    sampleFrames = drawnFrames = sampleBytes = 0;
+    sampleAt = performance.now();
     legacy.length = legacyBytes = 0;
     if (loaded) video.removeEventListener('loadeddata', loaded);
     loaded = undefined;
@@ -122,6 +141,48 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     video.srcObject = null;
     video.removeAttribute('src');
     video.load();
+  }
+
+  /** 无法恢复原压缩链时，按服务端限制合并刷新请求。 */
+  function requestKeyframe() {
+    awaitingKeyframe = true;
+    if (performance.now() < nextReset) return;
+    if (sendToSocket(videoSocket, JSON.stringify({ type: 'player_reset' }))) nextReset = performance.now() + 1000;
+  }
+
+  /** 在同一连接内退回兼容播放器，重用仍连续的原始启动帧。 */
+  function useMuxer(reason: string, frames: RawPacket[]) {
+    suspendInput();
+    disposePlayer();
+    useNative = false;
+    options.onStats?.({ protocol, fallback: reason });
+    for (const frame of frames) startup.keep(frame);
+    if (!frames.length) requestKeyframe();
+    void startMuxer();
+  }
+
+  /** WebSocket 播放与 RTC 协商并行，只允许当前播放器激活画面。 */
+  async function startPlayback() {
+    lastSequence = lastGeneration = null;
+    awaitingKeyframe = true;
+    if (!useNative) return startMuxer();
+    const epoch = ++playerEpoch;
+    const canvas = await options.mountCanvas?.(true);
+    if (epoch !== playerEpoch) return;
+    if (!canvas) return useMuxer('canvas', startup.take());
+    decoder = openDecoder(canvas, () => {
+      drawnFrames++;
+      if (!frameReported) {
+        options.onStats?.({ protocol, player: 'webcodecs', width: canvas.width, height: canvas.height });
+        reportFrameOnce(canvas);
+      }
+    }, useMuxer, () => {
+      suspendInput();
+      requestKeyframe();
+    });
+    const frames = startup.take();
+    if (!frames.length && !awaitingKeyframe) requestKeyframe();
+    for (const frame of frames) decoder?.feed(frame);
   }
 
   /** 旧协议逐个发送 NAL，参数集和图像必须保持原顺序。 */
@@ -163,8 +224,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
           for (const data of legacy) feedLegacy(data);
           legacy.length = legacyBytes = 0;
         } else if (!startup.flush(player, video)) {
-          awaitingKeyframe = true;
-          sendToSocket(socket, JSON.stringify({ type: 'player_reset' }));
+          requestKeyframe();
         } else if (video.readyState >= 2) reportFrameOnce();
       };
       player = new JMuxer({
@@ -202,11 +262,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     const wasActive = rtcActive;
     if (wasActive) suspendInput();
     closeRtc();
-    if (wasActive) {
-      lastSequence = lastGeneration = null;
-      awaitingKeyframe = true;
-      void startMuxer();
-    }
+    if (wasActive) void startPlayback();
     options.onStats?.({ protocol, fallback: reason });
     if (notify) sendToSocket(videoSocket, JSON.stringify({ type: 'rtc_fallback', rtc_epoch: rtcEpoch, reason }));
   }
@@ -341,7 +397,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     const now = performance.now(),
       elapsed = now - sampleAt;
     if (elapsed < 800) return;
-    const frames = video.getVideoPlaybackQuality?.().totalVideoFrames;
+    const frames = useNative ? drawnFrames : video.getVideoPlaybackQuality?.().totalVideoFrames;
     options.onStats({
       protocol,
       kbps: Math.round((sampleBytes * 8) / elapsed),
@@ -397,7 +453,9 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         protocol = String(message.video_transport || 'legacy-annexb');
         options.onStats?.({ protocol, session: message.session });
         options.onState('starting');
-        if (protocol === 'raw-v2' || protocol === 'legacy-annexb') void startMuxer();
+        nextReset = 0;
+        useNative = !options.grid && !!options.mountCanvas && protocol === 'raw-v2' && message.video_codec === 'h264' && nativePlayback();
+        if (protocol === 'raw-v2' || protocol === 'legacy-annexb') void startPlayback();
         if (message.rtc === true) void startRtc(Number(message.rtc_epoch || 0));
       } else if (message.type === 'rtc_ready') {
         void startRtc(Number(message.rtc_epoch));
@@ -428,14 +486,18 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       const configChanged = lastGeneration !== null && packet.configGeneration !== lastGeneration;
       if (sequenceGap || configChanged || packet.discontinuity) {
         startup.clear(player ?? undefined);
-        awaitingKeyframe = true;
-        sendToSocket(videoSocket, JSON.stringify({ type: 'player_reset' }));
+        decoder?.reset();
+        if (!packet.keyframe) {
+          if (useNative) suspendInput();
+          requestKeyframe();
+        }
       }
       lastSequence = packet.sequence;
       lastGeneration = packet.configGeneration;
       if (awaitingKeyframe && !packet.keyframe) return;
       if (packet.keyframe) awaitingKeyframe = false;
       if (packet.width && packet.height) options.onStats?.({ width: packet.width, height: packet.height });
+      if (decoder) return decoder.feed(packet);
       startup.feed(player, video, packet);
       if (!player?.mseReady) return;
       if (video.readyState >= 2) reportFrameOnce();
@@ -447,9 +509,10 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         if (lag > 1.5 && !video.seeking) video.currentTime = edge - 0.12;
       }
     } catch (error) {
-      awaitingKeyframe = true;
       startup.clear(player ?? undefined);
-      sendToSocket(videoSocket, JSON.stringify({ type: 'player_reset' }));
+      decoder?.reset();
+      if (useNative) suspendInput();
+      requestKeyframe();
       options.onNotice(error instanceof Error ? error.message : '视频帧无效');
     }
   }

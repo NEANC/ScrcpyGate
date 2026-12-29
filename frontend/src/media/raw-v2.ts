@@ -77,12 +77,17 @@ export class RawStartupQueue {
   }
 
   /** 只有一张完整静止画面时，即使加载缓慢也不能等待下一帧。 */
-  take(): RawPacket[] {
+  current(): RawPacket[] {
     const frames = this.frames;
     const still = frames.length === 1 && frames[0].containsConfig;
-    const valid = still || performance.now() - this.startedAt <= 350;
+    return still || performance.now() - this.startedAt <= 350 ? frames : [];
+  }
+
+  /** 将有效启动链交给下一个播放器。 */
+  take(): RawPacket[] {
+    const frames = this.current();
     this.clear();
-    return valid ? frames : [];
+    return frames;
   }
 
   /** MSE 就绪后直接按源时间送帧。 */
@@ -99,6 +104,7 @@ export class RawStartupQueue {
     return frames.length > 0;
   }
 
+  /** 清除启动链及已退役播放器持有的资源。 */
   clear(player?: JMuxerPlayer): void {
     this.frames = [];
     this.bytes = 0;
