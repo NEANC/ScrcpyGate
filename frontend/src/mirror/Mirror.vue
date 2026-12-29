@@ -93,7 +93,7 @@ const automatic = computed({
   get: () => prefs.value.automatic,
   set: (value: boolean) => {
     prefs.value.automatic = value;
-    if (column.value) desktop.columnWidth = undefined;
+    if (column.value?.full) desktop.columnWidth = undefined;
     rememberView();
   },
 });
@@ -159,15 +159,15 @@ const autoGrid = computed(() => isGrid.value && automatic.value);
 const grid = computed(() => fitGrid(
   bounds.value.width, bounds.value.height, aspects.value, gap.value, chrome.value, inset.value,
 ));
-// A full desktop column has one size for both the divider and the cards.
-// Only an explicit minimum zoom can add a fifth row. Never reserve an empty slot.
+// Use the same four-row stop even when only part of the column is occupied.
 const column = computed(() => {
-  if (!isSplit.value || !previews.value || narrow.value || stacked.value || aspects.value.length < 4) return;
+  if (!isSplit.value || stacked.value) return;
+  const count = aspects.value.length;
   const maxRows = !automatic.value && zoom.value === previewZoom.min ? 5 : 4;
-  const ratio = Math.max(...aspects.value);
-  const height = linkedRowHeight(paneSize.value.height - 2 * gap.value, aspects.value.length, gap.value, maxRows);
+  const ratio = count ? Math.max(...aspects.value) : 16 / 9;
+  const height = linkedRowHeight(paneSize.value.height - 2 * gap.value, Math.max(4, count), gap.value, maxRows);
   const width = Math.max(minTileWidth, Math.ceil((height - chrome.value) * ratio) + inset.value);
-  return { width, height, ratio };
+  return { width, height, ratio, full: count >= 4 };
 });
 const boxes = computed(() => {
   if (!previews.value || autoGrid.value || paging.value) return [];
@@ -209,30 +209,29 @@ const cards = computed(() => visibleTiles.value.map((device, index) => {
   return { device, narrow: width < 200, style: box ? { width: box.width + 'px', height: box.height + 'px' } : undefined };
 }));
 
-// Reserve the editor's usable width, including its outer margins.
-const availableWidth = computed(() => Math.max(
-  minTileWidth + 2 * gap.value, paneSize.value.width - 320 - (narrow.value ? 12 : 28),
-));
+// The handle stays inside the viewport even when ALAS is completely folded.
+const folded = computed(() => isSplit.value && prefs.value.alasCollapsed);
+const splitMax = computed(() => Math.max(0, paneSize.value[axis.value] - (stacked.value ? 14 : 12)));
+// Both ends of the snap zone must be reachable with a 16px arrow-key step.
+const snap = 12;
+const openLimit = computed(() => Math.max(0, splitMax.value - 2 * snap));
 const splitMin = computed(() => {
-  if (stacked.value) return paging.value ? 108 : 156;
-  return Math.min(availableWidth.value, (column.value?.width ?? minTileWidth) + 2 * gap.value);
-});
-// Cap the phone strip at one complete picture, leaving the rest of the height to ALAS.
-const splitMax = computed(() => {
+  if (!stacked.value) return Math.min(openLimit.value, (column.value?.width ?? minTileWidth) + 2 * gap.value);
   const { width, height } = paneSize.value;
-  if (!stacked.value) return availableWidth.value;
-  let limit = height - 156 - 8;
-  if (paging.value) {
-    const ratio = Math.min(...(aspects.value.length ? aspects.value : [16 / 9]));
-    const box = pictureBox(width - 8, ratio, automatic.value ? 0 : zoom.value, chrome.value, inset.value);
-    limit = Math.min(limit, box.height + 8);
-  }
-  return Math.max(splitMin.value, limit);
+  // One full-width landscape picture is the upward stop. Keep space for the editor on short screens.
+  const frame = paging.value ? pictureBox(width - 8, 16 / 9, 0, chrome.value, inset.value).height + 8
+    : Math.ceil((width - 16) * 9 / 16) + 16;
+  return Math.min(openLimit.value, frame, Math.max(108, height - 164));
 });
 const suggestedSplit = computed(() => {
   const { width, height } = paneSize.value;
-  if (stacked.value) return paging.value ? splitMax.value : Math.round((height - 8) / 2);
-  if (column.value) return splitMin.value;
+  if (stacked.value) {
+    if (!paging.value) return Math.round((height - 8) / 2);
+    const ratio = aspects.value.length ? Math.min(...aspects.value) : 16 / 9;
+    const box = pictureBox(width - 8, ratio, automatic.value ? 0 : zoom.value, chrome.value, inset.value);
+    return Math.max(splitMin.value, Math.min(height - 164, box.height + 8));
+  }
+  if (column.value?.full) return splitMin.value;
   if (!previews.value) return Math.round(width * 0.46);
   if (!aspects.value.length) return Math.round(width * 0.32);
   const padding = 2 * gap.value;
@@ -243,14 +242,17 @@ const suggestedSplit = computed(() => {
 });
 const division = computed({
   get: () => {
+    if (folded.value) return splitMax.value;
     const ratio = prefs.value[axis.value];
-    const size = column.value ? desktop.columnWidth ?? splitMin.value
+    const size = column.value?.full ? desktop.columnWidth ?? splitMin.value
       : ratio ? Math.round(ratio * paneSize.value[axis.value]) : suggestedSplit.value;
-    return Math.min(splitMax.value, Math.max(splitMin.value, size));
+    return Math.min(openLimit.value, Math.max(splitMin.value, size));
   },
   set: (value: number) => {
+    prefs.value.alasCollapsed = value >= splitMax.value - snap;
+    if (folded.value) return;
     const total = paneSize.value[axis.value];
-    if (column.value) desktop.columnWidth = value > splitMin.value ? value : undefined;
+    if (column.value?.full) desktop.columnWidth = value > splitMin.value ? value : undefined;
     else if (total > 0) prefs.value[axis.value] = value / total;
     rememberView();
   },
@@ -259,15 +261,17 @@ const division = computed({
 function resizePreview(event: Event) {
   automatic.value = false;
   prefs.value.zoom = Number((event.target as HTMLInputElement).value);
-  if (column.value && zoom.value > previewZoom.min) {
-    const card = pictureBox(splitMax.value - 2 * gap.value, column.value.ratio, zoom.value, chrome.value, inset.value);
-    division.value = card.width + 2 * gap.value;
-  }
+  if (!column.value || folded.value) return;
+  const padding = 2 * gap.value;
+  const card = pictureBox(openLimit.value - padding, column.value.ratio, zoom.value, chrome.value, inset.value);
+  division.value = zoom.value === previewZoom.min ? splitMin.value : Math.max(splitMin.value, card.width + padding);
 }
 
 function toggleHeaders() {
+  const atStop = division.value === splitMin.value;
   prefs.value.hideHeaders = !prefs.value.hideHeaders;
-  if (column.value) desktop.columnWidth = undefined;
+  if (column.value?.full) desktop.columnWidth = undefined;
+  else if (isSplit.value && atStop) division.value = splitMin.value;
 }
 
 const showEditor = computed(() => visibleAlas.value && (isSplit.value || mode.value === 'alas'));
@@ -521,6 +525,7 @@ function openConfig(item: Instance) {
   if (!visibleAlas.value) return;
   current.value = item.config_name;
   sidebarOpen.value = false;
+  if (folded.value) division.value = suggestedSplit.value;
   if (!showEditor.value) layout('alas');
   else rememberView();
 }
@@ -861,7 +866,7 @@ onBeforeUnmount(() => {
             :initial="suggestedSplit"
             pane
           />
-          <section class="edit-area" :class="{ rotated: narrow && phone.alasRotated }" :style="{ '--alas-scale': alasZoom / 100 }">
+          <section v-show="!folded" class="edit-area" :class="{ rotated: narrow && phone.alasRotated }" :style="{ '--alas-scale': alasZoom / 100 }">
             <div class="edit-content">
               <h2 class="mb-3 truncate">{{ current || t('选择 ALAS 实例', 'Select an ALAS instance') }}</h2>
               <AlasPanel v-if="current" :enabled="visibleAlas" :device-id="activeId" :config="current" inline />
@@ -1114,7 +1119,6 @@ onBeforeUnmount(() => {
   flex-direction: column;
   overflow: auto;
 }
-.stacked .edit-area { min-height: 150px; }
 .tiles.flow {
   display: flex;
   flex-wrap: wrap;

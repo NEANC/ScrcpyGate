@@ -13,6 +13,7 @@ interface WorkspaceLayout {
   collapsed: boolean;
   hideHeaders: boolean;
   alasRotated: boolean;
+  alasCollapsed: boolean;
   zoom: number;
   columnWidth?: number;
   width?: number;
@@ -44,6 +45,7 @@ export function layoutMemory(username: string, screen: 'phone' | 'desktop') {
     collapsed: data.collapsed === true,
     hideHeaders: data.hideHeaders === true,
     alasRotated: data.alasRotated === true,
+    alasCollapsed: data.alasCollapsed === true,
     zoom: Number.isFinite(zoom) && zoom >= previewZoom.min && zoom <= previewZoom.max && zoom % previewZoom.step === 0 ? zoom : 40,
     columnWidth: data.columnWidth && data.columnWidth > 0 && Number.isFinite(data.columnWidth) ? data.columnWidth : undefined,
     width: ratio(data.width),

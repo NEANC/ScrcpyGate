@@ -411,7 +411,18 @@ def check_mirror(page, url):
     fit = page.locator("[data-grid=fit]")
     divider.press("Home")
     assert pane.bounding_box()["width"] < page.locator(".panes").bounding_box()["width"] * 0.28
-    page.wait_for_function("document.querySelector('.tile').offsetWidth === 128")
+    page.locator(".bar .direction").select_option("landscape")
+    divider.press("Home")
+    page.wait_for_function("document.querySelector('.tile').offsetWidth > 240")
+    minimum = pane.bounding_box()["width"]
+    drag(divider, dx=-120)
+    assert pane.bounding_box()["width"] == minimum
+    drag(divider, dx=1440)
+    expect(page.locator(".edit-area")).to_be_hidden()
+    drag(divider, dx=-400)
+    expect(page.locator(".edit-area")).to_be_visible()
+    expect(field).to_have_value("pending")
+    divider.press("Home")
     assert pane.locator(".tile header").first.evaluate("""header =>
         header.scrollWidth <= header.clientWidth && header.querySelector('strong').offsetWidth > 0
     """)
@@ -442,8 +453,7 @@ def check_mirror(page, url):
         expect(fit).to_have_attribute("aria-pressed", pressed)
         assert pane.bounding_box()["width"] == fixed
         assert editor.bounding_box() == editor_box
-        page.wait_for_function("auto => (document.querySelector('.tile').offsetWidth > 330) === auto",
-                               arg=pressed == "true")
+        assert page.locator(".tile").first.bounding_box()["width"] == fixed - 24
     expect(zoom).to_have_value("25")
     drag(divider, dx=56)
     # Linked workspaces stay in a single column even when two cards could fit.
@@ -541,6 +551,24 @@ def check_mirror(page, url):
     strip = page.locator(".tiles.carousel")
     expect(strip).to_be_visible()
     assert strip.evaluate("el => el.scrollWidth > el.clientWidth && el.scrollHeight <= el.clientHeight")
+    page.locator(".bar .direction").select_option("landscape")
+    divider.press("Home")
+    phone_min = pane.bounding_box()["height"]
+    assert 265 <= phone_min <= 270
+    drag(divider, dy=-140)
+    assert pane.bounding_box()["height"] == phone_min
+    headers.click()
+    divider.press("Home")
+    assert pane.bounding_box()["height"] == phone_min - 45
+    headers.click()
+    assert pane.bounding_box()["height"] == phone_min
+    drag(divider, dy=115)
+    assert pane.bounding_box()["height"] > phone_min + 100
+    drag(divider, dy=850)
+    expect(page.locator(".edit-area")).to_be_hidden()
+    drag(divider, dy=-210)
+    expect(page.locator(".edit-area")).to_be_visible()
+    divider.press("Home")
     drag(strip, dx=-235)
     page.wait_for_function("document.querySelector('.carousel').scrollLeft > 200")
     expect(page.locator(".tile.playing, .tile.synced, .tile.owned")).to_have_count(0)

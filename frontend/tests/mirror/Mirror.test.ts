@@ -363,6 +363,38 @@ describe('mirror workbench', () => {
     }
   });
 
+  it('keeps the four-row stop with fewer devices and folds only the editor at the far edge', async () => {
+    vi.stubGlobal('innerWidth', 1920);
+    vi.stubGlobal('innerHeight', 868);
+    localStorage.setItem('scrcpygate-workspace:desktop:operator', JSON.stringify({
+      mode: 'split', linked: ['a', 'b'], gridDirection: 'landscape',
+    }));
+    const page = mountWorkbench();
+    try {
+      await flushPromises();
+      const bar = page.get('.divider.pane');
+      const area = page.get<HTMLElement>('.edit-area').element;
+      await bar.trigger('keydown', { key: 'Home' });
+      expect(bar.attributes('aria-valuenow')).toBe('317');
+      await page.get('[data-grid="headers"]').trigger('click');
+      await bar.trigger('keydown', { key: 'ArrowLeft' });
+      expect(bar.attributes('aria-valuenow')).toBe('382');
+      await bar.trigger('keydown', { key: 'End' });
+      expect(area.style.display).toBe('none');
+      expect(bar.attributes('aria-valuenow')).toBe(bar.attributes('aria-valuemax'));
+      await bar.trigger('keydown', { key: 'ArrowLeft' });
+      expect(page.get('.edit-area').element).toBe(area);
+      expect(area.style.display).not.toBe('none');
+      await bar.trigger('keydown', { key: 'ArrowRight' });
+      expect(area.style.display).toBe('none');
+      await bar.trigger('dblclick');
+      expect(area.style.display).not.toBe('none');
+    } finally {
+      page.unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('restores split proportions and permitted cards without starting streams or control', async () => {
     const page = mountWorkbench();
     await flushPromises();
