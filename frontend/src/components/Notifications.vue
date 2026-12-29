@@ -177,9 +177,6 @@ dialog.notify-pop {
 .notify-pop :deep(header) {
   padding: 9px 14px;
 }
-.notify-pop :deep(h2) {
-  font-size: 13px;
-}
 .notify-pop :deep(.body) {
   max-height: min(52dvh, 380px);
   padding: 6px;
@@ -192,18 +189,17 @@ dialog.notify-pop {
   border-radius: 99px;
   background: var(--hover);
   color: var(--muted);
-  font-size: 11px;
 }
 .empty {
   padding: 26px 14px;
-  font-size: 12.5px;
+  font-size: var(--ui-font);
 }
 .bell span {
   position: absolute;
   right: -4px;
   top: -5px;
   background: var(--danger);
-  font-size: 10px;
+  font-size: var(--ui-meta);
   color: white;
   border-radius: 12px;
   padding: 1px 4px;
@@ -214,7 +210,7 @@ dialog.notify-pop {
   width: 100%;
   gap: 3px;
   padding: 9px 8px;
-  font-size: 12px;
+  font-size: var(--ui-font);
   line-height: 1.45;
   color: var(--text);
   border-radius: 10px;
@@ -225,12 +221,12 @@ dialog.notify-pop {
   background: var(--bg);
 }
 small {
-  font-size: 10px;
+  font-size: var(--ui-meta);
   font-weight: 400;
   color: var(--muted);
 }
 .new {
-  font-weight: 600;
+  font-weight: var(--ui-weight);
   background: var(--soft);
   margin-bottom: 2px;
 }

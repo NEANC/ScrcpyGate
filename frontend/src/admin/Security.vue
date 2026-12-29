@@ -84,6 +84,6 @@ function openBan(address: string) {
   }
   .security :deep(.security-list td) { padding: 0; border: none; overflow-wrap: anywhere; white-space: normal; }
   .security :deep(.security-list td:last-child) { grid-column: 1 / -1; text-align: right; }
-  .security :deep(.security-list [data-label]::before) { content: attr(data-label); display: block; color: var(--muted); font-size: 11px; }
+  .security :deep(.security-list [data-label]::before) { content: attr(data-label); display: block; color: var(--muted); font-size: var(--ui-meta); }
 }
 </style>

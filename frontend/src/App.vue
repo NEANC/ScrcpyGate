@@ -209,6 +209,11 @@ onBeforeUnmount(() => {
   --color-line: var(--border);
 }
 :root {
+  --ui-font: 13px;
+  --ui-meta: 12px;
+  --ui-weight: 600;
+  --ui-title: 24px;
+  --ui-section: 16px;
   color-scheme: light;
   --bg: #f7f7fa;
   --panel: #fff;
@@ -386,14 +391,13 @@ h4 {
 h1 {
   font-size: 25px;
 }
-h2 {
-  font-size: 17px;
-}
+h2,
 h3 {
-  font-size: 15px;
+  font-size: var(--ui-section);
 }
-small {
-  font-size: 12px;
+small,
+.ui-meta {
+  font-size: var(--ui-meta);
 }
 svg.lucide {
   width: 18px;
@@ -403,6 +407,16 @@ svg.lucide {
   vertical-align: middle;
 }
 .page,
+dialog,
+.console {
+  --control-weight: var(--ui-weight);
+}
+:where(.page, dialog) :is(strong, b),
+h2,
+h3 {
+  font-weight: var(--ui-weight);
+}
+.page,
 .stack {
   @apply flex flex-col gap-4.5 min-w-0;
 }
@@ -410,10 +424,10 @@ svg.lucide {
   max-width: 1600px;
   margin: 0 auto;
   gap: 18px;
-  font-size: 13px;
+  font-size: var(--ui-font);
 }
 .page h1 {
-  font-size: 24px;
+  font-size: var(--ui-title);
 }
 .page .btn {
   border-radius: 9px;
@@ -443,8 +457,8 @@ svg.lucide {
 }
 .field {
   @apply flex flex-col gap-1.75 min-w-0;
-  font-weight: 550;
-  font-size: 13px;
+  font-weight: var(--control-weight, 550);
+  font-size: var(--ui-font);
 }
 .field input,
 .field select,
@@ -477,8 +491,8 @@ svg.lucide {
   border-radius: 8px;
   min-height: 36px;
   padding: 7px 13px;
-  font-weight: 550;
-  font-size: 13px;
+  font-weight: var(--control-weight, 550);
+  font-size: var(--ui-font);
   line-height: 1.45;
   cursor: pointer;
   background: var(--panel);
@@ -534,9 +548,10 @@ svg.lucide {
   align-items: center;
   gap: 6px;
   flex: none;
+  font-size: var(--ui-font);
   padding: 7px 12px;
   border-radius: 8px;
-  font-weight: 550;
+  font-weight: var(--ui-weight);
   white-space: nowrap;
   color: var(--text);
   text-decoration: none;
@@ -552,6 +567,7 @@ svg.lucide {
   @apply overflow-auto max-w-full min-w-0;
 }
 table {
+  font-size: var(--ui-font);
   width: 100%;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
@@ -565,8 +581,8 @@ td {
 }
 th {
   color: var(--muted);
-  font-size: 12px;
-  font-weight: 550;
+  font-size: var(--ui-meta);
+  font-weight: var(--ui-weight);
   white-space: nowrap;
   background: var(--bg);
 }
@@ -580,9 +596,9 @@ tbody tr:hover {
   @apply inline-flex items-center gap-1.25;
   padding: 3px 8px;
   border-radius: 6px;
-  font-size: 12px;
+  font-size: var(--ui-meta);
   line-height: 1.5;
-  font-weight: 550;
+  font-weight: var(--ui-weight);
   color: var(--primary);
   background: var(--soft);
 }

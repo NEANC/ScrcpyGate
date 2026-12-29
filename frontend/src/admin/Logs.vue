@@ -508,7 +508,7 @@ onBeforeUnmount(() => {
             </select>
           </div>
         </div>
-        <div class="toolbar text-xs text-muted">
+        <div class="toolbar ui-meta text-muted">
           <div class="actions">
             <b>{{ isAudit ? size : visible.length }} {{ t('条记录', 'records') }}</b>
             <template v-if="isAudit">
@@ -539,7 +539,7 @@ onBeforeUnmount(() => {
           <pre
             v-for="r in records"
             :key="r.event_id"
-            class="text-xs p-3 bg-surface rounded-lg"
+            class="ui-meta p-3 bg-surface rounded-lg"
             :class="{ 'whitespace-pre-wrap wrap-anywhere': wrap }"
             >{{ JSON.stringify(r) }}</pre>
         </div>
@@ -626,7 +626,7 @@ onBeforeUnmount(() => {
             {{ detail.time }} · {{ detail.level }} · {{ detail.source }} · {{ detail.device }}
             {{ detail.user }}
           </p>
-          <pre class="m-0 rounded-lg bg-surface p-4 whitespace-pre-wrap wrap-anywhere text-xs">{{ detail.raw }}</pre>
+          <pre class="m-0 rounded-lg bg-surface p-4 whitespace-pre-wrap wrap-anywhere ui-meta">{{ detail.raw }}</pre>
         </div>
         <template #footer>
           <small role="status">{{ copied }}</small>
@@ -660,7 +660,7 @@ onBeforeUnmount(() => {
 </template>
 <style scoped>
 .page { container-type: inline-size; }
-.count { font-size: 11px; font-weight: 600; border-radius: 1em; padding: 2px 7px; background: color-mix(in srgb, currentColor 10%, transparent); }
+.count { font-size: var(--ui-meta); font-weight: var(--ui-weight); border-radius: 1em; padding: 2px 7px; background: color-mix(in srgb, currentColor 10%, transparent); }
 .filterbar { padding-top: 12px; border-top: 1px solid var(--border); gap: 8px; }
 .keyword { position: relative; flex: 1 1 220px; min-width: 0; }
 .keyword svg { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
@@ -698,7 +698,7 @@ onBeforeUnmount(() => {
   .what {
     grid-row: 1;
     grid-column: 1;
-    font-weight: 550;
+    font-weight: var(--ui-weight);
   }
   .level {
     grid-row: 1;
@@ -709,7 +709,7 @@ onBeforeUnmount(() => {
   .who,
   .ip,
   .target {
-    font-size: 12px;
+    font-size: var(--ui-meta);
     color: var(--muted);
   }
   .when {

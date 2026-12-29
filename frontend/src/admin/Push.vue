@@ -560,7 +560,7 @@ onMounted(() => {
 }
 h2, a { display: inline-flex; align-items: center; gap: 7px; }
 h2 svg, a { color: var(--primary); }
-a { font-size: 13px; }
+a { font-size: var(--ui-font); }
 .event-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 10px 0; cursor: pointer; }
 .event-row + .event-row, .delivery, details { border-top: 1px solid var(--border); }
 .delivery, details { padding-top: 10px; }
@@ -568,7 +568,7 @@ a { font-size: 13px; }
 fieldset { margin: 0; min-inline-size: 0; }
 summary {
   cursor: pointer;
-  font-weight: 550;
+  font-weight: var(--ui-weight);
 }
 textarea {
   font-family: monospace;

@@ -582,11 +582,7 @@ onMounted(() => {
   justify-content: space-between;
   gap: 16px;
 }
-.page-head h1,
-.detail-panel h2 {
-  margin: 0;
-  font-size: 22px;
-}
+.detail-panel h2 { font-size: 18px; }
 .page-head p,
 .detail-panel > header p {
   margin: 5px 0 0;
@@ -603,7 +599,7 @@ onMounted(() => {
 }
 .overview { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
 .overview .card { padding:10px 14px; border-radius:10px; }
-.overview strong { display:block; font-size:14px; }
+.overview strong { display:block; font-size: var(--ui-font); }
 .device-layout {
   display: grid;
   grid-template-columns: minmax(270px, 28%) minmax(0, 1fr);
@@ -664,7 +660,7 @@ onMounted(() => {
   padding: 6px 10px;
   background: var(--hover);
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--ui-meta);
 }
 .state-chip.online {
   color: var(--success);
@@ -684,7 +680,7 @@ onMounted(() => {
 .facts span,
 .muted {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--ui-meta);
 }
 .open-link {
   gap: 6px;

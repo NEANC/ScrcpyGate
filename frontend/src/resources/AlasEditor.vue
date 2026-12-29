@@ -211,7 +211,7 @@ onBeforeUnmount(() => {
 }
 .editor-toolbar > span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--ui-meta);
   overflow-wrap: anywhere;
 }
 .editor-toolbar select,

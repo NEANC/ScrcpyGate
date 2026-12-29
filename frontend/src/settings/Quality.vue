@@ -490,11 +490,11 @@ onMounted(() => {
 .preset { display: grid; gap: 6px; background: var(--bg); padding: 10px; border: 1px solid transparent; border-radius: 11px; }
 .preset.active { border-color: var(--blue); background: var(--soft); }
 .preset .actions { gap: 5px; }
-.preset .btn { font-size: 12px; min-height: 30px; padding: 4px 7px; }
+.preset .btn { min-height: 30px; padding: 4px 7px; }
 .catalog .field { display: grid; grid-template-columns: 1fr 55%; align-items: center; border-top: 1px solid var(--border); padding-top: 12px; }
 .catalog .form-grid { grid-template-columns: 1fr; }
 .catalog fieldset { display: flex; flex-direction: row; flex-wrap: wrap; padding-block: 10px; }
-legend { font-weight: 600; }
+legend { font-weight: var(--ui-weight); }
 @media (max-width: 760px) {
   .catalog { grid-template-columns: minmax(0, 1fr); }
   .presets { grid-row: auto; }

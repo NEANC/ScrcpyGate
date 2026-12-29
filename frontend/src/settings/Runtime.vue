@@ -392,20 +392,20 @@ onMounted(() => {
 }
 .site .runtime-row { grid-template-columns: minmax(0, 1fr) minmax(200px, 56%) auto; }
 .runtime-row.changed label { color: var(--primary); }
-.runtime-row small { display: block; font-size: 12px; margin-top: 3px; }
-.runtime-row > span { grid-column: 1 / -1; font-size: 12px; }
-.runtime-row .btn { font-size: 12px; padding-inline: 10px; }
+.runtime-row small { display: block; font-size: var(--ui-meta); margin-top: 3px; }
+.runtime-row > span { grid-column: 1 / -1; font-size: var(--ui-meta); }
+.runtime-row .btn { padding-inline: 10px; }
 
 .runtime .actions, .runtime details { border-top: 1px solid var(--border); padding-top: 12px; justify-content: flex-end; }
 .runtime form { gap: 0; }
-summary { cursor: pointer; font-weight: 600; }
+summary { cursor: pointer; font-weight: var(--ui-weight); }
 .diagnostics {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 8px 16px;
   padding-top: 12px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--ui-meta);
   overflow-wrap: anywhere;
 }
 @container (max-width: 520px) {

@@ -238,8 +238,8 @@ onMounted(() => {
   gap: 10px;
   padding: 12px 0;
   border-top: 1px solid var(--border);
-  font-size: 14px;
-  font-weight: 400;
+  font-size: var(--ui-font);
+  font-weight: var(--ui-weight);
 }
 .retention .actions, .maintenance .actions + .actions { padding-top: 12px; border-top: 1px solid var(--border); }
 .retention .actions { justify-content: flex-end; }

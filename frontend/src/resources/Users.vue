@@ -618,13 +618,13 @@ onMounted(load);
 .user-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%, 310px),1fr)); gap: 12px; align-items: start; }
 .user-card { display: grid; gap: 12px; padding: 14px; }
 .identity { min-width: 0; }
-.identity h2 { font-size: 15px; }
-.avatar { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 50%; background: var(--solid); color: white; font-weight: 600; }
+.identity h2 { font-size: var(--ui-section); }
+.avatar { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 50%; background: var(--solid); color: white; font-weight: var(--ui-weight); }
 .user-card .actions { gap: 5px; }
-.user-card .tag { font-size: 11px; border-radius: 16px; }
-.user-card .btn { min-height: 31px; padding: 5px 8px; font-size: 12px; }
+.user-card .tag { font-size: var(--ui-meta); border-radius: 16px; }
+.user-card .btn { min-height: 31px; padding: 5px 8px; }
 .user-card svg { width: 15px; height: 15px; }
-dl { display: grid; grid-template-columns: auto 1fr; gap: 7px 15px; border-radius: 9px; background: var(--bg); margin: 0; padding: 10px; font-size: 12px; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 7px 15px; border-radius: 9px; background: var(--bg); margin: 0; padding: 10px; font-size: var(--ui-meta); }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 .user-card details { margin-left: auto; }
@@ -636,7 +636,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
   border-radius: 8px;
   background: color-mix(in srgb, var(--warning) 10%, var(--panel));
   color: var(--warning);
-  font-size: 12px;
+  font-size: var(--ui-meta);
 }
 .user-card footer {
   gap: 6px;

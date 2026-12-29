@@ -1037,13 +1037,13 @@ onBeforeUnmount(() => {
 .binding-card small,
 .config-facts span {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--ui-meta);
 }
 .status-strip strong,
 .binding-card strong,
 .config-facts strong {
-  font-size: 14px;
-  font-weight: 650;
+  font-size: var(--ui-font);
+  font-weight: var(--ui-weight);
 }
 .connection {
   position: relative;
@@ -1085,8 +1085,8 @@ onBeforeUnmount(() => {
   padding: 2px 7px;
   border-radius: 99px;
   background: var(--hover);
-  font-size: 11px;
-  font-weight: 650;
+  font-size: var(--ui-meta);
+  font-weight: var(--ui-weight);
 }
 .tabs button[aria-pressed='true'] b,
 .permission-chips span:not(.error),
@@ -1117,9 +1117,6 @@ onBeforeUnmount(() => {
 .master header {
   padding: 13px 16px;
   min-height: 68px;
-}
-.master h2 {
-  font-size: 16px;
 }
 .master p,
 .detail-head p,
@@ -1183,7 +1180,7 @@ onBeforeUnmount(() => {
 }
 .list small {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--ui-meta);
 }
 .avatar {
   display: grid;
@@ -1232,7 +1229,7 @@ onBeforeUnmount(() => {
   border-radius: 14px;
   color: var(--success, #13804a);
   background: color-mix(in srgb, #34c759 11%, var(--panel));
-  font-size: 13px;
+  font-size: var(--ui-font);
 }
 .note svg {
   flex: none;
@@ -1244,7 +1241,7 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 .binding-list h3 {
-  font-size: 13px;
+  font-size: var(--ui-font);
 }
 .binding-card {
   display: grid;
@@ -1266,7 +1263,7 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
 }
 .binding-card .btn {
-  font-size: 12px;
+  font-size: var(--ui-meta);
   padding: 5px 8px;
   min-height: 32px;
 }
@@ -1311,7 +1308,7 @@ onBeforeUnmount(() => {
 }
 .menu-columns h3 {
   margin: 0 0 4px;
-  font-size: 13px;
+  font-size: var(--ui-font);
 }
 .resource-fields label:not(.check) {
   display: grid;

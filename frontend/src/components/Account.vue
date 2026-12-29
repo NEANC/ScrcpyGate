@@ -148,7 +148,7 @@ async function close() {
   grid-template-columns: 44px 1fr;
   gap: 3px 12px;
   justify-items: start;
-  font-size: 15px;
+  font-size: var(--ui-section);
 }
 .avatar {
   display: grid;
@@ -159,7 +159,7 @@ async function close() {
   border-radius: 50%;
   background: var(--solid);
   color: white;
-  font-weight: 600;
+  font-weight: var(--ui-weight);
 }
 .identity,
 .hint {
@@ -169,7 +169,7 @@ async function close() {
   background: var(--hover);
 }
 .muted {
-  font-size: 12.5px;
+  font-size: var(--ui-meta);
 }
 .hint {
   display: flex;

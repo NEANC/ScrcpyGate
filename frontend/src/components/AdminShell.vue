@@ -112,13 +112,13 @@ header {
   gap: 12px;
   padding-inline: 18px;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  font-size: var(--ui-font);
 }
 .crumb, .identity, .navigation a {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-weight: 600;
+  font-weight: var(--ui-weight);
 }
 .crumb a, .crumb svg { color: var(--muted); font-weight: 400; }
 .crumb svg { width: 14px; }
@@ -137,7 +137,7 @@ header {
 header :deep(.btn.icon), .rail-toggle { background: transparent; border: none; color: var(--text); }
 header :deep(.btn.icon:hover), .rail-toggle:hover { background: var(--hover); }
 .rail { border-right: 1px solid var(--border); }
-.navigation { scrollbar-width: thin; }
+.navigation { font-size: var(--ui-font); scrollbar-width: thin; }
 .rail-toggle { margin-inline: 2px; }
 .group, .navigation .back {
   padding-top: 10px;
@@ -145,7 +145,7 @@ header :deep(.btn.icon:hover), .rail-toggle:hover { background: var(--hover); }
 }
 .group h3, .navigation small {
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--ui-meta);
   padding: 3px 12px;
 }
 .navigation a {
@@ -233,7 +233,7 @@ main { min-width: 0; overflow: auto; padding: 24px 28px; }
     gap: 2px;
   }
   .crumb {
-    font-size: 13px;
+    font-size: var(--ui-font);
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;

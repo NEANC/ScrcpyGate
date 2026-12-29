@@ -39,6 +39,7 @@ dialog {
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 16px;
+  font-size: var(--ui-font);
   width: min(500px, calc(100vw - 24px));
   max-width: none;
   max-height: none;
@@ -73,8 +74,8 @@ h2 {
   flex: 1;
   margin: 0;
   overflow-wrap: anywhere;
-  font-size: 17px;
-  font-weight: 600;
+  font-size: var(--ui-section);
+  font-weight: var(--ui-weight);
 }
 .btn.icon {
   width: 32px;

@@ -266,7 +266,7 @@ onMounted(() => {
 <style scoped>
 .preview, .setting { display: flex; align-items: center; gap: 8px; }
 .preview { background: var(--bg); padding: 20px 10px; border-radius: 12px; justify-content: center; flex-wrap: wrap; }
-.item { background: var(--panel); padding: 7px 10px; border-radius: 8px; box-shadow: var(--shadow); font-weight: 550; }
+.item { background: var(--panel); padding: 7px 10px; border-radius: 8px; box-shadow: var(--shadow); font-weight: var(--ui-weight); }
 .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 410px), 1fr)); column-gap: 24px; }
 .options header { grid-column: 1/-1; margin-bottom: 12px; }
 .setting { padding: 12px 0; justify-content: space-between; border-top: 1px solid var(--border); flex-wrap: wrap; }

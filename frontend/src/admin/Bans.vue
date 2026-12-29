@@ -167,7 +167,7 @@ async function events(target: string) {
         [t('今日新增', 'Today'), page.counters.created_today],
         [t('事件', 'Events'), page.counters.events],
       ]" :key="title" class="rounded-xl bg-surface p-3">
-        <dt class="text-xs text-muted">{{ title }}</dt>
+        <dt class="ui-meta text-muted">{{ title }}</dt>
         <dd class="text-xl font-semibold tabular-nums">{{ count }}</dd>
       </div>
     </dl>
