@@ -231,6 +231,13 @@ INSERT OR IGNORE INTO settings(key,value) VALUES('scrcpy_enabled_stream_modes','
 INSERT OR IGNORE INTO settings(key,value) VALUES('scrcpy_stream_mode','raw');
 INSERT OR IGNORE INTO settings(key,value) VALUES('video_bandwidth_preset','');
 INSERT OR IGNORE INTO settings(key,value) VALUES('video_bandwidth_profile','');
+-- A blank pair was the old default. Honor explicit choices, including later opt-outs.
+UPDATE settings
+SET value = CASE key WHEN 'video_bandwidth_preset' THEN 'auto' ELSE 'h264:auto' END
+WHERE key IN ('video_bandwidth_preset','video_bandwidth_profile')
+  AND NOT EXISTS (SELECT 1 FROM settings WHERE key='migration_video_auto_v1')
+  AND NOT EXISTS (SELECT 1 FROM settings WHERE key IN ('video_bandwidth_preset','video_bandwidth_profile') AND value<>'');
+INSERT OR IGNORE INTO settings(key,value) VALUES('migration_video_auto_v1','1');
 INSERT OR IGNORE INTO settings(key,value) VALUES('video_bit_rate','3000000');
 INSERT OR IGNORE INTO settings(key,value) VALUES('video_custom_profiles','{}');
 INSERT OR IGNORE INTO settings(key,value) VALUES('video_default_preset','balanced');

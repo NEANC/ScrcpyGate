@@ -9,6 +9,48 @@ import (
 	"testing"
 )
 
+// TestBandwidthDefaults checks fresh installs, legacy choices and an explicit opt-out after migration.
+func TestBandwidthDefaults(t *testing.T) {
+	db, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const preset, profile = "video_bandwidth_preset", "video_bandwidth_profile"
+	check := func(a, b string) {
+		t.Helper()
+		if db.Setting(preset, "?") != a || db.Setting(profile, "?") != b {
+			t.Fatalf("bandwidth = %q, %q, want %q, %q", db.Setting(preset, "?"), db.Setting(profile, "?"), a, b)
+		}
+	}
+	check("auto", "h264:auto")
+	for _, pair := range [][2]string{{"", ""}, {"5mbps", ""}, {"", "h264:2mbps"}, {"5mbps", "h264:2mbps"}} {
+		if _, err := db.Exec("DELETE FROM settings WHERE key='migration_video_auto_v1'"); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Save(map[string]string{preset: pair[0], profile: pair[1]}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.setup(); err != nil {
+			t.Fatal(err)
+		}
+		if pair == [2]string{} {
+			check("auto", "h264:auto")
+		} else {
+			check(pair[0], pair[1])
+		}
+		if err := db.Save(map[string]string{preset: "", profile: ""}); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := db.setup(); err != nil {
+				t.Fatal(err)
+			}
+			check("", "")
+		}
+	}
+}
+
 // TestStore checks fresh schema, existing settings and durable parallel writes.
 func TestStore(t *testing.T) {
 	dir := t.TempDir()
@@ -144,6 +186,7 @@ func TestUpgradeV3(t *testing.T) {
 	public := db.PublicID("screen")
 	_, err = db.Exec(`
    PRAGMA user_version=3;
+   DELETE FROM settings WHERE key IN ('migration_video_auto_v1','video_bandwidth_preset','video_bandwidth_profile');
    DROP TABLE codec_cache;
    CREATE TABLE login_challenges(id);
    CREATE TABLE viewer_watch_sessions(id);
@@ -175,6 +218,9 @@ func TestUpgradeV3(t *testing.T) {
 		}
 		defer next.Close()
 		check(next)
+		if next.Setting("video_bandwidth_profile", "") != "h264:auto" {
+			t.Fatal("missing auto bandwidth after upgrade")
+		}
 		var retained int
 		err = next.QueryRow(`SELECT count(*) FROM user_devices
     JOIN user_alas_configs USING(username,device_id)

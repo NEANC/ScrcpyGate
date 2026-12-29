@@ -29,9 +29,6 @@ func TestMirrorSockets(t *testing.T) {
 	t.Setenv("SCRCPY_CODEC_PROBE", "false")
 	s, db := fixture(t)
 	admin, key := adminSession(t, s)
-	if _, e := db.Exec("INSERT OR REPLACE INTO settings(key,value) VALUES('video_bandwidth_profile','h264:auto')"); e != nil {
-		t.Fatal(e)
-	}
 	sid, csrf := addViewer(t, s)
 	l, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {

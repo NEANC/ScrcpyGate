@@ -6,6 +6,38 @@ import (
 	"testing"
 )
 
+// TestBandwidthRoundTrip preserves the effective mode, including an explicit empty preset.
+func TestBandwidthRoundTrip(t *testing.T) {
+	s, db := fixture(t)
+	sid, csrf := adminSession(t, s)
+	check := func(tier string) {
+		t.Helper()
+		q, err := s.loadQuality("")
+		if err != nil || q.tier != tier || q.defaults.Auto != (tier == "auto") {
+			t.Fatalf("tier %q auto %v, want %q: %v", q.tier, q.defaults.Auto, tier, err)
+		}
+	}
+	check("auto")
+	if err := db.Save(map[string]string{"video_bandwidth_preset": "", "video_bandwidth_profile": "h264:2mbps"}); err != nil {
+		t.Fatal(err)
+	}
+	check("2mbps")
+	w := call(s, "GET", "/api/admin/settings/export", "", sid, "")
+	var result struct{ Video M }
+	if json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Video["video_bandwidth_preset"] != "2mbps" {
+		t.Fatal("export lost effective preset")
+	}
+	for _, tc := range []struct{ payload, want string }{
+		{`{}`, "2mbps"}, {`{"video_bandwidth_preset":"auto"}`, "auto"}, {`{"video_bandwidth_preset":""}`, ""},
+	} {
+		w = call(s, "POST", "/api/admin/settings/import", `{"settings":{},"video":`+tc.payload+`}`, sid, csrf)
+		if w.Code != 200 {
+			t.Fatal(w.Code, w.Body)
+		}
+		check(tc.want)
+	}
+}
+
 // TestSiteSettings round-trips supported settings and rejects credential injection.
 func TestSiteSettings(t *testing.T) {
 	s, db := fixture(t)
