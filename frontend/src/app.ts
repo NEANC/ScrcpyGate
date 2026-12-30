@@ -5,6 +5,7 @@ import english from './en.json';
 type Locale = 'zh-CN' | 'en-US';
 export interface User {
   username: string;
+  created_at?: string;
   role: string;
   is_admin: boolean;
   must_change_password: boolean;

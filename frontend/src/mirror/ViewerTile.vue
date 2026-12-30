@@ -27,6 +27,7 @@ import { createViewer, type Viewer, type ViewerState } from '../media';
 import { request } from '../api';
 import { errorText, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
+import SendText from './SendText.vue';
 import { alasStatus as formatAlas, canControlDevice, deviceStatus, displayAngle, type MirrorDevice, type Orientation } from './model';
 
 const props = defineProps<{
@@ -37,7 +38,8 @@ const props = defineProps<{
   fps: number;
   orientation: Orientation;
   controlMode: boolean;
-  synced?: boolean;
+  syncNames?: string[];
+  rtcWebCodecs?: boolean;
   watchAuto: boolean;
   fullscreenAuto: boolean;
   actions: string[];
@@ -59,6 +61,7 @@ const emit = defineEmits<{
 }>();
 const screens: Record<string, Screen | null> = {};
 const rtcMounted = ref(false);
+const directMounted = ref(false);
 const canvasMounted = ref(false);
 const tile = ref<HTMLElement>(),
   stage = ref<HTMLElement>(),
@@ -73,16 +76,23 @@ const fullscreen = ref(false),
   viewportRatio = ref(1),
   manualAngle = ref<number>(),
   menu = ref(''),
-  textOpen = ref(false),
-  textValue = ref('');
+  textOpen = ref(false);
 const stats = ref<Record<string, unknown>>({});
+const inspecting = defineModel<boolean>('inspecting', { default: false });
+const canInspect = computed(() => !props.grid && props.features.status !== false && props.features.status_quality !== false);
+watch(canInspect, value => { if (!value) inspecting.value = false; });
+watch(inspecting, value => { if (!value) delete stats.value.cadence; });
 const compact = computed(() => props.grid && !fullscreen.value);
 watch(() => props.hideHeader, () => { menu.value = ''; });
 const activeScreen = computed(() => {
-  if (rtcMounted.value && stats.value.protocol === 'webrtc') return 'rtc';
+  if (rtcMounted.value && stats.value.protocol === 'webrtc')
+    return directMounted.value && stats.value.player === 'webcodecs' ? 'rtcCanvas' : 'rtc';
   return canvasMounted.value && stats.value.player === 'webcodecs' ? 'canvas' : 'ws';
 });
-const screenKinds = computed(() => [...(rtcMounted.value ? ['rtc'] : []), 'ws', ...(canvasMounted.value ? ['canvas'] : [])]);
+const screenKinds = computed(() => [
+  ...(rtcMounted.value ? ['rtc'] : []), 'ws', ...(canvasMounted.value ? ['canvas'] : []),
+  ...(directMounted.value ? ['rtcCanvas'] : []),
+]);
 const playing = computed(() => state.value === 'playing');
 const live = computed(() => playing.value || state.value === 'starting' || state.value === 'retrying');
 const allowed = computed(() => canControlDevice(props.device) && (!props.grid || props.controlMode));
@@ -148,13 +158,48 @@ const secondary = computed(() => expandActions(props.moreActions));
 const visible = computed(() => props.actions.filter((id) =>
   (id !== 'acquire' || allowed.value || owned.value) && (id !== 'more' || secondary.value.length)));
 const gridExtras = computed(() => visible.value.filter((id) =>
-  id === 'fullscreen' || id === 'rotate' || (props.narrow && id === 'acquire')));
+  id === 'fullscreen' || id === 'rotate' || id === 'text_input' || id === 'alt_keyboard' || (props.narrow && id === 'acquire')));
 const gridMenu = computed(() => [...gridExtras.value, ...(visible.value.includes('more') ? secondary.value : [])]);
+/** 只展示已知原因，避免在状态栏暴露服务端内部错误。 */
+function fallbackLabel(code: unknown) {
+  switch (code) {
+    case 'disabled': return t('服务端已禁用', 'Disabled by server');
+    case 'upstream_prepare': return t('上行准备失败', 'Upstream setup failed');
+    case 'upstream_video': return t('上行视频失败', 'Upstream video failed');
+    case 'upstream_ice': return t('上行 ICE 失败', 'Upstream ICE failed');
+    case 'upstream_ice_timeout': return t('上行 ICE 超时', 'Upstream ICE timed out');
+    case 'unsupported': return t('浏览器不支持', 'Unsupported browser');
+    case 'unavailable': return t('服务不可用', 'Unavailable');
+    case 'startup_timeout':
+    case 'first_frame_timeout': return t('首帧超时', 'First frame timed out');
+    case 'recovery_timeout': return t('恢复超时', 'Recovery timed out');
+    case 'disconnected': return t('连接中断', 'Disconnected');
+    case 'offer_failed':
+    case 'answer_failed': return t('协商失败', 'Negotiation failed');
+    case 'autoplay': return t('自动播放受限', 'Autoplay blocked');
+    case 'track_failed': return t('视频轨道失败', 'Video track failed');
+    case 'transform': return t('编码帧读取失败', 'Encoded frames unavailable');
+    case 'failed': return t('连接失败', 'Connection failed');
+    case 'canvas':
+    case 'draw': return t('画面绘制失败', 'Drawing failed');
+    case 'decoder':
+    case 'decode': return t('解码失败', 'Decoding failed');
+    case 'configure':
+    case 'configuration': return t('解码配置失败', 'Decoder configuration failed');
+    case 'startup_queue': return t('启动帧已过期', 'Startup frames expired');
+    case 'epoch_changed': return t('视频源切换', 'Source changed');
+    default: return t('已回退', 'Fallback');
+  }
+}
+
 const diagnostics = computed(() => {
   const s = stats.value;
   return [
     s.protocol,
     s.player,
+    s.rtcFallback ? 'WebRTC → WS · ' + fallbackLabel(s.rtcFallback) : '',
+    s.rtcDecoderFallback ? 'WebCodecs → video · ' + fallbackLabel(s.rtcDecoderFallback) : '',
+    s.fallback ? 'WebCodecs → MSE · ' + fallbackLabel(s.fallback) : '',
     s.width && s.height ? s.width + '×' + s.height : '',
     s.kbps != null ? s.kbps + ' kbps' : '',
     s.fps != null ? s.fps + ' fps' : '',
@@ -162,6 +207,28 @@ const diagnostics = computed(() => {
   ]
     .filter(Boolean)
     .join(' · ');
+});
+
+/** 未上报的阶段留空，避免把浏览器解码帧率误报成网关帧率。 */
+const readings = computed(() => {
+  const s = stats.value;
+  const gateway = s.cadence as Record<string, number> | undefined;
+  return [
+    [t('网关帧率', 'Gateway'), gateway?.gatewayFrames, 'fps'],
+    [t('接收帧率', 'Received'), s.rxFps, 'fps'],
+    [t('解码帧率', 'Decoded'), s.decodeFps, 'fps'],
+    [s.player === 'webcodecs' ? t('绘制帧率', 'Drawn') : t('呈现帧率', 'Presented'), s.presentFps, 'fps'],
+    [t('网关最大帧间隔', 'Largest gateway gap'), gateway?.gatewayGapMs, 'ms'],
+    [t('对应源帧时间差', 'Matching source PTS gap'), gateway?.sourcePtsGapMs, 'ms'],
+    [t('往返时间', 'Round trip'), s.rttMs, 'ms'],
+    [t('平均解码耗时', 'Mean decode time'), s.decodeMs, 'ms'],
+    ...(s.protocol === 'webrtc' ? [
+      [t('网络抖动', 'Network jitter'), typeof s.jitterMs === 'number' ? Math.round(s.jitterMs * 10) / 10 : undefined, 'ms'],
+      [t('抖动缓冲耗时', 'Jitter buffer delay'), s.bufferMs, 'ms'],
+      [t('丢包率', 'Packet loss'), s.lossPct, '%'],
+      [t('重传请求', 'Retransmission requests'), s.nack, 'NACK'],
+    ] : []),
+  ].map(([label, value, unit]) => ({ label: String(label), reading: Number.isFinite(value) ? value + ' ' + unit : '—' }));
 });
 
 // A lease granted on another device must never enable this tile.
@@ -174,7 +241,7 @@ function disabled(id: string) {
 
 // Apply transport changes without carrying RTT or throughput over from the retired transport.
 function updateStats(value: Record<string, unknown>) {
-  if (value.protocol && value.protocol !== stats.value.protocol) stats.value = {};
+  if ('session' in value || (value.protocol && value.protocol !== stats.value.protocol)) stats.value = {};
   if (Object.keys(value).some((k) => stats.value[k] !== value[k])) {
     Object.assign(stats.value, value);
     if (!props.grid) emit('stats', diagnostics.value);
@@ -186,13 +253,14 @@ let firstPlayback = true;
 function updateState(next: ViewerState, message = '') {
   state.value = next;
   detail.value = message;
-  if (!live.value) {
-    firstPlayback = true;
+  if (!live.value) firstPlayback = true;
+  if (!live.value || next === 'retrying') {
+    if (!props.grid) inspecting.value = false;
     stats.value = {};
     if (!props.grid) emit('stats', '');
   }
   emit('state', next);
-  if (!playing.value) closeText();
+  if (!playing.value) textOpen.value = false;
   if (playing.value && firstPlayback) {
     firstPlayback = false;
     if (!props.grid && props.watchAuto && allowed.value) void viewer.value?.acquire(false, true);
@@ -342,16 +410,16 @@ async function run(id: string) {
   }
 }
 
-// Never retain text after dismissing, sending or losing a control lease.
-function closeText(send = false) {
-  if (send && owned.value) viewer.value?.text(textValue.value);
-  textValue.value = '';
+/** 从当前设备发送一次，由同一条输入路径分发给选中的同步目标。 */
+function sendText(text: string) {
+  if (owned.value && playing.value) viewer.value?.text(text);
   textOpen.value = false;
 }
 
 // Keep the decoder mounted after its first frame. A static Android screen may never send another.
 async function mountRtc(mount: boolean) {
   rtcMounted.value = mount;
+  directMounted.value = mount && !!props.rtcWebCodecs;
   if (!mount) return;
   await nextTick();
   return screens.rtc as HTMLVideoElement;
@@ -372,18 +440,20 @@ onMounted(() => {
   viewer.value = createViewer(screens.ws as HTMLVideoElement, {
     mountCanvas,
     mountRtc,
+    rtcCanvas: () => screens.rtcCanvas as HTMLCanvasElement | undefined,
     deviceId: props.device.id,
     grid: props.grid,
     fps: props.grid ? props.fps : undefined,
     onState: updateState,
     onStats: updateStats,
+    inspecting: () => canInspect.value && inspecting.value,
     onNotice: (message) => toast(message, 'error'),
     onControl: (ok, name) => {
       owned.value = ok;
       owner.value = name || '';
       if (!ok) {
         menu.value = '';
-        closeText();
+        textOpen.value = false;
       }
       emit('control', ok);
     },
@@ -401,7 +471,7 @@ onBeforeUnmount(() => {
   <article
     ref="tile"
     class="tile"
-    :class="{ compact, playing, owned, synced, bare: compact && hideHeader }"
+    :class="{ compact, playing, owned, synced: !!syncNames, bare: compact && hideHeader }"
     :style="{ '--ratio': ratio }"
     @fullscreenchange="syncFullscreen"
     @keydown.esc="menu = ''"
@@ -433,10 +503,10 @@ onBeforeUnmount(() => {
       <div class="screen">
         <component
           v-for="kind in screenKinds"
-          :is="kind === 'canvas' ? 'canvas' : 'video'"
+          :is="kind === 'ws' || kind === 'rtc' ? 'video' : 'canvas'"
           :key="kind"
           :ref="(node: unknown) => { screens[kind] = node as Screen | null }"
-          v-bind="kind === 'canvas' ? {} : { autoplay: true, muted: true, playsinline: true }"
+          v-bind="kind === 'ws' || kind === 'rtc' ? { autoplay: true, muted: true, playsinline: true } : {}"
           :tabindex="kind === activeScreen ? 0 : -1"
           :aria-hidden="kind !== activeScreen"
           :aria-label="kind === activeScreen ? t('设备画面', 'Device screen') + ' ' + device.name : undefined"
@@ -454,7 +524,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <span v-if="owned && compact" class="control-dot">
-          {{ synced ? t('同步中', 'Synced') : t('控制中', 'In control') }}
+          {{ syncNames ? t('同步中', 'Synced') : t('控制中', 'In control') }}
         </span>
       </div>
     </div>
@@ -463,7 +533,9 @@ onBeforeUnmount(() => {
         <strong v-if="features.status_control !== false">
           {{ owned ? t('控制中', 'In control') : owner || device.controller || t('仅观看', 'View only') }}
         </strong>
-        <span v-if="features.status_quality !== false">{{ diagnostics }}</span>
+        <button v-if="canInspect" data-action="diagnostics" aria-haspopup="dialog"
+          :title="t('投屏诊断', 'Stream diagnostics')" @click="inspecting = true">{{ diagnostics }}</button>
+        <span v-else-if="features.status_quality !== false">{{ diagnostics }}</span>
       </div>
       <div v-if="!compact && !dockHidden" class="dock">
         <template v-for="id in visible" :key="id">
@@ -507,15 +579,18 @@ onBeforeUnmount(() => {
         <button :aria-label="t('关闭', 'Close')" @click="menu = ''"><X /></button>
       </div>
     </footer>
-    <Dialog v-if="textOpen" :title="t('发送文本到设备', 'Send text to device')" @close="closeText()">
-      <form class="stack" @submit.prevent="closeText(true)">
-        <label class="field">
-          {{ t('文本内容', 'Text') }}
-          <textarea v-model="textValue" autofocus rows="4" />
-        </label>
-        <button class="btn primary" :disabled="!owned || !textValue">{{ t('发送', 'Send') }}</button>
-      </form>
+    <Dialog v-if="canInspect && inspecting" :title="t('投屏诊断', 'Stream diagnostics')" @close="inspecting = false">
+      <div class="stack">
+        <p>{{ diagnostics }}</p>
+        <dl class="readings">
+          <div v-for="item in readings" :key="item.label">
+            <dt>{{ item.label }}</dt><dd>{{ item.reading }}</dd>
+          </div>
+        </dl>
+        <small class="muted">{{ t('静止画面可能没有新帧。横线表示本次没有可用数据。', 'A still screen may produce no frames. A dash means no sample is available.') }}</small>
+      </div>
     </Dialog>
+    <SendText v-if="textOpen" :recipients="syncNames ?? [device.name]" @close="textOpen = false" @send="sendText" />
   </article>
 </template>
 <style scoped>
@@ -715,6 +790,10 @@ footer {
 :fullscreen footer > * {
   pointer-events: auto;
 }
+.readings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.readings div { padding: 10px 12px; background: var(--hover); border-radius: 10px; }
+.readings dt { font-size: var(--ui-meta); color: var(--muted); }
+.readings dd { margin: 4px 0 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 .readout {
   position: absolute;
   bottom: calc(100% + 6px);

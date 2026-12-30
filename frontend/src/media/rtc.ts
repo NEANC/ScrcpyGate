@@ -1,3 +1,5 @@
+import { openRtcDecoder } from './rtcDecoder';
+
 interface Sample {
   id: string;
   ssrc: number;
@@ -5,6 +7,12 @@ interface Sample {
   bytesReceived: number;
   framesReceived: number;
   framesDecoded: number;
+  framesRendered?: number;
+  totalDecodeTime?: number;
+  jitterBufferDelay?: number;
+  jitterBufferEmittedCount?: number;
+  jitter?: number;
+  nackCount?: number;
   packetsReceived: number;
   packetsLost: number;
   mid?: string;
@@ -13,12 +21,15 @@ interface Feedback {
   received: number;
   lost: number;
   rttMs?: number;
+  jitterMs?: number;
+  nack?: number;
 }
 interface Hooks {
   send: (message: Record<string, unknown>) => void;
   fallback: (reason: string) => void;
   suspend: () => void;
-  show: () => void;
+  canvas?: HTMLCanvasElement;
+  show: (canvas?: HTMLCanvasElement) => void;
   stats: (metrics: Record<string, unknown>) => void;
 }
 
@@ -34,6 +45,22 @@ export function inboundVideo(report: RTCStatsReport, mid: string | null) {
       candidates.push(item);
   });
   return candidates.find((s) => s.mid === mid) ?? (candidates.length === 1 ? candidates[0] : undefined);
+}
+
+/** 不跨流或计数器重置推算速率，浏览器缺失的指标留空。 */
+function delta(now?: number, before?: number) {
+  if (now !== undefined && before !== undefined && now >= before) return now - before;
+}
+
+/** WebRTC 的累计时间以秒为单位，按本次采样的实际帧数取平均。 */
+function averageMs(seconds?: number, count?: number) {
+  if (seconds !== undefined && count && count > 0) return Math.round(seconds * 10000 / count) / 10;
+}
+
+/** 浏览器播放质量计数包含被丢弃的帧。 */
+export function presented(video: HTMLVideoElement) {
+  const quality = video.getVideoPlaybackQuality?.();
+  if (quality) return quality.totalVideoFrames - quality.droppedVideoFrames;
 }
 
 // Count evidence across distinct polls. A static Android screen may have no packets for minutes.
@@ -79,11 +106,25 @@ export function decodeHealth() {
         lastBurst = now;
       }
     }
+    const received = next.packetsReceived - last.packetsReceived;
+    const lost = Math.max(0, next.packetsLost - last.packetsLost);
+    const decodeFps = Number.isFinite(decoded) ? Math.round((decoded * 1000) / ms) : undefined;
+    const rx = delta(next.framesReceived, last.framesReceived);
+    const shown = delta(next.framesRendered, last.framesRendered);
     return {
       kbps: Math.round((bytes * 8) / ms),
-      fps: Number.isFinite(decoded) ? Math.round((decoded * 1000) / ms) : undefined,
-      received: next.packetsReceived - last.packetsReceived,
-      lost: Math.max(0, next.packetsLost - last.packetsLost),
+      fps: decodeFps,
+      rxFps: rx === undefined ? undefined : Math.round(rx * 1000 / ms),
+      decodeFps,
+      presentFps: shown === undefined ? undefined : Math.round(shown * 1000 / ms),
+      decodeMs: averageMs(delta(next.totalDecodeTime, last.totalDecodeTime), decoded),
+      bufferMs: averageMs(delta(next.jitterBufferDelay, last.jitterBufferDelay),
+        delta(next.jitterBufferEmittedCount, last.jitterBufferEmittedCount)),
+      received, lost,
+      jitterMs: next.jitter !== undefined && next.jitter >= 0 && Number.isFinite(next.jitter)
+        ? next.jitter * 1000 : undefined,
+      nack: delta(next.nackCount, last.nackCount),
+      lossPct: received + lost ? Math.round(10000 * lost / (received + lost)) / 100 : undefined,
       stalled:
         (stalls >= 3 && now - started >= 3000 && lastBurst === now) ||
         (sparse >= 4 && now - firstFrame >= 14000 && frame),
@@ -101,8 +142,13 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
     return;
   }
   let pc: RTCPeerConnection;
+  // Chromium versions predating RTCRtpScriptTransform require opt-in at construction.
+  const legacy = hooks.canvas && typeof RTCRtpScriptTransform !== 'function' &&
+    'createEncodedStreams' in (RTCRtpReceiver.prototype ?? {}) ? new AbortController() : undefined;
   try {
-    pc = new RTCPeerConnection({ iceServers: [] });
+    const config: RTCConfiguration & { encodedInsertableStreams?: boolean } = { iceServers: [] };
+    if (legacy) config.encodedInsertableStreams = true;
+    pc = new RTCPeerConnection(config);
   } catch {
     hooks.fallback('unavailable');
     return;
@@ -120,6 +166,9 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
   let feedback: Feedback | undefined;
   let observe = decodeHealth();
   let receiver: RTCRtpTransceiver;
+  let direct: ReturnType<typeof openRtcDecoder> | undefined;
+  let directReady = false, directTimeout = 0;
+  let decoderFallback: string | undefined;
   let interval = 0,
     disconnect = 0,
     recovery = 0,
@@ -151,6 +200,8 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
     clearInterval(interval);
     document.removeEventListener('visibilitychange', reset);
     stopProbe();
+    stopDirect();
+    legacy?.abort();
     probe.srcObject = null;
     pc.onconnectionstatechange = pc.ontrack = null;
     pc.close();
@@ -177,7 +228,7 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
     clearTimeout(recovery);
     recovery = 0;
     stopProbe();
-    hooks.show();
+    hooks.show(direct?.canvas);
   }
 
   // Request a current image after a transport recovery or confirmed decoder stall.
@@ -185,7 +236,10 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
     reset();
     stopProbe();
     const epoch = probeEpoch;
-    frame = probe.requestVideoFrameCallback?.(() => {
+    if (direct) {
+      directReady = false;
+      direct.refresh();
+    } else frame = probe.requestVideoFrameCallback?.(() => {
       if (epoch === probeEpoch) resumeFrame();
     }) ?? 0;
     hooks.send({ type: 'rtc_refresh' });
@@ -214,8 +268,9 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
       const report = await pc.getStats();
       if (closed || stamp !== generation) return;
       const row = inboundVideo(report, receiver.mid);
+      feedback = undefined;
       if (!row) return;
-      const data = observe(row);
+      const data = observe({ ...row, framesRendered: row.framesRendered ?? presented(probe), ...direct?.stats() });
       if (!data) return;
       let rttMs: number | undefined;
       let selected: string | undefined;
@@ -232,11 +287,13 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
         }
       });
       if (data.received + data.lost > 0) {
-        feedback = { received: data.received, lost: data.lost, rttMs };
+        const { received, lost, jitterMs, nack } = data;
+        feedback = { received, lost, rttMs, jitterMs: jitterMs === undefined ? undefined : Math.round(jitterMs), nack };
         lastFeedback = performance.now();
       }
-      hooks.stats({ ...data, rttMs, protocol: 'webrtc' });
-      if (recovery && !frame && data.fps) resumeFrame();
+      hooks.stats({ ...data, rttMs, protocol: 'webrtc',
+        width: direct?.canvas.width ?? probe.videoWidth, height: direct?.canvas.height ?? probe.videoHeight });
+      if (recovery && !direct && !frame && data.fps) resumeFrame();
       if (data.stalled && !recovery) {
         suspend();
         refresh();
@@ -251,15 +308,33 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
     }
   }
 
+  /** 销毁旧解码链，保留原生轨道以便接管。 */
+  function stopDirect() {
+    clearTimeout(directTimeout);
+    direct?.close();
+    direct = undefined;
+  }
+
+  /** 直解不可用时先尝试同一条 WebRTC 轨道，再由接收器超时机制回退 WS。 */
+  function useVideo(reason: string) {
+    if (closed) return;
+    decoderFallback = reason;
+    stopDirect();
+    if (playing) {
+      suspend();
+      refresh();
+    }
+  }
+
   // A receiver without a frame callback still has to prove it has a current image.
   function present() {
-    if (closed || playing || pc.connectionState !== 'connected' || probe.readyState < 2 ||
-        !probe.videoWidth || !probe.videoHeight || !probe.srcObject)
-      return;
+    if (closed || playing || pc.connectionState !== 'connected' || !probe.srcObject) return;
+    if (direct ? !directReady : probe.readyState < 2 || !probe.videoWidth || !probe.videoHeight) return;
     playing = true;
+    clearTimeout(directTimeout);
     clearTimeout(startup);
     stopProbe();
-    hooks.show();
+    hooks.show(direct?.canvas);
     if (closed) return;
     hooks.send({ type: 'rtc_playing' });
     document.addEventListener('visibilitychange', reset);
@@ -268,6 +343,20 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
   }
   pc.ontrack = (event) => {
     if (closed || playing || event.track.kind !== 'video' || probe.srcObject) return;
+    if (hooks.canvas) {
+      try {
+        if (legacy || (typeof RTCRtpScriptTransform === 'function' && 'transform' in event.receiver)) {
+          direct = openRtcDecoder(event.receiver, hooks.canvas, () => {
+            directReady = true;
+            if (!playing) present();
+            else if (recovery) resumeFrame();
+          }, useVideo, () => { if (playing) suspend(); }, legacy?.signal);
+          directTimeout = window.setTimeout(() => useVideo('first_frame_timeout'), 3500);
+        } else decoderFallback = 'unsupported';
+      } catch {
+        useVideo('transform');
+      }
+    }
     try {
       probe.onloadeddata = probe.onplaying = () => {
         clearTimeout(loaded);
@@ -359,6 +448,10 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
   void offer();
   return {
     close,
+    /** 即使原生轨道也未出图，仍可读取本轮直解失败原因。 */
+    get decoderFallback() {
+      return decoderFallback;
+    },
     // Ignore delayed signaling from the pre-restart offer.
     async answer(sdp: string, restart: boolean) {
       if (closed || restart !== restarting) return;

@@ -17,7 +17,7 @@ function setup(supported = true) {
   vi.useFakeTimers();
   const canvas = document.createElement('canvas');
   const drawImage = vi.fn(), onDraw = vi.fn(), fallback = vi.fn(), reset = vi.fn();
-  Object.defineProperty(canvas, 'getContext', { value: () => ({ drawImage }) });
+  Object.defineProperty(canvas, 'getContext', { value: vi.fn(() => ({ drawImage })) });
   const configurations: VideoDecoderConfig[] = [];
   const chunks: EncodedVideoChunkInit[] = [];
   const callbacks: VideoDecoderInit[] = [];
@@ -80,8 +80,10 @@ it('decodes a continuous Annex B chain and closes even late frames', async () =>
   await vi.advanceTimersByTimeAsync(1);
   expect(configurations[0]).toMatchObject({ codec: 'avc1.42c01e', optimizeForLatency: true, hardwareAcceleration: 'no-preference' });
   expect(chunks.map((c) => [c.type, c.timestamp])).toEqual([['key', 0], ['delta', 33000]]);
-  const frame = { displayWidth: 320, displayHeight: 180, close: vi.fn() } as unknown as VideoFrame;
+  const frame = { displayWidth: 320, displayHeight: 180, timestamp: 0, close: vi.fn() } as unknown as VideoFrame;
   callbacks[0].output(frame);
+  expect(player.sample(1000)).toEqual({ decodeFps: 1, presentFps: 1, decodeMs: 1 });
+  expect(player.sample(1000).decodeMs).toBeUndefined();
   expect([canvas.width, canvas.height]).toEqual([320, 180]);
   expect(frame.close).toHaveBeenCalledOnce();
   player.feed({ ...packet(3), configGeneration: 2 });
@@ -105,6 +107,32 @@ it.each([false, true])('tries software only once when support is %s and no frame
   expect(fallback).toHaveBeenCalledOnce();
   expect(fallback.mock.calls[0][1]).toEqual([packet(1)]);
   player.close();
+});
+
+it('draws the first output immediately and closes superseded and cancelled frames exactly once', async () => {
+  const { player, canvas, callbacks, drawImage } = setup();
+  player.feed(packet(1));
+  await vi.advanceTimersByTimeAsync(1);
+  const frames = [0, 1, 2, 3].map(timestamp => ({
+    timestamp, displayWidth: 320, displayHeight: 180, close: vi.fn(),
+  } as unknown as VideoFrame));
+  const { output } = callbacks[0];
+  output(frames[0]);
+  expect(drawImage).toHaveBeenCalledOnce();
+  output(frames[1]);
+  output(frames[2]);
+  expect(drawImage).toHaveBeenCalledOnce();
+  expect(frames[1].close).toHaveBeenCalledOnce();
+  await vi.advanceTimersToNextFrame();
+  expect(drawImage).toHaveBeenLastCalledWith(frames[2], 0, 0);
+  expect(player.sample(1000)).toMatchObject({ decodeFps: 3, presentFps: 2 });
+  output(frames[3]);
+  player.close();
+  await vi.advanceTimersByTimeAsync(80);
+  for (const frame of frames) expect(frame.close).toHaveBeenCalledOnce();
+  expect(drawImage).toHaveBeenCalledTimes(2);
+  expect(canvas.getContext).toHaveBeenCalledWith('2d', { alpha: false, desynchronized: true });
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it('ignores an outstanding support probe after RTC takes over', async () => {

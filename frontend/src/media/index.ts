@@ -5,7 +5,7 @@ import { ApiError, request, wsUrl } from '../api';
 import { attachPointer, remapInput, type Screen } from './pointer';
 import { attachKeyboard } from './keyboard';
 import { joinWatch } from './watch';
-import { openReceiver } from './rtc';
+import { openReceiver, presented } from './rtc';
 
 export type ViewerState = 'starting' | 'playing' | 'retrying' | 'idle' | 'error';
 export interface ViewerOptions {
@@ -14,10 +14,12 @@ export interface ViewerOptions {
   fps?: number;
   mountCanvas?: (mount: boolean) => Promise<HTMLCanvasElement | undefined>;
   mountRtc?: (mount: boolean) => Promise<HTMLVideoElement | undefined>;
+  rtcCanvas?: () => HTMLCanvasElement | undefined;
   onState: (state: ViewerState, detail?: string) => void;
   onControl: (owned: boolean, owner?: string) => void;
   onNotice: (message: string) => void;
   onStats?: (data: Record<string, unknown>) => void;
+  inspecting?: () => boolean;
   onFrame?: () => void;
 }
 export interface Viewer {
@@ -73,7 +75,8 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   let player: JMuxerPlayer | null = null;
   let decoder: ReturnType<typeof openDecoder> | undefined;
   let useNative = false;
-  let drawnFrames = 0;
+  let receivedFrames = 0;
+  let cadenceToken = 0;
   let nextReset = 0, resetTimer = 0;
   let owned = false;
   let destroyed = false;
@@ -130,7 +133,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     decoder?.close();
     decoder = undefined;
     if (useNative) void options.mountCanvas?.(false);
-    sampleFrames = drawnFrames = sampleBytes = 0;
+    sampleFrames = receivedFrames = sampleBytes = cadenceToken = 0;
     sampleAt = performance.now();
     legacy.length = legacyBytes = 0;
     if (loaded) video.removeEventListener('loadeddata', loaded);
@@ -177,7 +180,6 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     if (epoch !== playerEpoch) return;
     if (!canvas) return useMuxer('canvas', startup.take());
     decoder = openDecoder(canvas, () => {
-      drawnFrames++;
       if (!frameReported) {
         options.onStats?.({ protocol, player: 'webcodecs', width: canvas.width, height: canvas.height });
         reportFrameOnce(canvas);
@@ -263,10 +265,11 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   // Stop the retired receiver before switching to a new epoch or returning to MSE.
   function fallbackRtc(reason: string, notify = true) {
     const wasActive = rtcActive;
+    const rtcDecoderFallback = receiver?.decoderFallback;
     if (wasActive) suspendInput();
     closeRtc();
     if (wasActive) void startPlayback();
-    options.onStats?.({ protocol, fallback: reason });
+    options.onStats?.({ protocol, rtcFallback: reason, rtcDecoderFallback });
     if (notify) sendToSocket(videoSocket, JSON.stringify({ type: 'rtc_fallback', rtc_epoch: rtcEpoch, reason }));
   }
 
@@ -280,18 +283,21 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     const screen = await options.mountRtc?.(true);
     if (!screen || socket !== videoSocket || epoch !== rtcEpoch) return;
     receiver = openReceiver(screen, {
+      canvas: nativePlayback() ? options.rtcCanvas?.() : undefined,
       send: (message) => sendToSocket(socket, JSON.stringify({ ...message, rtc_epoch: epoch })),
       stats: (data) => options.onStats?.(data),
       suspend: suspendInput,
-      show: () => {
+      show: (canvas) => {
         if (!receiver || socket !== videoSocket || epoch !== rtcEpoch) return;
+        const target = canvas ?? screen;
         if (!rtcActive) {
-          setSurface(screen);
+          setSurface(target);
           disposePlayer();
         }
         rtcActive = true;
-        reportFrameOnce(screen);
-        options.onStats?.({ protocol: 'webrtc' });
+        reportFrameOnce(target);
+        options.onStats?.({ protocol: 'webrtc', player: canvas ? 'webcodecs' : 'video', rtcDecoderFallback: receiver.decoderFallback,
+          width: canvas?.width ?? screen.videoWidth, height: canvas?.height ?? screen.videoHeight });
       },
       fallback: (reason) => {
         if (socket === videoSocket && epoch === rtcEpoch) fallbackRtc(reason);
@@ -352,6 +358,17 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     if (sendToSocket(controlSocket, packet)) watches.get(viewer)?.control(true);
   }
 
+  /** 旧组可能已失去输入源，目标自行释放仍按下的按键和触点。 */
+  function releaseSynced() {
+    for (const packet of syncedDown.values()) {
+      const up = new DataView(packet.slice(0));
+      up.setUint8(1, 1);
+      if (up.getUint8(0) === 2) up.setUint16(22, 0);
+      sendToSocket(controlSocket, up.buffer);
+    }
+    syncedDown.clear();
+  }
+
   /** 仅在当前受控画面上监听输入。 */
   function bindInput(screen?: Screen) {
     if (!clearing) {
@@ -360,13 +377,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       keyboard = undefined;
       pointer?.();
       pointer = undefined;
-      for (const packet of syncedDown.values()) {
-        const up = new DataView(packet.slice(0));
-        up.setUint8(1, 1);
-        if (up.getUint8(0) === 2) up.setUint16(22, 0);
-        sendToSocket(controlSocket, up.buffer);
-      }
-      syncedDown.clear();
+      releaseSynced();
       clearing = false;
     }
     if (screen) {
@@ -397,24 +408,35 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     }
   }
 
-  // Measure WS only while it is the active transport. A static screen has no frame traffic.
+  /** 共用观看时钟。网关详情仅在面板打开时采集，WebRTC 的网络统计由接收器提供。 */
   function measure() {
-    if (!videoSocket || rtcActive || !options.onStats) return;
+    if (!videoSocket || !options.onStats) return;
     const now = performance.now(),
       elapsed = now - sampleAt;
     if (elapsed < 800) return;
-    const frames = useNative ? drawnFrames : video.getVideoPlaybackQuality?.().totalVideoFrames;
+    sampleAt = now;
+    probe = probe >= 2147483647 ? 1 : probe + 1;
+    if (cadenceToken) options.onStats({ cadence: undefined });
+    cadenceToken = 0;
+    if (!options.grid && !document.hidden && options.inspecting?.()) {
+      cadenceToken = probe;
+      sendToSocket(videoSocket, JSON.stringify({ type: 'video_cadence', token: probe, windowMs: 1000 }));
+    }
+    if (rtcActive) return;
+    const frames = useNative ? undefined : presented(video);
+    const metrics = decoder?.sample(elapsed);
+    const presentFps = metrics?.presentFps ?? (frames === undefined || frames < sampleFrames
+      ? undefined : Math.round((frames - sampleFrames) * 1000 / elapsed));
     options.onStats({
       protocol,
       kbps: Math.round((sampleBytes * 8) / elapsed),
-      fps: frames === undefined ? undefined : Math.max(0, Math.round(((frames - sampleFrames) * 1000) / elapsed)),
+      rxFps: protocol === 'raw-v2' ? Math.round(receivedFrames * 1000 / elapsed) : undefined,
+      fps: presentFps, presentFps, decodeFps: metrics?.decodeFps, decodeMs: metrics?.decodeMs,
     });
-    sampleAt = now;
-    sampleBytes = 0;
+    receivedFrames = sampleBytes = 0;
     sampleFrames = frames ?? 0;
     if (document.hidden) return;
     probeAt = now;
-    probe = probe >= 2147483647 ? 1 : probe + 1;
     sendToSocket(videoSocket, JSON.stringify({ type: 'video_ping', token: probe }));
   }
 
@@ -430,6 +452,9 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       if (message.type === 'video_pong' && probeAt && message.token === probe && !rtcActive) {
         options.onStats?.({ rttMs: Math.round(performance.now() - probeAt) });
         probeAt = 0;
+      } else if (message.type === 'video_cadence' && cadenceToken && message.token === cadenceToken && options.inspecting?.()) {
+        cadenceToken = 0;
+        options.onStats?.({ cadence: message.sample });
       } else if (message.type === 'rate_probe') {
         sendToSocket(
           videoSocket,
@@ -457,7 +482,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         viewerId = String(message.client_id || '');
         bindControl();
         protocol = String(message.video_transport || 'legacy-annexb');
-        options.onStats?.({ protocol, session: message.session });
+        options.onStats?.({ protocol, session: message.session, rtcFallback: message.rtc_fallback_reason });
         options.onState('starting');
         nextReset = 0;
         useNative = !options.grid && !!options.mountCanvas && protocol === 'raw-v2' && message.video_codec === 'h264' && nativePlayback();
@@ -471,7 +496,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         message.type === 'rtc_upstream_fallback' ||
         (message.type === 'rtc_fallback' && message.rtc_epoch === rtcEpoch)
       ) {
-        fallbackRtc(String(message.reason || 'server_fallback'), false);
+        fallbackRtc(String(message.rtc_fallback_reason || message.reason || 'server_fallback'), false);
       }
       return;
     }
@@ -497,6 +522,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       }
       lastSequence = packet.sequence;
       lastGeneration = packet.configGeneration;
+      receivedFrames++;
       if (awaitingKeyframe && !packet.keyframe) return;
       if (packet.keyframe) {
         awaitingKeyframe = false;
@@ -757,6 +783,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       clearing = true;
       pointer?.cancel();
       keyboard?.cancel();
+      releaseSynced();
       clearing = false;
     },
     keyboard() {

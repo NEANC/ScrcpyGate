@@ -10,9 +10,9 @@ import (
 )
 
 type Session struct {
-	Name, Role, CSRF, Hash, IP    string
-	MustChange, Reminder, Visible bool
-	Expires, Login                *int64
+	Name, Role, CSRF, Hash, IP, Created string
+	MustChange, Reminder, Visible       bool
+	Expires, Login                      *int64
 }
 
 // Active lets expired users see the renewal message but never run tasks.
@@ -34,7 +34,7 @@ func (u Session) Public() map[string]any {
 			state = "expiring"
 		}
 	}
-	return map[string]any{"username": u.Name, "role": u.Role, "is_admin": u.Role == "admin", "must_change_password": u.MustChange, "enabled": true, "alas_visible": u.Visible, "video_mode": "normal", "last_login_at": u.Login, "last_login_ip": u.IP, "password_reminder_pending": u.Reminder, "is_active": u.Active(), "expires_at": u.Expires, "remaining_seconds": remaining, "expiration_state": state}
+	return map[string]any{"username": u.Name, "created_at": u.Created, "role": u.Role, "is_admin": u.Role == "admin", "must_change_password": u.MustChange, "enabled": true, "alas_visible": u.Visible, "video_mode": "normal", "last_login_at": u.Login, "last_login_ip": u.IP, "password_reminder_pending": u.Reminder, "is_active": u.Active(), "expires_at": u.Expires, "remaining_seconds": remaining, "expiration_state": state}
 }
 
 // Session checks the user's current role and account state for each request.
@@ -51,8 +51,8 @@ func (g *Guard) SessionHash(sid string) (Session, error) {
 	if sid == "" {
 		return u, nil
 	}
-	e := g.db.QueryRow(`SELECT u.username,u.role,u.must_change_password,u.password_reminder_pending,u.alas_visible,u.expires_at,u.last_login_at,coalesce(u.last_login_ip,''),s.csrf_token,s.sid
- FROM sessions s JOIN users u USING(username) WHERE s.sid=? AND u.enabled=1 AND min(s.expires_at,s.idle_expires_at,s.absolute_expires_at)>unixepoch()`, sid).Scan(&u.Name, &u.Role, &u.MustChange, &u.Reminder, &u.Visible, &u.Expires, &u.Login, &u.IP, &u.CSRF, &u.Hash)
+	e := g.db.QueryRow(`SELECT u.username,u.role,u.created_at,u.must_change_password,u.password_reminder_pending,u.alas_visible,u.expires_at,u.last_login_at,coalesce(u.last_login_ip,''),s.csrf_token,s.sid
+ FROM sessions s JOIN users u USING(username) WHERE s.sid=? AND u.enabled=1 AND min(s.expires_at,s.idle_expires_at,s.absolute_expires_at)>unixepoch()`, sid).Scan(&u.Name, &u.Role, &u.Created, &u.MustChange, &u.Reminder, &u.Visible, &u.Expires, &u.Login, &u.IP, &u.CSRF, &u.Hash)
 	if e == sql.ErrNoRows {
 		return Session{}, nil
 	}

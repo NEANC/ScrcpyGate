@@ -56,6 +56,118 @@ it('selects matching video among multiple receiver records and reports deltas', 
   expect(observe({ ...sample(2), packetsLost: 2 })).toMatchObject({ received: 4, lost: 2, kbps: 33 });
 });
 
+it('measures actual receiver stages over the same interval without inventing missing metrics', () => {
+  const observe = decodeHealth();
+  observe({ ...sample(1), framesRendered: 5, totalDecodeTime: 0.1, jitterBufferDelay: 1, jitterBufferEmittedCount: 60 });
+  expect(observe({
+    ...sample(3, 61, 50), framesRendered: 45, totalDecodeTime: 0.2, jitterBufferDelay: 1.6,
+    jitterBufferEmittedCount: 120, packetsLost: 2,
+  })).toMatchObject({ rxFps: 30, decodeFps: 25, presentFps: 20, decodeMs: 2, bufferMs: 10, lossPct: 20 });
+  const idle = observe(sample(4, 61, 50));
+  expect(idle?.rxFps).toBe(0);
+  expect(idle?.decodeMs).toBeUndefined();
+  expect(idle?.presentFps).toBeUndefined();
+  expect(idle?.bufferMs).toBeUndefined();
+});
+
+it('normalizes jitter and sends only the latest NACK delta once per interval', async () => {
+  vi.useFakeTimers();
+  let i = 0;
+  let pc!: Peer;
+  class Peer {
+    connectionState = 'connected';
+    ontrack = vi.fn();
+    constructor() { pc = this; }
+    addTransceiver = () => ({ setCodecPreferences: vi.fn() });
+    createOffer = () => new Promise(() => {});
+    close = vi.fn();
+    getStats = async () => {
+      const n = ++i;
+      return new Map([['v', {
+        ...sample(n, n, n), ssrc: n < 4 ? 1 : 2, jitter: n === 2 ? 0.03125 : undefined,
+        nackCount: [0, 50, 53, 1, 90][n],
+      }]]);
+    };
+  }
+  vi.stubGlobal('RTCRtpReceiver', {
+    getCapabilities: () => ({ codecs: [{ mimeType: 'video/H264', sdpFmtpLine: 'packetization-mode=1' }] }),
+  });
+  vi.stubGlobal('RTCPeerConnection', Peer);
+  const video = document.createElement('video');
+  video.play = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperties(video, {
+    videoWidth: { value: 320 }, videoHeight: { value: 180 }, readyState: { value: 2 },
+  });
+  const hooks = { send: vi.fn(), fallback: vi.fn(), show: vi.fn(), stats: vi.fn(), suspend: vi.fn() };
+  const session = openReceiver(video, hooks)!;
+  pc.ontrack({ track: { kind: 'video' }, streams: [{}] });
+  video.dispatchEvent(new Event('loadeddata'));
+  await vi.advanceTimersByTimeAsync(1150);
+  expect(hooks.stats).toHaveBeenCalledWith(expect.objectContaining({ jitterMs: 31.25 }));
+  // Each media value in the gateway's rate_ack schema is an integer.
+  expect(session.feedback()).toMatchObject({ received: 4, lost: 0, jitterMs: 31, nack: 3 });
+  expect(session.feedback()).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(JSON.parse(JSON.stringify(session.feedback()))).toEqual({ received: 4, lost: 0 });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(session.feedback()).toBeUndefined();
+  session.close();
+});
+
+it.each([true, false])('retains a worker failure when native RTC starts or times out (starts=%s)', async (starts) => {
+  vi.useFakeTimers();
+  const target = { transform: null as unknown };
+  let worker!: EncodedWorker;
+  class EncodedWorker {
+    onerror = vi.fn();
+    terminate = vi.fn();
+    constructor() { worker = this; }
+  }
+  let pc!: Peer;
+  class Peer {
+    connectionState = 'connected';
+    ontrack = vi.fn();
+    constructor() { pc = this; }
+    addTransceiver = () => ({ setCodecPreferences: vi.fn(), receiver: target });
+    createOffer = vi.fn(() => new Promise(() => {}));
+    close = vi.fn();
+  }
+  vi.stubGlobal('Worker', EncodedWorker);
+  vi.stubGlobal('RTCRtpScriptTransform', class {});
+  vi.stubGlobal('RTCRtpReceiver', {
+    getCapabilities: () => ({ codecs: [{ mimeType: 'video/H264', sdpFmtpLine: 'packetization-mode=1' }] }),
+  });
+  vi.stubGlobal('RTCPeerConnection', Peer);
+  const video = document.createElement('video');
+  video.play = vi.fn().mockResolvedValue(undefined);
+  const canvas = document.createElement('canvas');
+  vi.spyOn(canvas, 'getContext').mockReturnValue(null);
+  const hooks = { canvas, send: vi.fn(), fallback: vi.fn(), show: vi.fn(), stats: vi.fn(), suspend: vi.fn() };
+  const session = openReceiver(video, hooks)!;
+  pc.ontrack({ track: { kind: 'video' }, receiver: target, streams: [{}] });
+  expect(target.transform).toBeInstanceOf(RTCRtpScriptTransform);
+  expect(hooks.show).not.toHaveBeenCalled();
+  worker.onerror(new Event('error'));
+  expect(target.transform).toBeNull();
+  if (starts) {
+    Object.defineProperties(video, {
+      videoWidth: { value: 640 }, videoHeight: { value: 360 }, readyState: { value: 2 },
+    });
+    video.dispatchEvent(new Event('loadeddata'));
+    await vi.advanceTimersByTimeAsync(150);
+    expect(hooks.show).toHaveBeenCalledWith(undefined);
+    expect(hooks.fallback).not.toHaveBeenCalled();
+  } else {
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(hooks.fallback).toHaveBeenCalledWith('startup_timeout');
+  }
+  expect(session.decoderFallback).toBe('transform');
+  expect(pc.createOffer).toHaveBeenCalledOnce();
+  session.close();
+  expect(worker.terminate).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it('declines unsupported H.264 before opening any peer', () => {
   vi.stubGlobal('RTCRtpReceiver', { getCapabilities: () => ({ codecs: [] }) });
   const peer = vi.fn();

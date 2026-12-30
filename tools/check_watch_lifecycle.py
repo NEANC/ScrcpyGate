@@ -162,6 +162,8 @@ def cast_setup(page, url):
                     ws.send(json.dumps({"type": "control_lock", "ok": True, "owner": "admin"}))
                 if data["type"] == "video_ping":
                     ws.send(json.dumps({"type": "video_pong", "token": data["token"]}))
+                if data["type"] == "video_cadence":
+                    ws.send(json.dumps({"type": "video_cadence", "token": data["token"], "sample": {"gatewayFrames": 37}}))
 
         ws.on_message(handle)
         if is_video:
@@ -232,7 +234,7 @@ def wait_frame(page, width):
     raise AssertionError(f"No decoded {width} frame")
 
 
-def webrtc(page, video, messages, frame):
+def webrtc(page, video, messages, frame, direct=False):
     """Negotiate with a browser peer and check current and stale fallback messages."""
     v = video[0]
 
@@ -273,11 +275,19 @@ def webrtc(page, video, messages, frame):
     v.send(json.dumps({"type": "rtc_answer", "sdp": answer, "rtc_epoch": 3, "restart": False}))
     wait_message("rtc_playing")
     wait_frame(page, 640)
-    print("WebRTC rendered")
+    active = page.locator(".screen [aria-label]").first
+    assert active.evaluate("v=>v.tagName") == ("CANVAS" if direct else "VIDEO")
+    if direct:
+        page.locator("[data-action=diagnostics]").first.click()
+        expect(page.locator("dialog[open]")).to_contain_text("webrtc · webcodecs")
+        wait_message("video_cadence")
+        expect(page.locator("dialog[open]")).to_contain_text("37 fps")
+        page.keyboard.press("Escape")
+    print("WebRTC rendered", "WebCodecs" if direct else "native")
     v.send(json.dumps({"type": "rtc_ready", "rtc_epoch": 2}))
     v.send(json.dumps({"type": "rtc_fallback", "rtc_epoch": 1}))
     page.wait_for_timeout(80)
-    assert page.evaluate("document.querySelector('video').videoWidth===640")
+    assert active.evaluate("v=>(v.videoWidth||v.width)===640")
     v.send(json.dumps({"type": "rtc_fallback", "rtc_epoch": 3, "reason": "simulated"}))
     page.wait_for_timeout(180)
     v.send(packet(frame, 60))
@@ -297,6 +307,7 @@ def await_count(page, items, n):
 
 def check_webcodecs(page, url):
     """Verify WebCodecs, RTC and lazy MSE fallback on one controlled session."""
+    page.add_init_script("localStorage.setItem('scrcpygate-rtc-webcodecs','1')")
     requests = []
     page.on("request", lambda r: requests.append(r.url))
     video, control, messages = cast_setup(page, url)
@@ -319,7 +330,8 @@ def check_webcodecs(page, url):
     await_count(page, control, 1)
     expect(page.locator(".tile.owned")).to_have_count(1)
     check_touch(canvas)
-    webrtc(page, video, messages, frame)
+    webrtc(page, video, messages, frame, direct=True)
+    page.evaluate("localStorage.removeItem('scrcpygate-rtc-webcodecs')")
     expect(canvas).to_be_visible()
     assert not any("jmuxer" in path.lower() for path in requests)
 
@@ -531,6 +543,24 @@ def check_mirror(page, url):
     await_count(page, messages, offset + 4)
     targets = {item[0] for item in messages[offset:] if isinstance(item, tuple)}
     assert targets == {c.url for c in control} and len(targets) == 2, targets
+    tiles.first.locator("header [data-action=more]").click()
+    tiles.first.locator("[data-action=text_input]").click()
+    dialog = tiles.first.locator("dialog[open]")
+    expect(dialog).to_contain_text("Android 2")
+    dialog.locator("textarea").fill("测试文本")
+    dialog.locator("[data-text=save]").click()
+    dialog.locator("textarea").fill("")
+    dialog.locator("[data-text=reuse]").click()
+    dialog.locator("[data-text=remove]").click()
+    offset = len(messages)
+    dialog.locator("button[type=submit]").click()
+    for _ in range(50):
+        sent = [item for item in messages[offset:] if isinstance(item, tuple) and item[1][0] == 9]
+        if len(sent) >= 2:
+            break
+        page.wait_for_timeout(30)
+    assert len(sent) == 2 and {dest for dest, _ in sent} == targets
+    assert all(data[14:].decode() == "测试文本" for _, data in sent)
     page.set_viewport_size({"width": 390, "height": 844})
     expect(page.locator("[data-grid=fit]")).to_be_visible()
     for width in (320, 375, 390):

@@ -216,7 +216,8 @@ func (s *Server) updateAccount(name string, m M, hash string, exists, remove boo
 			return before, after, 400
 		}
 		if !exists {
-			_, e = tx.Exec("INSERT INTO users(username,role,enabled,must_change_password,alas_visible,expires_at,qq,password_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)", name, after.role, after.enabled, after.must, after.visible, after.expires, after.qq, hash, time.Now().Format(time.DateTime))
+			// A username may be deleted and recreated within one second.
+			_, e = tx.Exec("INSERT INTO users(username,role,enabled,must_change_password,alas_visible,expires_at,qq,password_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?)", name, after.role, after.enabled, after.must, after.visible, after.expires, after.qq, hash, time.Now().Format(time.DateTime+".000000000"))
 		} else {
 			_, e = tx.Exec(`UPDATE users SET role=?,enabled=?,must_change_password=?,alas_visible=?,expires_at=?,qq=?,video_mode='normal',
  password_hash=coalesce(nullif(?,''),password_hash),password_reminder_pending=password_reminder_pending OR ? WHERE username=?`, after.role, after.enabled, after.must, after.visible, after.expires, after.qq, hash, hash != "", name)

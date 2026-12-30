@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/audit"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/mirror"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/rtc"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -151,7 +152,11 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 			hello["video_upstream"] = "adb-direct"
 			hello["control_upstream"] = "scrcpy-adb-direct"
 		}
-		requested = !v.Grid && query.Get("rtc") == "1" && s.cfg.Bool("SG_RTC_ENABLED", true) && !s.cfg.Bool("SCRCPYGATE_WS_ONLY", false)
+		requested = !v.Grid && query.Get("rtc") == "1"
+		if requested && !rtc.Enabled(s.cfg, d.Address) {
+			requested = false
+			hello["rtc_fallback_reason"] = "disabled"
+		}
 		connection.bind(session, requested, hello)
 		defer connection.release(session, v)
 		hello["video_transport"] = "raw-v2"

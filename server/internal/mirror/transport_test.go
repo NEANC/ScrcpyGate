@@ -270,11 +270,15 @@ func TestOpenUsesSyncServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, err := Open(ctx, cfg, root, adb, device.Device{Address: "emulator-5554"}, nil, Options{Mode: "raw", Bitrate: 3000000, Size: 1280, FPS: 30}, nil)
+	cfg = cfg.Encoder(`{"webrtc":false}`)
+	src, err := Open(ctx, cfg, root, adb, device.Device{Address: "emulator-5554"}, nil, Options{Mode: "raw", Bitrate: 3000000, Size: 1280, FPS: 30}, &rtc.Hub{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer src.Close()
+	if src.Fallback != "disabled" {
+		t.Fatal("missing per-device WebRTC opt-out", src.Fallback)
+	}
 	select {
 	case <-launched:
 	case <-ctx.Done():
