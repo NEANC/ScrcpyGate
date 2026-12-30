@@ -23,9 +23,15 @@ export function openDecoder(
   let version = 0, deadline = 0, startMs = 0, busyFrom = 0;
   let generation: number | undefined;
   const submitted = new Map<number, number>();
+  let newest = 0, displayed: number | undefined;
   let decoded = 0, rendered = 0, latency = 0, measured = 0;
   let animation: number | undefined;
   let pending: VideoFrame | undefined;
+
+  /** 用同一媒体时钟比较最新输入与最后绘制帧，静止期间不会随墙钟增长。 */
+  function backlog() {
+    if (displayed !== undefined) return Math.max(0, Math.round((newest - displayed) / 1000));
+  }
 
   /** 从提交到输出的时间包含解码器内部排队，不包含网络与 Canvas 绘制。 */
   function sample(elapsed: number) {
@@ -33,6 +39,7 @@ export function openDecoder(
       decodeFps: Math.round(decoded * 1000 / elapsed),
       presentFps: Math.round(rendered * 1000 / elapsed),
       decodeMs: measured ? Math.round(latency * 10 / measured) / 10 : undefined,
+      backlogMs: backlog(),
     };
     decoded = rendered = latency = measured = 0;
     return stats;
@@ -51,6 +58,7 @@ export function openDecoder(
     if (decoder && decoder.state !== 'closed') decoder.close();
     decoder = undefined;
     submitted.clear();
+    displayed = undefined;
     drawn = false;
     startup.clear();
   }
@@ -81,6 +89,7 @@ export function openDecoder(
     }
     try {
       const timestamp = Math.round((packet.publishedMs - startMs) * 1000);
+      newest = timestamp;
       if (submitted.size >= 64) submitted.delete(submitted.keys().next().value!);
       submitted.set(timestamp, performance.now());
       decoder.decode(new EncodedVideoChunk({
@@ -102,6 +111,7 @@ export function openDecoder(
         canvas.dispatchEvent(new Event('resize'));
       }
       context!.drawImage(frame, 0, 0);
+      displayed = frame.timestamp;
       rendered++;
       if (!drawn) {
         drawn = true;
@@ -184,7 +194,8 @@ export function openDecoder(
     feed, reset, sample,
     /** RTC 使用累积计数与同一时间窗的网络统计做差。 */
     totals() {
-      return { framesDecoded: decoded, framesRendered: rendered, totalDecodeTime: measured === decoded ? latency / 1000 : undefined };
+      return { framesDecoded: decoded, framesRendered: rendered, backlogMs: backlog(),
+        totalDecodeTime: measured === decoded ? latency / 1000 : undefined };
     },
     /** 停止后不能再向旧画面写入。 */
     close() {

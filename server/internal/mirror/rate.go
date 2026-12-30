@@ -20,6 +20,7 @@ type traffic struct {
 	encoded, egress [2]int
 	windows         int
 	missing         bool
+	slowSource      bool
 }
 
 // Sent counts successful WS video writes, including startup replays, independently of queue removal.
@@ -50,6 +51,8 @@ func (s *Session) measure(now time.Time) {
 			t.egress[0] = bps(sent - t.sent)
 		}
 		t.windows++
+		lag, active := s.sourceLag(now)
+		t.slowSource = active && lag >= 350*time.Millisecond
 	}
 	t.at, t.bytes, t.sent, t.missing = now, s.total, sent, !valid
 }
@@ -94,6 +97,9 @@ func (s *Session) Ack(v *Viewer, token string, now time.Time, rtc bool, media ma
 		return
 	}
 	f.token = ""
+	if now.Sub(f.received) >= evidenceAge {
+		f.bad = 0
+	}
 	f.received = now
 	if f.media != rtc {
 		f.media = rtc
@@ -132,7 +138,8 @@ func (s *Session) Ack(v *Viewer, token string, now time.Time, rtc bool, media ma
 		}
 		bad = rtt > f.baseline+120*time.Millisecond || rtt > 450*time.Millisecond
 	}
-	if bad {
+	lag := media["backlogMs"]
+	if bad || lag >= 350 && lag <= 60000 {
 		f.bad = min(3, f.bad+1)
 	} else {
 		f.bad = 0
@@ -199,7 +206,7 @@ func (r *rateState) evaluate(now time.Time, t traffic, viewers map[string]*Viewe
 			t.egress[i] = t.encoded[i] * n
 		}
 	}
-	bad := t.at != r.used && (overshoot || t.egress[0] > r.budget*11/10)
+	bad := t.at != r.used && (t.slowSource || overshoot || t.egress[0] > r.budget*11/10)
 	known, healthy := false, false
 	missed, weak, strong := 0, 0, 0
 	for _, v := range viewers {

@@ -175,6 +175,33 @@ func TestMeasuredEgress(t *testing.T) {
 	}
 }
 
+// TestBufferedPlayback accepts fresh, bounded backlog even when the network reports no loss.
+func TestBufferedPlayback(t *testing.T) {
+	for _, rtc := range []bool{false, true} {
+		now := time.Now()
+		r := &rateState{ceiling: 2000000, target: 2000000, budget: 8000000, prefer: true}
+		v := &Viewer{ID: "slow", Frames: make(chan []byte, 1)}
+		s := &Session{source: &Source{rate: r}, viewers: map[string]*Viewer{v.ID: v}}
+		for i, lag := range []int{99999, 500, 0, 700, 800, 0} {
+			token := s.Probe(v, now)
+			s.Dispatched(v, token, now)
+			s.Ack(v, token, now.Add(time.Millisecond), rtc, map[string]int{"received": 60, "lost": 0, "backlogMs": lag})
+			now = now.Add(time.Second)
+			got := r.evaluate(now, traffic{}, s.viewers, "", "")
+			if (got < r.target) != (i == 4) {
+				t.Fatalf("rtc=%t sample=%d target=%d", rtc, i, got)
+			}
+			if i == 4 {
+				s.viewers["owner"] = &Viewer{ID: "owner", User: "u", Frames: make(chan []byte, 1), feedback: feedback{received: now}}
+				if r.evaluate(now, traffic{}, s.viewers, "u", "owner") != r.target {
+					t.Fatal("spectator backlog overrode healthy controller")
+				}
+				delete(s.viewers, "owner")
+			}
+		}
+	}
+}
+
 // TestRecovery keeps the minimum below the preset when there is insufficient bandwidth per viewer.
 func TestRecovery(t *testing.T) {
 	r := rateState{ceiling: 2200000, budget: 800000, target: 500000}

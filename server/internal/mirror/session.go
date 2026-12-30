@@ -729,6 +729,29 @@ func (s *Session) publish(src *Source, f Frame) {
 	s.frames = append(s.frames, stamp{start, time.Since(start), f.PTS, f.Seq})
 }
 
+// sourceLag measures recent growth in upstream delay, never absolute time across two clocks.
+func (s *Session) sourceLag(now time.Time) (time.Duration, bool) {
+	n := len(s.frames)
+	if n < 3 {
+		return 0, false
+	}
+	last := s.frames[n-1]
+	if now.Sub(last.at) >= time.Second {
+		return 0, false
+	}
+	i := n - 1
+	for i > 0 {
+		a, b := s.frames[i-1], s.frames[i]
+		if a.pts == 0 || b.pts <= a.pts || b.pts-a.pts > 3000000 || b.at.Sub(a.at) > time.Second || now.Sub(a.at) > 3*time.Second {
+			break
+		}
+		i--
+	}
+	first := s.frames[i]
+	span := last.at.Sub(first.at)
+	return max(0, span-time.Duration(last.pts-first.pts)*time.Microsecond), n-i >= 3 && span >= 500*time.Millisecond
+}
+
 // Cadence pairs the largest arrival gap with the PTS difference of that exact frame pair.
 func (s *Session) Cadence(now time.Time, windowMS int) M {
 	s.mu.Lock()
@@ -758,6 +781,9 @@ func (s *Session) Cadence(now time.Time, windowMS int) M {
 		count++
 	}
 	result["gatewayFrames"] = count
+	if lag, ok := s.sourceLag(now); ok {
+		result["sourceLagMs"] = lag.Milliseconds()
+	}
 	if s.source != nil {
 		result["targetKbps"] = s.source.target() / 1000
 	}
