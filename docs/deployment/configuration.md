@@ -72,6 +72,8 @@ Unlinking ends all OIDC sessions for the account. An administrator password rese
 - **Quality & transfer** manages device and global settings. Device overrides take precedence over global settings, then environment variables, legacy YAML and built-in defaults. Choose **Inherit** to clear an override. The editor shows where each value comes from and whether it overrides its parent.
 - **[Notifications](notifications.md)** offers all 18 OnePush providers. Use the channel-specific fields and test with a designated recipient.
 
+In **Video & transport**, custom presets accept a long edge of 640–1920 pixels in either orientation, including 640 × 360 and 360 × 640. Fullscreen-only presets require at least 1280 pixels. If the new preset is disabled, select it and save the settings to enable it. The editor shows the stored dimensions even when the resolution cap reduces the preview.
+
 ## Mirror playback
 
 WebRTC takes over once it displays a frame. While connecting or falling back to WebSocket, a secure page automatically tries WebCodecs for a single H.264 raw-v2 stream. The browser chooses a decoder first. On failure, the player retries once with a software preference, then loads JMuxer and MSE on demand. Switching players leaves the shared video quality unchanged.

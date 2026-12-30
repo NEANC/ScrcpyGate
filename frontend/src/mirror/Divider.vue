@@ -64,6 +64,11 @@ function move(event: PointerEvent) {
   margin-inline: -5px;
   touch-action: none;
 }
+.divider.pane:not(.stacked) {
+  width: 20px;
+  margin-inline: -10px;
+}
+.divider.pane:not(.stacked)::after { left: 8px; }
 .divider:not(.pane)::before {
   content: '';
   position: absolute;

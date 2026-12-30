@@ -486,6 +486,7 @@ onBeforeUnmount(() => {
     @keydown.esc="menu = ''"
     @focusout="!($event.currentTarget as HTMLElement).contains($event.relatedTarget as Node) && (menu = '')"
   >
+    <slot v-if="compact" />
     <header v-if="compact && !hideHeader">
       <i :class="{ online: device.online }" :title="deviceStatus(device)" />
       <strong class="truncate" :title="device.name">{{ device.name }}</strong>

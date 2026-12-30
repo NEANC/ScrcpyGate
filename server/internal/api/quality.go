@@ -56,7 +56,7 @@ var invalidVideo = errors.New("invalid video settings")
 
 // valid checks the configured preset limits, independently of the smaller emergency preset.
 func (p profile) valid() bool {
-	return p.Bitrate >= 100000 && p.Bitrate <= 10000000 && p.Size >= 854 && p.Size <= 1920 && p.FPS >= 15 && p.FPS <= 240 && (p.Width == 0 || p.Width >= 320 && p.Width <= 3840) && (p.Height == 0 || p.Height >= 240 && p.Height <= 2160)
+	return p.Bitrate >= 100000 && p.Bitrate <= 10000000 && p.Size >= 640 && p.Size <= 1920 && p.FPS >= 15 && p.FPS <= 240 && (p.Width == 0 || p.Width >= 320 && p.Width <= 3840) && (p.Height == 0 || p.Height >= 240 && p.Height <= 2160)
 }
 
 // choices preserves catalog order while intersecting a comma-separated allowlist.

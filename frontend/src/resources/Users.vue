@@ -219,24 +219,32 @@ async function saveUser() {
 }
 
 // Remove an account only after the administrator supplies their current password.
-async function removeUser(user: User) {
+function removeUser(user: User) {
+  error.value = '';
   deletingUser.value = user;
   deletePassword.value = '';
 }
 
 // Confirm account deletion with the current administrator password required by Go.
 async function confirmRemoveUser() {
-  if (!deletingUser.value) return;
+  if (!deletingUser.value || !deletePassword.value || busy.value) return;
+  busy.value = true;
+  error.value = '';
   try {
     await request(`/api/admin/users/${encodeURIComponent(deletingUser.value.username)}`, {
       method: 'DELETE',
       body: { current_password: deletePassword.value },
     });
+    const username = deletingUser.value.username;
+    users.value = users.value.filter(item => item.username !== username);
     deletingUser.value = undefined;
     await load();
     toast(t('账户已删除', 'Account deleted'), 'success');
   } catch (reason) {
     error.value = errorText(reason);
+  } finally {
+    deletePassword.value = '';
+    busy.value = false;
   }
 }
 
@@ -593,8 +601,9 @@ onMounted(load);
     </Dialog>
     <Dialog
       v-if="deletingUser"
+      :locked="busy"
       :title="t('确认删除账户', 'Confirm account deletion')"
-      @close="deletingUser = undefined"
+      @close="deletingUser = undefined; deletePassword = ''"
     >
       <p v-if="error" role="alert" class="error mb-2">{{ error }}</p>
       <p>
@@ -604,12 +613,12 @@ onMounted(load);
       </p>
       <label class="delete-password">
         {{ t('当前管理员密码', 'Current administrator password') }}
-        <input v-model="deletePassword" type="password" autocomplete="current-password" />
+        <input v-model="deletePassword" :disabled="busy" type="password" autocomplete="current-password" />
       </label>
       <template #footer>
-        <button class="btn" type="button" @click="deletingUser = undefined">{{ t('取消', 'Cancel') }}</button>
-        <button class="btn danger" type="button" :disabled="!deletePassword" @click="confirmRemoveUser">
-          {{ t('确认删除', 'Delete account') }}
+        <button class="btn" type="button" :disabled="busy" @click="deletingUser = undefined; deletePassword = ''">{{ t('取消', 'Cancel') }}</button>
+        <button class="btn danger" type="button" :disabled="busy || !deletePassword" @click="confirmRemoveUser">
+          {{ busy ? t('删除中…', 'Deleting…') : t('确认删除', 'Delete account') }}
         </button>
       </template>
     </Dialog>
