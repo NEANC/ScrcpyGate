@@ -1,5 +1,6 @@
 import { reactive, watch } from 'vue';
 import { preference } from '../app';
+import { arrangement, type Arrangement } from './arrange';
 import type { Layout, Orientation } from './model';
 
 export const previewZoom = { min: 20, max: 150, step: 5 };
@@ -10,6 +11,9 @@ interface WorkspaceLayout {
   linked: string[];
   config: string;
   automatic: boolean;
+  gridOrder: string[];
+  gridLayout: Arrangement;
+  splitLayout: Arrangement;
   collapsed: boolean;
   hideHeaders: boolean;
   alasRotated: boolean;
@@ -39,8 +43,11 @@ export function layoutMemory(username: string, screen: 'phone' | 'desktop') {
     mode: mode === 'grid' || mode === 'split' || mode === 'alas' ? mode : 'single',
     selected: typeof data.selected === 'string' ? data.selected : '',
     config: typeof data.config === 'string' ? data.config : '',
-    linked: Array.isArray(data.linked) ? data.linked.filter(id => typeof id === 'string').slice(0, 12) : [],
+    linked: Array.isArray(data.linked) ? data.linked.filter(id => typeof id === 'string').slice(0, 16) : [],
     automatic: data.automatic === true,
+    gridOrder: Array.isArray(data.gridOrder) ? data.gridOrder.filter(id => typeof id === 'string') : [],
+    gridLayout: arrangement(data.gridLayout),
+    splitLayout: arrangement(data.splitLayout),
     collapsed: data.collapsed === true,
     hideHeaders: data.hideHeaders === true,
     alasRotated: data.alasRotated === true,

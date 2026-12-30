@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canControlDevice, displayAngle, fitGrid, linkedRowHeight, pictureBox, normalizeDevice, previewStatuses, selectVisibleDevices } from '../../src/mirror/model';
+import { canControlDevice, displayAngle, linkedRowHeight, pictureBox, normalizeDevice, previewStatuses, selectVisibleDevices } from '../../src/mirror/model';
 
 describe('mirror device model', () => {
   it('prioritizes failures, preserves per-instance detail and skips unbound configs', () => {
@@ -38,36 +38,6 @@ describe('mirror device model', () => {
     });
     expect(d).toMatchObject({ id: 'dev_a', online: true, viewers: 2, controller: 'User' });
     expect(normalizeDevice({ id: 'b', adb_ok: false, state: 'unauthorized' }).online).toBe(false);
-  });
-
-  it('uses the widest source in each column and reserves minimum width for narrow screens', () => {
-    expect(fitGrid(580, 700, [0.5, 1.5, 0.6, 2])).toEqual({ widths: [158, 410], height: 200 });
-    expect(fitGrid(580, 700, [2, 0.6, 1.5, 0.5])).toEqual({ widths: [410, 158], height: 200 });
-  });
-
-  it('optimizes common picture height within the available rows and columns', () => {
-    expect(fitGrid(374, 720, Array(6).fill(9 / 16))).toEqual({ widths: [158, 158], height: 189 });
-    expect(fitGrid(1000, 780, Array(4).fill(16 / 9))).toEqual({ widths: [494, 494], height: 272.25 });
-    expect(fitGrid(420, 250, [1, 1], 20, 60)).toEqual({ widths: [200, 200], height: 190 });
-  });
-
-  it('fits the same devices to the available shape', () => {
-    const pair = [16 / 9, 16 / 9];
-    expect(fitGrid(320, 220, pair)).toEqual({ widths: [154, 154], height: 81 });
-    expect(fitGrid(616, 847, pair).widths).toHaveLength(1);
-    expect(fitGrid(616, 847, pair).height).toBeCloseTo(340.875);
-    const four = Array(4).fill(16 / 9);
-    expect(fitGrid(1691, 847, four).widths).toHaveLength(2);
-    expect(fitGrid(1691, 300, four).widths).toHaveLength(4);
-    expect(fitGrid(330, 1200, four).widths).toHaveLength(1);
-  });
-
-  it('balances scrolling rows when the pictures would be too small', () => {
-    expect(fitGrid(302, 450, Array(6).fill(9 / 16))).toEqual({ widths: [145, 145], height: 99 });
-    expect(fitGrid(302, 370, Array(6).fill(9 / 16))).toEqual({ widths: [145, 145], height: 0 });
-    expect(fitGrid(708, 200, Array(5).fill(0.5))).toEqual({ widths: [132, 132, 132, 132, 132], height: 157 });
-    expect(fitGrid(120, 500, [0.5])).toEqual({ widths: [120], height: 220 });
-    expect(fitGrid(0, 0, [])).toEqual({ widths: [0], height: 0 });
   });
 
   it('uses actual screen orientation, caps the width and reclaims hidden header space', () => {
