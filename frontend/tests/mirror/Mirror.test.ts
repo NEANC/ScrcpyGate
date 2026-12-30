@@ -609,6 +609,15 @@ describe('mirror workbench', () => {
     expect(state.controls()).toHaveLength(2);
     expect(state.controls()).toContain(a);
     expect(state.controls()).toContain(b);
+    document.dispatchEvent(new CustomEvent('scrcpygate:event', {
+      detail: { type: 'device_status', device_id: 'b', adb_state: 'network_unreachable', adb_ok: false },
+    }));
+    // Ignore the stale grant immediately, even before the tile releases it.
+    expect(state.controls()).not.toContain(b);
+    expect(state.controls()).toContain(a);
+    await flushPromises();
+    expect(b.release).toHaveBeenCalled();
+    expect(state.controls()).toEqual([]);
     state.rows = state.rows.slice(1);
     await page.get('button[aria-label="刷新设备"]').trigger('click');
     await flushPromises();
@@ -618,6 +627,64 @@ describe('mirror workbench', () => {
     expect(page.get('[data-grid="sync"]').attributes('aria-pressed')).toBe('false');
     expect(state.controls()).toEqual([]);
     page.unmount();
+  });
+
+  it('cancels a pending offline preview on stop all without removing its slot', async () => {
+    localStorage.setItem('scrcpygate-workspace:desktop:operator', JSON.stringify({ mode: 'split', linked: [] }));
+    Object.assign(state.rows[1], { adb_ok: false, adb_state: 'network_unreachable', state: 'network_unreachable' });
+    const page = mountWorkbench();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      await flushPromises();
+      await page.get('[data-device="b"]').trigger('click');
+      await flushPromises();
+      const stop = page.get('button[aria-label="全部停止"]');
+      expect(stop.attributes('disabled')).toBeUndefined();
+      await stop.trigger('click');
+      await flushPromises();
+      document.dispatchEvent(new CustomEvent('scrcpygate:event', {
+        detail: { type: 'device_status', device_id: 'b', adb_state: 'device', adb_ok: true },
+      }));
+      await flushPromises();
+      expect(state.viewers.get('b')!.start).not.toHaveBeenCalled();
+      expect(page.findAll('.tile')).toHaveLength(1);
+    } finally {
+      confirm.mockRestore();
+      page.unmount();
+    }
+  });
+
+  it.each(['event', 'refresh', 'cancel'])('reserves an unreachable preview until it comes online (%s)', async change => {
+    const key = 'scrcpygate-workspace:desktop:operator';
+    localStorage.setItem(key, JSON.stringify({ mode: 'split', linked: ['a'], automatic: true }));
+    Object.assign(state.rows[1], { adb_ok: false, adb_state: 'network_unreachable', state: 'network_unreachable' });
+    const page = mountWorkbench();
+    try {
+      await flushPromises();
+      await page.get('[data-device="b"]').trigger('click');
+      await flushPromises();
+      expect(page.get('[data-device="b"]').attributes('aria-pressed')).toBe('true');
+      expect(JSON.parse(localStorage.getItem(key)!).linked).toEqual(['a', 'b']);
+      const offline = state.viewers.get('b')!;
+      expect(page.findAll('.tile')).toHaveLength(2);
+      expect(page.findAll('.tile')[1].text()).toContain('网络不可达');
+      expect(offline.start).not.toHaveBeenCalled();
+      expect(offline.acquire).not.toHaveBeenCalled();
+      if (change === 'cancel') await page.get('[data-device="b"]').trigger('click');
+      Object.assign(state.rows[1], { adb_ok: true, adb_state: 'device', state: 'device' });
+      if (change !== 'refresh') {
+        document.dispatchEvent(new CustomEvent('scrcpygate:event', {
+          detail: { type: 'device_status', device_id: 'b', adb_state: 'device', adb_ok: true },
+        }));
+        await flushPromises();
+      }
+      await page.get('button[aria-label="刷新设备"]').trigger('click');
+      await flushPromises();
+      expect(offline.start).toHaveBeenCalledTimes(change === 'cancel' ? 0 : 1);
+      expect(page.findAll('.tile')).toHaveLength(change === 'cancel' ? 1 : 2);
+    } finally {
+      page.unmount();
+    }
   });
 
   it.each(['grid', 'split'])('omits disabled devices in %s but keeps offline ones available', async mode => {
