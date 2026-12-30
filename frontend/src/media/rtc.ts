@@ -165,7 +165,7 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
     generation = 0;
   let feedback: Feedback | undefined;
   let observe = decodeHealth();
-  let receiver: RTCRtpTransceiver;
+  let transceiver: RTCRtpTransceiver;
   let direct: ReturnType<typeof openRtcDecoder> | undefined;
   let directReady = false, directTimeout = 0;
   let decoderFallback: string | undefined;
@@ -267,7 +267,7 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
     try {
       const report = await pc.getStats();
       if (closed || stamp !== generation) return;
-      const row = inboundVideo(report, receiver.mid);
+      const row = inboundVideo(report, transceiver.mid);
       feedback = undefined;
       if (!row) return;
       const data = observe({ ...row, framesRendered: row.framesRendered ?? presented(probe), ...direct?.stats() });
@@ -323,7 +323,7 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
     if (playing) {
       suspend();
       refresh();
-    }
+    } else present();
   }
 
   // A receiver without a frame callback still has to prove it has a current image.
@@ -341,22 +341,28 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
     interval = window.setInterval(poll, 1000);
     void poll();
   }
+
+  /** 接收器一创建就绑定编码帧，避免协商期间浏览器已将帧送到原生解码器。 */
+  function attachDecoder(target: RTCRtpReceiver) {
+    if (!hooks.canvas) return;
+    if (!legacy && (typeof RTCRtpScriptTransform !== 'function' || !('transform' in target))) {
+      decoderFallback = 'unsupported';
+      return;
+    }
+    try {
+      direct = openRtcDecoder(target, hooks.canvas, () => {
+        directReady = true;
+        if (!playing) present();
+        else if (recovery) resumeFrame();
+      }, useVideo, () => { if (playing) suspend(); }, legacy?.signal);
+    } catch {
+      useVideo('transform');
+    }
+  }
+
   pc.ontrack = (event) => {
     if (closed || playing || event.track.kind !== 'video' || probe.srcObject) return;
-    if (hooks.canvas) {
-      try {
-        if (legacy || (typeof RTCRtpScriptTransform === 'function' && 'transform' in event.receiver)) {
-          direct = openRtcDecoder(event.receiver, hooks.canvas, () => {
-            directReady = true;
-            if (!playing) present();
-            else if (recovery) resumeFrame();
-          }, useVideo, () => { if (playing) suspend(); }, legacy?.signal);
-          directTimeout = window.setTimeout(() => useVideo('first_frame_timeout'), 3500);
-        } else decoderFallback = 'unsupported';
-      } catch {
-        useVideo('transform');
-      }
-    }
+    if (direct) directTimeout = window.setTimeout(() => useVideo('first_frame_timeout'), 3500);
     try {
       probe.onloadeddata = probe.onplaying = () => {
         clearTimeout(loaded);
@@ -376,8 +382,9 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
   async function offer(restart = false) {
     try {
       if (!restart) {
-        receiver = pc.addTransceiver('video', { direction: 'recvonly' });
-        receiver.setCodecPreferences(codecs!);
+        transceiver = pc.addTransceiver('video', { direction: 'recvonly' });
+        attachDecoder(transceiver.receiver);
+        transceiver.setCodecPreferences(codecs!);
       }
       const offer = await pc.createOffer(restart ? { iceRestart: true } : undefined);
       if (closed) return;

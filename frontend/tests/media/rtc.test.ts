@@ -114,7 +114,7 @@ it('normalizes jitter and sends only the latest NACK delta once per interval', a
   session.close();
 });
 
-it.each([true, false])('retains a worker failure when native RTC starts or times out (starts=%s)', async (starts) => {
+it.each(['late', 'ready', 'timeout'])('preserves the decoder reason when native RTC is %s', async (native) => {
   vi.useFakeTimers();
   const target = { transform: null as unknown };
   let worker!: EncodedWorker;
@@ -144,24 +144,29 @@ it.each([true, false])('retains a worker failure when native RTC starts or times
   vi.spyOn(canvas, 'getContext').mockReturnValue(null);
   const hooks = { canvas, send: vi.fn(), fallback: vi.fn(), show: vi.fn(), stats: vi.fn(), suspend: vi.fn() };
   const session = openReceiver(video, hooks)!;
-  pc.ontrack({ track: { kind: 'video' }, receiver: target, streams: [{}] });
+  // The receive-only transceiver exists before the SDP offer or the track event.
   expect(target.transform).toBeInstanceOf(RTCRtpScriptTransform);
+  pc.ontrack({ track: { kind: 'video' }, receiver: target, streams: [{}] });
   expect(hooks.show).not.toHaveBeenCalled();
-  worker.onerror(new Event('error'));
-  expect(target.transform).toBeNull();
-  if (starts) {
+  if (native !== 'ready') worker.onerror(new Event('error'));
+  if (native !== 'timeout') {
     Object.defineProperties(video, {
       videoWidth: { value: 640 }, videoHeight: { value: 360 }, readyState: { value: 2 },
     });
     video.dispatchEvent(new Event('loadeddata'));
     await vi.advanceTimersByTimeAsync(150);
+    if (native === 'ready') {
+      expect(hooks.show).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(3500);
+    }
     expect(hooks.show).toHaveBeenCalledWith(undefined);
     expect(hooks.fallback).not.toHaveBeenCalled();
   } else {
     await vi.advanceTimersByTimeAsync(6000);
     expect(hooks.fallback).toHaveBeenCalledWith('startup_timeout');
   }
-  expect(session.decoderFallback).toBe('transform');
+  expect(target.transform).toBeNull();
+  expect(session.decoderFallback).toBe(native === 'ready' ? 'first_frame_timeout' : 'transform');
   expect(pc.createOffer).toHaveBeenCalledOnce();
   session.close();
   expect(worker.terminate).toHaveBeenCalledOnce();
