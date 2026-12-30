@@ -245,6 +245,15 @@ def webrtc(page, video, messages, frame, direct=False):
                 if isinstance(msg, dict) and msg.get("type") == name:
                     return msg
             page.wait_for_timeout(50)
+        if window_stats := page.evaluate("""async () => {
+            if (!window.testPeer) return
+            const report=await window.testPeer.getStats()
+            const tx=[...report.values()].find(s=>s.type==='outbound-rtp' && s.kind==='video')
+            return {sent:tx?.framesSent,keys:tx?.keyFramesEncoded,pli:tx?.pliCount,
+                codec:report.get(tx?.codecId)?.mimeType, transform:typeof RTCRtpScriptTransform,
+                player:document.querySelector('[data-action=diagnostics]')?.textContent}
+        }"""):
+            print("WebRTC test peer", page.context.browser.version, window_stats)
         raise AssertionError(
             [msg.get("type") + str(msg.get("reason", "")) for msg in messages if isinstance(msg, dict)]
         )
@@ -259,9 +268,16 @@ def webrtc(page, video, messages, frame, direct=False):
         canvas.width=640
         canvas.height=360
         const ctx=canvas.getContext('2d')
-        const stream=canvas.captureStream(24)
-        window.draw=setInterval(()=>{ctx.fillStyle='green';ctx.fillRect(0,0,640,360);ctx.fillStyle='white';ctx.fillRect((Date.now()/5)%300,40,60,60)},40)
-        peer.addTrack(stream.getVideoTracks()[0],stream)
+        const stream=canvas.captureStream(0)
+        const track=stream.getVideoTracks()[0]
+        window.drawFrame=()=>{
+            ctx.fillStyle='green'
+            ctx.fillRect(0,0,640,360)
+            ctx.fillStyle='white'
+            ctx.fillRect((Date.now()/5)%300,40,60,60)
+            track.requestFrame()
+        }
+        peer.addTrack(track,stream)
         await peer.setRemoteDescription({type:'offer',sdp})
         await peer.setLocalDescription(await peer.createAnswer())
         if(peer.iceGatheringState!=='complete')await new Promise(resolve=>{
@@ -273,6 +289,9 @@ def webrtc(page, video, messages, frame, direct=False):
         offer["sdp"],
     )
     v.send(json.dumps({"type": "rtc_answer", "sdp": answer, "rtc_epoch": 3, "restart": False}))
+    # Mirror the gateway's startup order. Start publishing once the receiver signals readiness.
+    wait_message("rtc_connected")
+    page.evaluate("window.drawFrame(); window.draw=setInterval(window.drawFrame,40)")
     wait_message("rtc_playing")
     wait_frame(page, 640)
     active = page.locator(".screen [aria-label]").first
@@ -293,7 +312,7 @@ def webrtc(page, video, messages, frame, direct=False):
     v.send(packet(frame, 60))
     wait_frame(page, 320)
     print("WS fallback rendered")
-    page.evaluate("clearInterval(window.draw);window.testPeer.close()")
+    page.evaluate("clearInterval(window.draw);delete window.drawFrame;window.testPeer.close()")
 
 
 def await_count(page, items, n):
