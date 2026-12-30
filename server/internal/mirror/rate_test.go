@@ -27,7 +27,7 @@ func TestRateEvidence(t *testing.T) {
 	other.feedback = feedback{received: now, bad: 2}
 	for _, f := range []feedback{{}, {received: now.Add(-evidenceAge)}, {received: now, media: true, mediaAt: now.Add(-evidenceAge)}} {
 		owner.feedback = f
-		if got := r.evaluate(now, 0, viewers, "user", "a"); got != 2800000 {
+		if got := r.evaluate(now, traffic{}, viewers, "user", "a"); got != 2800000 {
 			t.Errorf("missing or stale controller ignored congestion: %v, %d", f, got)
 		}
 	}
@@ -36,12 +36,12 @@ func TestRateEvidence(t *testing.T) {
 	token := s.Probe(owner, now)
 	s.Dispatched(owner, token, now)
 	s.Ack(owner, token, now.Add(time.Millisecond), true, nil)
-	if got := r.evaluate(now.Add(time.Millisecond), 0, viewers, "user", "a"); got != 2800000 {
+	if got := r.evaluate(now.Add(time.Millisecond), traffic{}, viewers, "user", "a"); got != 2800000 {
 		t.Errorf("RTC socket ACK hid spectator congestion: %d", got)
 	}
 	owner.feedback = feedback{received: now}
 	other.Frames <- nil
-	if r.evaluate(now, 0, viewers, "user", "a") != 2800000 {
+	if r.evaluate(now, traffic{}, viewers, "user", "a") != 2800000 {
 		t.Fatal("ignored full spectator queue")
 	}
 }
@@ -99,7 +99,7 @@ func TestRateControl(t *testing.T) {
 	src.rate.budget = 2000000
 	now = now.Add(2 * time.Second)
 	read(1000000)
-	session.total = 5000000
+	session.Sent(5000000)
 	now = now.Add(3 * time.Second)
 	read(700000)
 	src.rate.budget = 8000000
@@ -129,16 +129,49 @@ func TestRateIntervals(t *testing.T) {
 // TestEncoderOvershoot distinguishes a single large IDR from a sustained violation of the preset.
 func TestEncoderOvershoot(t *testing.T) {
 	now := time.Now()
-	r := rateState{ceiling: 1000000, target: 1000000, budget: 8000000, sampleAt: now}
+	r := rateState{ceiling: 1000000, target: 1000000, budget: 8000000}
 	viewers := map[string]*Viewer{"a": {Frames: make(chan []byte, 1)}}
-	var total uint64
+	s := Session{viewers: viewers, source: &Source{rate: &r}}
+	s.measure(now)
 	for i, bps := range []int{2000000, 900000, 1800000, 1800000, 1050000, 1050000} {
 		now = now.Add(3 * time.Second)
-		total += uint64(bps) * 3 / 8
-		r.target = r.evaluate(now, total, viewers, "", "")
+		s.total += uint64(bps) * 3 / 8
+		s.measure(now)
+		r.target = r.evaluate(now, s.traffic, viewers, "", "")
 		if want := []int{1000000, 1000000, 1000000, 700000, 700000, 700000}[i]; r.target != want {
 			t.Fatalf("window %d: got %d, want %d", i, r.target, want)
 		}
+	}
+}
+
+// TestMeasuredEgress uses completed writes, not copies projected from a shared capture.
+func TestMeasuredEgress(t *testing.T) {
+	now := time.Now()
+	src := &Source{Options: Options{Bitrate: 3000000}}
+	s := &Session{source: src, viewers: map[string]*Viewer{"a": {Frames: make(chan []byte, 1)}, "b": {Frames: make(chan []byte, 1)}}}
+	s.measure(now)
+	s.total = 1125000
+	s.Sent(375000)
+	s.Sent(750000)
+	now = now.Add(3 * time.Second)
+	s.measure(now)
+	if sample := s.Cadence(now, 1000); sample["egressKbps"] != 3000 || sample["encodedKbps"] != 3000 || sample["targetKbps"] != 3000 {
+		t.Fatal("unexpected fixed-mode measurements", sample)
+	}
+	r := rateState{target: 2000000, ceiling: 4000000, budget: 4000000}
+	if got := r.evaluate(now, s.traffic, s.viewers, "", ""); got != r.target {
+		t.Fatal("cut based on projected fanout", got)
+	}
+	now = now.Add(3 * time.Second)
+	s.Sent(2000000)
+	s.measure(now)
+	if got := r.evaluate(now, s.traffic, s.viewers, "", ""); got != 1400000 {
+		t.Fatal("missed actual egress", got)
+	}
+	now = now.Add(3 * time.Second)
+	s.measure(now)
+	if s.Snapshot("device")["egress_bps"] != 0 {
+		t.Fatal("stale egress on idle screen")
 	}
 }
 

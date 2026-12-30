@@ -50,6 +50,8 @@ type Session struct {
 	frames               []stamp
 	last                 Frame
 	total                uint64
+	wsBytes              atomic.Uint64
+	traffic              traffic
 	lastKey              int64
 	firstFrame           chan struct{}
 	warmUntil            time.Time
@@ -274,6 +276,8 @@ func (s *Session) closeSource(restart bool) {
 	s.frames = nil
 	s.last = Frame{}
 	s.total = 0
+	s.wsBytes.Store(0)
+	s.traffic = traffic{}
 	s.lastKey = 0
 	s.peak = 0
 	src.releaseTouches()
@@ -323,6 +327,9 @@ func (m *Manager) Expire(now time.Time) {
 			continue
 		}
 		s.purge(now)
+		if s.source != nil && s.source.rate == nil {
+			s.measure(now)
+		}
 		if src := s.source; src != nil && m.Owner != nil && src.hasTouches() {
 			if user, _ := m.Owner(s.id); user == "" {
 				src.releaseTouches()
@@ -713,7 +720,7 @@ func (s *Session) publish(src *Source, f Frame) {
 		v.Frames <- data
 	}
 	s.peak = max(s.peak, s.cached)
-	s.total += uint64(len(data))
+	s.total += uint64(len(f.Data))
 	f.Data = nil
 	s.last = f
 	if len(s.frames) >= 1024 {
@@ -751,11 +758,28 @@ func (s *Session) Cadence(now time.Time, windowMS int) M {
 		count++
 	}
 	result["gatewayFrames"] = count
+	if s.source != nil {
+		result["targetKbps"] = s.source.target() / 1000
+	}
+	if t := s.traffic; t.windows > 0 {
+		result["encodedKbps"] = t.encoded[0] / 1000
+		if t.egress[0] >= 0 {
+			result["egressKbps"] = t.egress[0] / 1000
+		}
+	}
 	if count > 0 {
 		result["gatewayAgeMs"] = ms(now.Sub(last.at))
 		result["gatewayWorkMs"] = ms(work)
 	}
 	return result
+}
+
+// target returns the last successful bitrate command or the fixed startup bitrate.
+func (src *Source) target() int {
+	if src.rate != nil {
+		return src.rate.target
+	}
+	return src.Options.Bitrate
 }
 
 // Snapshot exposes only session statistics and no private device endpoint.
@@ -773,9 +797,7 @@ func (s *Session) Snapshot(public string) M {
 	actual := s.options
 	if s.source != nil {
 		actual = s.source.Options
-		if r := s.source.rate; r != nil {
-			actual.Bitrate = r.target
-		}
+		actual.Bitrate = s.source.target()
 	}
 	health := "stopped"
 	if s.source != nil {
@@ -786,7 +808,14 @@ func (s *Session) Snapshot(public string) M {
 			health = "warming"
 		}
 	}
-	return M{"device_id": public, "running": s.source != nil, "clients": count, "viewer_count": count, "pending_viewers": len(s.pending), "client_drops": drops, "client_queue_bytes": queued,
+	result := M{"device_id": public, "running": s.source != nil, "clients": count, "viewer_count": count, "pending_viewers": len(s.pending), "client_drops": drops, "client_queue_bytes": queued,
 		"stream_mode": s.options.Mode, "stream_health": health, "last_error": s.lastError, "parse_failures": s.parseFailures, "discarded_frames": s.discarded, "resync_count": s.resyncs, "video": actual, "video_options": actual, "frame_sequence": s.last.Seq, "config_generation": s.last.Generation,
 		"last_keyframe_at": s.lastKey, "cache_peak_bytes": s.peak, "published_frame_count": s.last.Seq, "stream_started_at": s.started.Unix(), "epoch": s.epoch, "width": s.last.Width, "height": s.last.Height}
+	if t := s.traffic; t.windows > 0 {
+		result["encoded_bps"] = t.encoded[0]
+		if t.egress[0] >= 0 {
+			result["egress_bps"] = t.egress[0]
+		}
+	}
+	return result
 }

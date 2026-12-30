@@ -20,6 +20,7 @@ import (
 
 type viewer struct {
 	pc        *webrtc.PeerConnection
+	ice       *webrtc.ICETransport
 	cancel    context.CancelFunc
 	box       *mailbox
 	live      bool // guarded by hub.mu
@@ -29,6 +30,7 @@ type hub struct {
 	mux          ice.UDPMux
 	mu           sync.Mutex
 	viewers      map[string]*viewer
+	retiredBytes uint64
 	config       configState
 	mirror       *mailbox
 	syncNeeded   chan struct{}
@@ -54,11 +56,25 @@ func (h *hub) release(id string, expected *viewer) {
 		return
 	}
 	delete(h.viewers, id)
+	if v != nil {
+		h.retiredBytes += v.ice.Stats().BytesSent
+	}
 	h.mu.Unlock()
 	if v != nil {
 		v.cancel()
 		_ = v.pc.Close()
 	}
+}
+
+// sent counts viewer ICE writes, including retransmissions, without the device or loopback mirror.
+func (h *hub) sent() uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	bytes := h.retiredBytes
+	for _, v := range h.viewers {
+		bytes += v.ice.Stats().BytesSent
+	}
+	return bytes
 }
 
 // discardPictures invalidates the entire chain on upstream loss, including the previous IDR.
@@ -141,7 +157,7 @@ func (h *hub) offer(ctx context.Context, m message) {
 		return
 	}
 	vctx, cancel := context.WithCancel(ctx)
-	v := &viewer{pc: pc, cancel: cancel, box: newMailbox()}
+	v := &viewer{pc: pc, ice: pc.SCTP().Transport().ICETransport(), cancel: cancel, box: newMailbox()}
 	h.mu.Lock()
 	capability := h.config.capability()
 	v.box.onLoss = h.requestKey
@@ -401,8 +417,12 @@ func runBridge(ctx context.Context, cancel context.CancelFunc, mux ice.UDPMux, s
 	// The device uses the LAN route even when public viewers reach us via DNAT.
 	sdp = advertise(ctx, sdp, message{LAN: start.LAN}, mux)
 	emit(message{Type: "ready", ID: start.ID, SDP: sdp, Port: ln.Addr().(*net.TCPAddr).Port})
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
 	for {
 		select {
+		case <-tick.C:
+			emit(message{Type: "egress", Stream: start.Stream, Sent: h.sent()})
 		case <-h.syncNeeded:
 			emit(message{Type: "sync", Stream: start.Stream})
 		case m, ok := <-in:

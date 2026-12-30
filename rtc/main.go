@@ -29,6 +29,7 @@ type message struct {
 	Error      string `json:"error,omitempty"`
 	Port       int    `json:"port,omitempty"`
 	Trace      bool   `json:"trace,omitempty"`
+	Sent       uint64 `json:"sent,omitempty"`
 }
 
 var outputMu sync.Mutex

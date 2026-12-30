@@ -189,10 +189,10 @@ describe('mirror workbench', () => {
     const options = state.opts.get('b')!;
     await page.get('[data-action="diagnostics"]').trigger('click');
     expect(options.inspecting?.()).toBe(true);
-    options.onStats?.({ cadence: { gatewayFrames: 42 }, rxFps: 39, decodeFps: 30, presentFps: 21, decodeMs: 2.5 });
+    options.onStats?.({ cadence: { gatewayFrames: 42, targetKbps: 1500, encodedKbps: 1540, egressKbps: 3290 }, rxFps: 39, decodeFps: 30, presentFps: 21, decodeMs: 2.5 });
     await flushPromises();
     const panel = page.get('dialog');
-    for (const label of ['42 fps', '39 fps', '30 fps', '21 fps', '2.5 ms']) expect(panel.text()).toContain(label);
+    for (const label of ['42 fps', '39 fps', '30 fps', '21 fps', '2.5 ms', '1500 kbps', '1540 kbps', '3290 kbps']) expect(panel.text()).toContain(label);
     await panel.get('header button').trigger('click');
     expect(options.inspecting?.()).toBe(false);
     await page.get('[data-action="diagnostics"]').trigger('click');

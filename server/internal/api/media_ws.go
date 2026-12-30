@@ -268,6 +268,7 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 			if e != nil {
 				return
 			}
+			session.Sent(len(data))
 		case in, open := <-input:
 			if !open {
 				return

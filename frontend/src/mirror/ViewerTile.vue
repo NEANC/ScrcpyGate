@@ -214,6 +214,10 @@ const readings = computed(() => {
   const s = stats.value;
   const gateway = s.cadence as Record<string, number> | undefined;
   return [
+    [t('编码目标', 'Encoder target'), gateway?.targetKbps, 'kbps'],
+    [t('实际编码', 'Encoded video'), gateway?.encodedKbps, 'kbps'],
+    [t('设备总出口', 'All viewers'), gateway?.egressKbps, 'kbps'],
+    [t('本端接收', 'This viewer'), s.kbps, 'kbps'],
     [t('网关帧率', 'Gateway'), gateway?.gatewayFrames, 'fps'],
     [t('接收帧率', 'Received'), s.rxFps, 'fps'],
     [t('解码帧率', 'Decoded'), s.decodeFps, 'fps'],
