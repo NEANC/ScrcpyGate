@@ -141,7 +141,9 @@ Docker builds embed the compiled assets in the Go gateway. No Node.js service
 is required at runtime. See the [contributing guide](CONTRIBUTING.md) for frontend checks.
 
 > [!IMPORTANT]
-> **Upgrading to 1.1.0** — Keep the same project name and update the single Compose file for your deployment. Stop the project and back up all volumes, `.env` and external keys. Test any [bind mount migration](server/PREVIEW.md) on a copy.
+> **Upgrading to 1.2.0** — Keep the project name. Stop the project and back up all volumes, `.env` and external keys before replacing your Compose file. Test any [bind mount migration](server/PREVIEW.md) on a copy.
+>
+> **Full deployments** now use a separate ALAS checkout. [Copy your ALAS configuration](docs/deployment/guide.md#upgrade-from-earlier-versions) before replacing `compose.full.yaml`. The new runtime does not import the old `alas` volume automatically. Gateway-only deployments can skip this step.
 
 ## Support and credits
 

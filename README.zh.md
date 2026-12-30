@@ -118,7 +118,9 @@ flowchart LR
 前端使用 Node.js 24、Vue 3、TypeScript 和 Tailwind CSS 构建。Docker 会将构建产物打包进 Go 网关，运行时无需额外的 Node.js 服务。前端检查命令见[贡献指南](CONTRIBUTING.md)。
 
 > [!IMPORTANT]
-> **1.1.0 升级提示**　保持项目名不变，只更新所选版本的 Compose 文件。升级前停服并备份全部数据卷、`.env` 和外部密钥。旧版绑定目录请先按 [迁移说明](server/PREVIEW.md#迁移演练与回退) 演练。
+> **升级到 1.2.0**　保持项目名不变，更换 Compose 文件前先停服并备份全部数据卷、`.env` 和外部密钥。旧版绑定目录请先用副本按[迁移说明](server/PREVIEW.md#迁移演练与回退)演练。
+>
+> **整套部署**改用独立的 ALAS 源码目录。请先[迁移 ALAS 配置](docs/deployment/guide.zh.md#从旧版升级)，再替换 `compose.full.yaml`。新版不会自动导入旧 `alas` 卷。仅部署网关的用户可跳过这一步。
 
 ## 反馈与致谢
 
