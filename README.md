@@ -127,7 +127,7 @@ bitrate on the next stream. Go raw streams and Go WebRTC keep keyframe requests 
 
 | Task | Guides |
 | --- | --- |
-| Deploy and connect | [Installation guide](docs/deployment/guide.md) · [Docker Compose](docs/deployment/guide.md#docker-compose) · [Standalone Docker](docs/deployment/docker-run.md) |
+| Deploy and connect | [Installation guide](docs/deployment/guide.md) · [Docker Compose](docs/deployment/guide.md#docker-compose) · [Standalone Docker](docs/deployment/docker-run.md) · [Optional FrameBus on Linux](docs/deployment/framebus.md) |
 | Use the workbench | [Console and linked view](docs/deployment/multiview.md) · [Keyboard, mouse and rotation](docs/deployment/guide.md#workbench-controls) · [UI layout](docs/contributing/ui-layout.md) |
 | Configure access | [Optional settings](docs/deployment/configuration.md) · [Reverse proxy](docs/deployment/guide.md#security-model) |
 | Maintain a deployment | [Backups and recovery](docs/deployment/guide.md#backups-and-recovery) · [Updates](docs/deployment/guide.md#updates) · [Troubleshooting](docs/deployment/guide.md#troubleshooting) |

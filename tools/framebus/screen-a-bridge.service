@@ -1,0 +1,35 @@
+[Unit]
+Description=ScrcpyGate FrameBus capture and input for screen-a
+After=local-fs.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+# Set the last argument to the host UID of the unprivileged gateway.
+ExecStart=/usr/bin/python3 -EsB /opt/scrcpygate-framebus/bridge.py /srv/framebus/screen-a/native /srv/framebus/screen-a/gate 100
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/framebus/screen-a/gate
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER
+TasksMax=24
+MemoryMax=64M
+LimitNOFILE=128
+
+[Install]
+WantedBy=multi-user.target

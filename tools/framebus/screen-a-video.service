@@ -1,0 +1,42 @@
+[Unit]
+Description=ScrcpyGate FrameBus H.264 video for screen-a
+After=local-fs.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+# Match --uid to the host UID used by the bridge.
+ExecStart=/usr/bin/python3 -EsB /opt/scrcpygate-framebus/video.py --capture /srv/framebus/screen-a/native/capture.sock --encoder /opt/scrcpygate-framebus/framebus-mpp --output /srv/framebus/screen-a/gate/video.sock --uid 100
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=8
+KillMode=mixed
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/framebus/screen-a/gate
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER
+# Match these paths to the board. PrivateDevices would hide MPP and DMA heaps.
+DevicePolicy=closed
+DeviceAllow=/dev/mpp_service rw
+DeviceAllow=/dev/dma_heap/system rw
+DeviceAllow=/dev/dma_heap/system-uncached rw
+DeviceAllow=/dev/dri/card0 rw
+TasksMax=48
+MemoryMax=256M
+LimitNOFILE=128
+
+[Install]
+WantedBy=multi-user.target
