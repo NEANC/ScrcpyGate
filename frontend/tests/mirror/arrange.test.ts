@@ -38,6 +38,48 @@ describe('automatic preview layout', () => {
       expect(grid.trackHeight * grid.rows + (grid.rows - 1) * grid.gap).toBeLessThanOrEqual(h);
     }
   });
+  it('leaves unused pane space outside a single aligned featured grid', () => {
+    for (const [w, h] of [[619, 794], [822, 847], [1126, 818], [1500, 570]]) {
+      for (const [chrome, inset] of [[43, 10], [2, 2]]) {
+        for (const count of [3, 4, 6]) {
+          const a = arrange(w, h, Array(count).fill(16 / 9), 'focus', 12, chrome, inset);
+          const [main, first, ...others] = a.boxes;
+          expect(main.width).toBeCloseTo(first.width * a.columns + a.gap * (a.columns - 1), 6);
+          expect(a.trackWidth).toBeCloseTo(first.width, 6);
+          expect(main.height + (a.rows - 1) * (first.height + a.gap)).toBeLessThanOrEqual(h + 1e-6);
+          expect(main.width).toBeLessThanOrEqual(w + 1e-6);
+          for (const other of others) expect(other.width).toBeCloseTo(first.width, 6);
+          for (const box of a.boxes) expect((box.width - inset) / (box.height - chrome)).toBeCloseTo(16 / 9, 6);
+        }
+      }
+    }
+  });
+  it('keeps the fourth thumbnail in the first column when only two fit below', () => {
+    for (const width of [619, 822]) {
+      const grid = arrange(width, 796, Array(4).fill(16 / 9), 'focus', 12, 2, 2);
+      expect(grid.columns).toBe(2);
+      expect(grid.rows).toBe(3);
+      expect(grid.boxes[0].width).toBeCloseTo(2 * grid.boxes[3].width + 12);
+    }
+  });
+  it('tiles two screens at the same width even if the pane is stretched', () => {
+    for (const width of [420, 822, 1400]) {
+      const grid = fit(width, 796, 2, 'focus');
+      expect(grid.columns).toBe(1);
+      expect(grid.boxes[0]).toEqual(grid.boxes[1]);
+      expect(grid.boxes[0].height * 2 + grid.gap).toBeLessThanOrEqual(796);
+    }
+  });
+  it('fits one full row of three under a single large preview without overhang', () => {
+    const grid = fit(948, 820, 4, 'focus');
+    expect(grid.columns).toBe(3);
+    expect(grid.boxes[0].width).toBeCloseTo(grid.boxes[1].width * 3 + 24);
+  });
+  it('does not let an infeasible header layout outrank aligned rows in a short pane', () => {
+    const a = fit(1111, 195, 10, 'focus');
+    expect(a.boxes[0].width).toBeCloseTo(a.boxes[1].width * a.columns + (a.columns - 1) * a.gap);
+    expect(a.boxes[0].height + (a.rows - 1) * (a.trackHeight + a.gap)).toBeLessThanOrEqual(195.001);
+  });
   it('keeps one large top row across the selected columns', () => {
     for (const n of [3, 4, 6]) {
       const result = fit(1000, 780, n, 'focus');

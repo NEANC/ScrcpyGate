@@ -17,16 +17,34 @@ export function arrange(width: number, height: number, ratios: number[], mode: A
     const gap = Math.min(spacing, Math.floor(w / (columns * 5)), Math.floor(h / (rows * 5)));
     const cell = (w - (columns - 1) * gap) / columns;
     const space = h - (rows - 1) * gap;
-    const top = featured ? space * Math.max(1.6 / (smallRows + 1.6), 0.42) : 0;
-    const row = (space - top) / smallRows;
-    // Use a compact border-only tile when the toolbar itself would crowd out the picture.
-    const compact = row < chrome + 36 || cell < 112;
+    // A featured card spans the same tracks as the thumbnails. Solve for one
+    // common width so a taller or wider pane only adds space outside the grid.
+    function fitTracks(horizontal: number, vertical: number) {
+      if (!featured) return { top: 0, row: space / smallRows, width: cell };
+      const smallestRatio = Math.min(...ratios.slice(1));
+      const extra = (columns - 1) * (gap + horizontal);
+      const available = space - rows * vertical - extra / ratios[0];
+      const perPixel = columns / ratios[0] + smallRows / smallestRatio;
+      if (available <= 0 || cell <= horizontal) {
+        // In a collapsed pane even borders can exceed the available space.
+        return { top: space / rows, row: space / rows, width: cell, collapsed: true };
+      }
+      const picture = Math.min(cell - horizontal, available / perPixel);
+      return {
+        top: (columns * picture + extra) / ratios[0] + vertical,
+        row: picture / smallestRatio + vertical,
+        width: picture + horizontal,
+      };
+    }
+    const full = fitTracks(inset, chrome);
+    const compact = !!full.collapsed || full.row < chrome + 36 || full.width < 112;
+    const { top, row, width: track, collapsed } = compact ? fitTracks(2, 2) : full;
     // Fit the entire card around its picture. The header and borders never scale with the video.
     const horizontal = compact ? 2 : inset;
     const vertical = compact ? 2 : chrome;
     const boxes = ratios.map((ratio, i) => {
       const large = featured && i === 0;
-      const maxWidth = large ? w : cell;
+      const maxWidth = large ? track * columns + (columns - 1) * gap : track;
       const maxHeight = large ? top : row;
       const picture = Math.max(0, Math.min((maxWidth - horizontal) / ratio, maxHeight - vertical));
       return {
@@ -35,7 +53,7 @@ export function arrange(width: number, height: number, ratios: number[], mode: A
       };
     });
     const sizes = boxes.map((box, i) => Math.max(0, box.height - vertical) * Math.sqrt(ratios[i]));
-    const score = sizes.length ? Math.min(...sizes) + sizes.reduce((a, b) => a + b, 0) / sizes.length : 0;
+    const score = !collapsed && sizes.length ? Math.min(...sizes) + sizes.reduce((a, b) => a + b, 0) / sizes.length : 0;
     // Keep equal tracks close together when only one dimension limits all the pictures.
     const regular = featured ? boxes.slice(1) : boxes;
     const span = featured ? (boxes[0].width - (columns - 1) * gap) / columns : 0;
