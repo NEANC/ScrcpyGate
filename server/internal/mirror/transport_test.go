@@ -158,7 +158,7 @@ func TestTransport(t *testing.T) {
 	t.Setenv("SG_AUTO_UPLINK_MBPS", "")
 	opts := Options{Profile: "balanced", Bitrate: 3000000, Size: 1280, FPS: 30, Mode: "raw", Auto: true}
 	codec := &device.Codec{Name: "OMX.google.h264.encoder", Min: 100000, Max: 8000000}
-	src, e := Open(ctx, c, ".", adb, device.Device{Address: "emulator-5554"}, codec, opts, &rtc.Hub{})
+	src, e := Open(ctx, c, ".", adb, device.Device{Address: "emulator-5554"}, device.Status{Codec: codec}, opts, &rtc.Hub{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -231,7 +231,7 @@ func TestAutoCBRRetry(t *testing.T) {
 	defer cancel()
 	opts := Options{Bitrate: 1000000, Auto: true, Mode: "raw"}
 	codec := &device.Codec{Name: "c2.android.avc.encoder", Min: 100000, Max: 8000000}
-	src, err := Open(ctx, cfg, ".", adb, device.Device{Address: "emulator-5554"}, codec, opts, nil)
+	src, err := Open(ctx, cfg, ".", adb, device.Device{Address: "emulator-5554"}, device.Status{Codec: codec}, opts, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestOpenUsesSyncServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg = cfg.Encoder(`{"webrtc":false}`)
-	src, err := Open(ctx, cfg, root, adb, device.Device{Address: "emulator-5554"}, nil, Options{Mode: "raw", Bitrate: 3000000, Size: 1280, FPS: 30}, &rtc.Hub{})
+	src, err := Open(ctx, cfg, root, adb, device.Device{Address: "emulator-5554"}, device.Status{}, Options{Mode: "raw", Bitrate: 3000000, Size: 1280, FPS: 30}, &rtc.Hub{})
 	if err != nil {
 		t.Fatal(err)
 	}

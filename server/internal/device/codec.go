@@ -246,7 +246,12 @@ func (c *Codec) Limits(size, fps int, retry bool) (int, int) {
 }
 
 // Resolve respects the configured bitrate cap even below the probe's usable range.
-func (c *Codec) Resolve(requested int, mode string, auto bool) (string, int, string) {
+func (s Status) Resolve(requested int, mode string, auto bool) (string, int, string) {
+	c := s.Codec
+	// ReDroid enumeration can outlast the foreground probe. Try its default encoder without extending startup.
+	if c == nil && auto && mode != "vbr" && s.probeEnabled && strings.HasPrefix(s.fingerprint, "redroid/redroid_") {
+		return "", requested, "cbr"
+	}
 	if c == nil || c.Min > requested || c.Max < 100000 {
 		return "", requested, "auto"
 	}

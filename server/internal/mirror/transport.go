@@ -235,11 +235,11 @@ func dialVideo(ctx context.Context, dial func(context.Context) (net.Conn, error)
 }
 
 // Open retries a failed vendor encoder once with Android's default encoder.
-func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d device.Device, codec *device.Codec, opts Options, hub *rtc.Hub) (*Source, error) {
+func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d device.Device, status device.Status, opts Options, hub *rtc.Hub) (*Source, error) {
 	if !device.Valid(d.Address, "") {
 		return nil, errors.New("invalid scrcpy target")
 	}
-	name, bitrate, mode := codec.Resolve(opts.Bitrate, c.String("SCRCPY_BITRATE_MODE", "auto"), opts.Auto && opts.Mode == "raw")
+	name, bitrate, mode := status.Resolve(opts.Bitrate, c.String("SCRCPY_BITRATE_MODE", "auto"), opts.Auto && opts.Mode == "raw")
 	opts.Bitrate = bitrate
 	var rate *rateState
 	if opts.Auto {
@@ -249,7 +249,7 @@ func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d 
 	}
 	o := opts
 	if name != "" {
-		o.Size, o.FPS = codec.Limits(opts.Size, opts.FPS, false)
+		o.Size, o.FPS = status.Codec.Limits(opts.Size, opts.FPS, false)
 	}
 	var src *Source
 	var e error
@@ -278,7 +278,7 @@ func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d 
 		return nil, ctx.Err()
 	}
 	if e != nil && name != "" && ctx.Err() == nil {
-		o.Size, o.FPS = codec.Limits(opts.Size, opts.FPS, true)
+		o.Size, o.FPS = status.Codec.Limits(opts.Size, opts.FPS, true)
 		src, e = startADB(ctx, c, root, adb, d, "", "auto", o, nil)
 	}
 	if e == nil {
