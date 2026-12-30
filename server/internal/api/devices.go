@@ -63,7 +63,7 @@ func (s *Server) broadcastDevice(id string, data M, kind string) {
 func (s *Server) deviceList(u *request, admin bool) ([]M, error) {
 	rows, e := s.db.Query(`SELECT d.id,d.name,coalesce(nullif(d.address,''),d.id),d.enabled,(? OR p.can_control=1),coalesce(cfg.value,'{}') FROM devices d
  LEFT JOIN settings cfg ON cfg.key='runtime_options_v1:'||d.id LEFT JOIN user_devices p ON p.device_id=d.id AND p.username=?
- WHERE ? OR (p.can_view=1 AND d.enabled=1) ORDER BY d.id`, u.Role == "admin", u.Name, u.Role == "admin")
+ WHERE (d.enabled=1 OR ?) AND (? OR p.can_view=1) ORDER BY d.id`, u.Role == "admin", u.Name, admin && u.Role == "admin", u.Role == "admin")
 	if e != nil {
 		return nil, e
 	}

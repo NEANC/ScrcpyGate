@@ -71,12 +71,32 @@ func TestDevicesAndGrants(t *testing.T) {
 	if w := call(s, "GET", "/api/devices/"+public+"/metrics", "", viewer, ""); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
+	checkWorkbench := func(visible bool) {
+		t.Helper()
+		for _, path := range []string{"/api/devices", "/api/workbench/snapshot"} {
+			w := call(s, "GET", path, "", admin, "")
+			var data struct {
+				Devices []struct{ ID string } `json:"devices"`
+			}
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &data) != nil {
+				t.Fatal(path, w.Code)
+			}
+			found := false
+			for _, d := range data.Devices {
+				found = found || d.ID == public
+			}
+			if found != visible {
+				t.Fatalf("%s: device visible = %v, want %v", path, found, visible)
+			}
+		}
+	}
 	down.Store(true)
 	for range 2 {
 		if w := call(s, "POST", devices+"/"+resp.ID+"/adb/reconnect", "", admin, key); w.Code != 200 || !strings.Contains(w.Body.String(), "offline") {
 			t.Fatal(w.Code, w.Body)
 		}
 	}
+	checkWorkbench(true) // Offline devices remain available for reconnection.
 	var alerts int
 	if e := db.QueryRow("SELECT count(*) FROM push_deliveries WHERE username='viewer' AND event='device_offline'").Scan(&alerts); e != nil || alerts != 1 {
 		t.Fatal("queue", alerts, e)
@@ -85,6 +105,10 @@ func TestDevicesAndGrants(t *testing.T) {
 		t.Fatal(w.Code, w.Body)
 	}
 	read(false)
+	checkWorkbench(false)
+	if w := call(s, "GET", devices, "", admin, ""); w.Code != 200 || !strings.Contains(w.Body.String(), resp.ID) {
+		t.Fatal("missing disabled device in management inventory", w.Code)
+	}
 	if w := call(s, "DELETE", devices+"/"+resp.ID, "", admin, key); w.Code != 200 {
 		t.Fatal(w.Code, w.Body)
 	}
