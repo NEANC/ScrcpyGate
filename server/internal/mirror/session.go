@@ -50,6 +50,8 @@ type Session struct {
 	frames               []stamp
 	last                 Frame
 	total                uint64
+	wsBytes              atomic.Uint64
+	traffic              traffic
 	lastKey              int64
 	firstFrame           chan struct{}
 	warmUntil            time.Time
@@ -274,6 +276,8 @@ func (s *Session) closeSource(restart bool) {
 	s.frames = nil
 	s.last = Frame{}
 	s.total = 0
+	s.wsBytes.Store(0)
+	s.traffic = traffic{}
 	s.lastKey = 0
 	s.peak = 0
 	src.releaseTouches()
@@ -323,6 +327,9 @@ func (m *Manager) Expire(now time.Time) {
 			continue
 		}
 		s.purge(now)
+		if s.source != nil && s.source.rate == nil {
+			s.measure(now)
+		}
 		if src := s.source; src != nil && m.Owner != nil && src.hasTouches() {
 			if user, _ := m.Owner(s.id); user == "" {
 				src.releaseTouches()
@@ -713,13 +720,36 @@ func (s *Session) publish(src *Source, f Frame) {
 		v.Frames <- data
 	}
 	s.peak = max(s.peak, s.cached)
-	s.total += uint64(len(data))
+	s.total += uint64(len(f.Data))
 	f.Data = nil
 	s.last = f
 	if len(s.frames) >= 1024 {
 		s.frames = s.frames[1:]
 	}
 	s.frames = append(s.frames, stamp{start, time.Since(start), f.PTS, f.Seq})
+}
+
+// sourceLag measures recent growth in upstream delay, never absolute time across two clocks.
+func (s *Session) sourceLag(now time.Time) (time.Duration, bool) {
+	n := len(s.frames)
+	if n < 3 {
+		return 0, false
+	}
+	last := s.frames[n-1]
+	if now.Sub(last.at) >= time.Second {
+		return 0, false
+	}
+	i := n - 1
+	for i > 0 {
+		a, b := s.frames[i-1], s.frames[i]
+		if a.pts == 0 || b.pts <= a.pts || b.pts-a.pts > 3000000 || b.at.Sub(a.at) > time.Second || now.Sub(a.at) > 3*time.Second {
+			break
+		}
+		i--
+	}
+	first := s.frames[i]
+	span := last.at.Sub(first.at)
+	return max(0, span-time.Duration(last.pts-first.pts)*time.Microsecond), n-i >= 3 && span >= 500*time.Millisecond
 }
 
 // Cadence pairs the largest arrival gap with the PTS difference of that exact frame pair.
@@ -751,11 +781,31 @@ func (s *Session) Cadence(now time.Time, windowMS int) M {
 		count++
 	}
 	result["gatewayFrames"] = count
+	if lag, ok := s.sourceLag(now); ok {
+		result["sourceLagMs"] = lag.Milliseconds()
+	}
+	if s.source != nil {
+		result["targetKbps"] = s.source.target() / 1000
+	}
+	if t := s.traffic; t.windows > 0 {
+		result["encodedKbps"] = t.encoded[0] / 1000
+		if t.egress[0] >= 0 {
+			result["egressKbps"] = t.egress[0] / 1000
+		}
+	}
 	if count > 0 {
 		result["gatewayAgeMs"] = ms(now.Sub(last.at))
 		result["gatewayWorkMs"] = ms(work)
 	}
 	return result
+}
+
+// target returns the last successful bitrate command or the fixed startup bitrate.
+func (src *Source) target() int {
+	if src.rate != nil {
+		return src.rate.target
+	}
+	return src.Options.Bitrate
 }
 
 // Snapshot exposes only session statistics and no private device endpoint.
@@ -773,9 +823,7 @@ func (s *Session) Snapshot(public string) M {
 	actual := s.options
 	if s.source != nil {
 		actual = s.source.Options
-		if r := s.source.rate; r != nil {
-			actual.Bitrate = r.target
-		}
+		actual.Bitrate = s.source.target()
 	}
 	health := "stopped"
 	if s.source != nil {
@@ -786,7 +834,14 @@ func (s *Session) Snapshot(public string) M {
 			health = "warming"
 		}
 	}
-	return M{"device_id": public, "running": s.source != nil, "clients": count, "viewer_count": count, "pending_viewers": len(s.pending), "client_drops": drops, "client_queue_bytes": queued,
+	result := M{"device_id": public, "running": s.source != nil, "clients": count, "viewer_count": count, "pending_viewers": len(s.pending), "client_drops": drops, "client_queue_bytes": queued,
 		"stream_mode": s.options.Mode, "stream_health": health, "last_error": s.lastError, "parse_failures": s.parseFailures, "discarded_frames": s.discarded, "resync_count": s.resyncs, "video": actual, "video_options": actual, "frame_sequence": s.last.Seq, "config_generation": s.last.Generation,
 		"last_keyframe_at": s.lastKey, "cache_peak_bytes": s.peak, "published_frame_count": s.last.Seq, "stream_started_at": s.started.Unix(), "epoch": s.epoch, "width": s.last.Width, "height": s.last.Height}
+	if t := s.traffic; t.windows > 0 {
+		result["encoded_bps"] = t.encoded[0]
+		if t.egress[0] >= 0 {
+			result["egress_bps"] = t.egress[0]
+		}
+	}
+	return result
 }

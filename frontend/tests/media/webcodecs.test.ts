@@ -82,11 +82,12 @@ it('decodes a continuous Annex B chain and closes even late frames', async () =>
   expect(chunks.map((c) => [c.type, c.timestamp])).toEqual([['key', 0], ['delta', 33000]]);
   const frame = { displayWidth: 320, displayHeight: 180, timestamp: 0, close: vi.fn() } as unknown as VideoFrame;
   callbacks[0].output(frame);
-  expect(player.sample(1000)).toEqual({ decodeFps: 1, presentFps: 1, decodeMs: 1 });
+  expect(player.sample(1000)).toEqual({ decodeFps: 1, presentFps: 1, decodeMs: 1, backlogMs: 33 });
   expect(player.sample(1000).decodeMs).toBeUndefined();
   expect([canvas.width, canvas.height]).toEqual([320, 180]);
   expect(frame.close).toHaveBeenCalledOnce();
   player.feed({ ...packet(3), configGeneration: 2 });
+  expect(player.totals().backlogMs).toBeUndefined();
   expect(suspend).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(1);
   expect(configurations).toHaveLength(2);

@@ -8,6 +8,7 @@ interface Sample {
   framesReceived: number;
   framesDecoded: number;
   framesRendered?: number;
+  backlogMs?: number;
   totalDecodeTime?: number;
   jitterBufferDelay?: number;
   jitterBufferEmittedCount?: number;
@@ -18,6 +19,7 @@ interface Sample {
   mid?: string;
 }
 interface Feedback {
+  backlogMs?: number;
   received: number;
   lost: number;
   rttMs?: number;
@@ -30,6 +32,7 @@ interface Hooks {
   suspend: () => void;
   canvas?: HTMLCanvasElement;
   show: (canvas?: HTMLCanvasElement) => void;
+  draw?: () => void;
   stats: (metrics: Record<string, unknown>) => void;
 }
 
@@ -111,6 +114,8 @@ export function decodeHealth() {
     const decodeFps = Number.isFinite(decoded) ? Math.round((decoded * 1000) / ms) : undefined;
     const rx = delta(next.framesReceived, last.framesReceived);
     const shown = delta(next.framesRendered, last.framesRendered);
+    const bufferMs = averageMs(delta(next.jitterBufferDelay, last.jitterBufferDelay),
+      delta(next.jitterBufferEmittedCount, last.jitterBufferEmittedCount));
     return {
       kbps: Math.round((bytes * 8) / ms),
       fps: decodeFps,
@@ -118,8 +123,9 @@ export function decodeHealth() {
       decodeFps,
       presentFps: shown === undefined ? undefined : Math.round(shown * 1000 / ms),
       decodeMs: averageMs(delta(next.totalDecodeTime, last.totalDecodeTime), decoded),
-      bufferMs: averageMs(delta(next.jitterBufferDelay, last.jitterBufferDelay),
-        delta(next.jitterBufferEmittedCount, last.jitterBufferEmittedCount)),
+      bufferMs,
+      // Native video exposes jitter-buffer residence time, not the last frame submitted to the decoder.
+      backlogMs: frame ? next.backlogMs ?? bufferMs : undefined,
       received, lost,
       jitterMs: next.jitter !== undefined && next.jitter >= 0 && Number.isFinite(next.jitter)
         ? next.jitter * 1000 : undefined,
@@ -287,8 +293,9 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
         }
       });
       if (data.received + data.lost > 0) {
-        const { received, lost, jitterMs, nack } = data;
-        feedback = { received, lost, rttMs, jitterMs: jitterMs === undefined ? undefined : Math.round(jitterMs), nack };
+        const { received, lost, jitterMs, nack, backlogMs } = data;
+        feedback = { received, lost, rttMs, jitterMs: jitterMs === undefined ? undefined : Math.round(jitterMs), nack,
+          backlogMs: backlogMs === undefined ? undefined : Math.round(backlogMs) };
         lastFeedback = performance.now();
       }
       hooks.stats({ ...data, rttMs, protocol: 'webrtc',
@@ -354,6 +361,7 @@ export function openReceiver(probe: HTMLVideoElement, hooks: Hooks) {
         directReady = true;
         if (!playing) present();
         else if (recovery) resumeFrame();
+        else hooks.draw?.();
       }, useVideo, () => { if (playing) suspend(); }, legacy?.signal);
     } catch {
       useVideo('transform');

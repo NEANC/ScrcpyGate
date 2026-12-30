@@ -108,8 +108,11 @@ simultaneously active devices when assigning budgets. This is a target, not
 a traffic shaper or an Internet speed test.
 
 Auto uses the modified scrcpy 5.1 server documented in THIRD_PARTY.md.
-The shared encoder responds to viewer count, measured compressed output,
-WebSocket round-trip delay, queue pressure and WebRTC packet loss, jitter and retransmission requests.
+The shared encoder responds to viewer count, measured viewer traffic, sustained
+encoder overshoot, playback backlog, WebSocket round-trip delay and WebRTC
+packet loss, jitter and retransmission requests. Open **Stream diagnostics**
+to compare the encoder target, encoded video, total device egress and local
+receive rate, or to check control write time alongside the next displayed frame.
 Viewers that do not answer probes still count toward the shared budget and
 queue checks. A lone missed reply does not reduce quality when another
 viewer has fresh, healthy feedback. Measured congestion still applies and

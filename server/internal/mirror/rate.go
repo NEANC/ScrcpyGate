@@ -10,13 +10,53 @@ const evidenceAge = 2500 * time.Millisecond
 
 type rateState struct {
 	ceiling, target, budget, fanout int
-	prefer, used                    bool
-	sampleAt, hold, next            time.Time
-	bytes                           uint64
-	rates                           [2]int
-	windows                         int
+	prefer                          bool
+	used, hold, next                time.Time
 	done                            chan struct{}
 }
+type traffic struct {
+	at              time.Time
+	bytes, sent     uint64
+	encoded, egress [2]int
+	windows         int
+	missing         bool
+	slowSource      bool
+}
+
+// Sent counts successful WS video writes, including startup replays, independently of queue removal.
+func (s *Session) Sent(n int) { s.wsBytes.Add(uint64(n)) }
+
+// measure samples the same interval for encoder output and all viewer transports under s.mu.
+func (s *Session) measure(now time.Time) {
+	t := &s.traffic
+	if len(s.viewers) == 0 {
+		*t = traffic{}
+		return
+	}
+	delta := now.Sub(t.at)
+	if delta < 2900*time.Millisecond {
+		return
+	}
+	sent, valid := s.wsBytes.Load(), true
+	if bridge := s.source.RTC; bridge != nil {
+		out, ok := bridge.Sent()
+		sent += out
+		valid = ok
+	}
+	if !t.at.IsZero() {
+		bps := func(n uint64) int { return int(float64(n) * 8 / delta.Seconds()) }
+		t.encoded = [2]int{bps(s.total - t.bytes), t.encoded[0]}
+		t.egress = [2]int{-1, t.egress[0]}
+		if valid && !t.missing && sent >= t.sent {
+			t.egress[0] = bps(sent - t.sent)
+		}
+		t.windows++
+		lag, active := s.sourceLag(now)
+		t.slowSource = active && lag >= 350*time.Millisecond
+	}
+	t.at, t.bytes, t.sent, t.missing = now, s.total, sent, !valid
+}
+
 type feedback struct {
 	token                   string
 	sent, received, mediaAt time.Time
@@ -57,6 +97,9 @@ func (s *Session) Ack(v *Viewer, token string, now time.Time, rtc bool, media ma
 		return
 	}
 	f.token = ""
+	if now.Sub(f.received) >= evidenceAge {
+		f.bad = 0
+	}
 	f.received = now
 	if f.media != rtc {
 		f.media = rtc
@@ -95,7 +138,8 @@ func (s *Session) Ack(v *Viewer, token string, now time.Time, rtc bool, media ma
 		}
 		bad = rtt > f.baseline+120*time.Millisecond || rtt > 450*time.Millisecond
 	}
-	if bad {
+	lag := media["backlogMs"]
+	if bad || lag >= 350 && lag <= 60000 {
 		f.bad = min(3, f.bad+1)
 	} else {
 		f.bad = 0
@@ -128,13 +172,10 @@ func (f *feedback) fresh(now time.Time) bool {
 	return now.Sub(f.received) < evidenceAge
 }
 
-// evaluate projects the same compressed stream onto the current fanout, including spectators.
-func (r *rateState) evaluate(now time.Time, total uint64, viewers map[string]*Viewer, user, client string) int {
+// evaluate shares the target across all viewers and checks the actual outbound rate.
+func (r *rateState) evaluate(now time.Time, t traffic, viewers map[string]*Viewer, user, client string) int {
 	n := len(viewers)
 	if n == 0 {
-		r.sampleAt = time.Time{}
-		r.windows = 0
-		r.rates = [2]int{}
 		r.fanout = 0
 		return r.target
 	}
@@ -142,18 +183,6 @@ func (r *rateState) evaluate(now time.Time, total uint64, viewers map[string]*Vi
 		r.hold = now.Add(2 * time.Second)
 	}
 	r.fanout = n
-	if r.sampleAt.IsZero() {
-		r.sampleAt = now
-		r.bytes = total
-	}
-	if delta := now.Sub(r.sampleAt); delta >= 2900*time.Millisecond {
-		r.rates[1] = r.rates[0]
-		r.rates[0] = int(float64(total-r.bytes) * 8 / delta.Seconds())
-		r.windows++
-		r.sampleAt = now
-		r.bytes = total
-		r.used = false
-	}
 	var controller *Viewer
 	if r.prefer && client != "" && n > 1 {
 		for _, v := range viewers {
@@ -169,7 +198,15 @@ func (r *rateState) evaluate(now time.Time, total uint64, viewers map[string]*Vi
 			controller = nil
 		}
 	}
-	bad := !r.used && r.rates[0]*n > r.budget*11/10
+	// Tolerate isolated keyframes. A misbehaving encoder can exceed the preset even on an idle uplink.
+	overshoot := min(t.encoded[0], t.encoded[1]) > r.ceiling*12/10
+	// Older bridges lack counters. Keep a conservative estimate only for control, never for display.
+	for i, out := range t.egress {
+		if out < 0 {
+			t.egress[i] = t.encoded[i] * n
+		}
+	}
+	bad := t.at != r.used && (t.slowSource || overshoot || t.egress[0] > r.budget*11/10)
 	known, healthy := false, false
 	missed, weak, strong := 0, 0, 0
 	for _, v := range viewers {
@@ -203,8 +240,9 @@ func (r *rateState) evaluate(now time.Time, total uint64, viewers map[string]*Vi
 		healthy = healthy || fresh && f.bad == 0 && !queued
 	}
 	bad = bad || weak >= 2 || weak == 1 && strong < 2 || missed > 1 || missed == 1 && !healthy
-	projected := max(r.rates[0], r.rates[1]) * n
-	healthy = r.windows > 0 && weak == 0 && (healthy || !known) && projected <= r.budget*85/100 && (r.windows >= 2 || projected <= r.budget/2)
+	out := max(t.egress[0], t.egress[1])
+	healthy = t.windows > 0 && weak == 0 && (healthy || !known) && max(t.encoded[0], t.encoded[1]) <= r.ceiling &&
+		out <= r.budget*85/100 && (t.windows >= 2 || out <= r.budget/2)
 	return r.decide(n, bad, healthy, now)
 }
 
@@ -216,14 +254,18 @@ func (s *Session) adjust(src *Source, now time.Time) {
 		user, client = s.manager.Owner(s.id)
 	}
 	s.mu.Lock()
-	if src != s.source || now.Before(r.next) {
+	if src != s.source {
 		s.mu.Unlock()
 		return
 	}
-	target := r.evaluate(now, s.total, s.viewers, user, client)
-	cut := r.rates[0]*len(s.viewers) > r.budget*11/10
+	s.measure(now)
+	if now.Before(r.next) {
+		s.mu.Unlock()
+		return
+	}
+	target := r.evaluate(now, s.traffic, s.viewers, user, client)
 	if target == r.target {
-		r.used = r.used || cut
+		r.used = s.traffic.at
 		s.mu.Unlock()
 		return
 	}
@@ -237,7 +279,7 @@ func (s *Session) adjust(src *Source, now time.Time) {
 	defer s.mu.Unlock()
 	if src == s.source {
 		r.target = target
-		r.used = r.used || cut
+		r.used = s.traffic.at
 		r.next = now.Add(1900 * time.Millisecond)
 	}
 }

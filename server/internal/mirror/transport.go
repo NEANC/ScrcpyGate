@@ -2,6 +2,7 @@ package mirror
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -30,15 +31,16 @@ type Options struct {
 	Auto     bool   `json:"-"`
 }
 type Source struct {
-	Video, Control net.Conn
-	Options        Options
-	Close          func()
-	writer         sync.Mutex
-	touches        map[uint64][32]byte
-	rate           *rateState
-	RTC            *rtc.Stream
-	Fallback       string
-	syncRequests   chan struct{}
+	Video        io.Reader
+	Control      net.Conn
+	Options      Options
+	Close        func()
+	writer       sync.Mutex
+	touches      map[uint64][32]byte
+	rate         *rateState
+	RTC          *rtc.Stream
+	Fallback     string
+	syncRequests chan struct{}
 }
 
 // RequestSyncFrame coalesces viewer recovery hints for the shared encoder.
@@ -233,11 +235,11 @@ func dialVideo(ctx context.Context, dial func(context.Context) (net.Conn, error)
 }
 
 // Open retries a failed vendor encoder once with Android's default encoder.
-func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d device.Device, codec *device.Codec, opts Options, hub *rtc.Hub) (*Source, error) {
+func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d device.Device, status device.Status, opts Options, hub *rtc.Hub) (*Source, error) {
 	if !device.Valid(d.Address, "") {
 		return nil, errors.New("invalid scrcpy target")
 	}
-	name, bitrate, mode := codec.Resolve(opts.Bitrate, c.String("SCRCPY_BITRATE_MODE", "auto"))
+	name, bitrate, mode := status.Resolve(opts.Bitrate, c.String("SCRCPY_BITRATE_MODE", "auto"), opts.Auto && opts.Mode == "raw")
 	opts.Bitrate = bitrate
 	var rate *rateState
 	if opts.Auto {
@@ -247,27 +249,36 @@ func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d 
 	}
 	o := opts
 	if name != "" {
-		o.Size, o.FPS = codec.Limits(opts.Size, opts.FPS, false)
+		o.Size, o.FPS = status.Codec.Limits(opts.Size, opts.FPS, false)
 	}
 	var src *Source
 	var e error
+	// Retry an encoder rejection on the same transport before considering a WS fallback.
+	start := func(bridge *rtc.Hub) (*Source, error) {
+		src, err := startADB(ctx, c, root, adb, d, name, mode, o, bridge)
+		if err == errCBR && ctx.Err() == nil {
+			mode = "auto"
+			return startADB(ctx, c, root, adb, d, name, mode, o, bridge)
+		}
+		return src, err
+	}
 	fallback := ""
 	if !rtc.Enabled(c, d.Address) {
 		fallback = "disabled"
 	} else if hub != nil && o.Mode == "raw" {
-		src, e = startADB(ctx, c, root, adb, d, name, mode, o, hub)
+		src, e = start(hub)
 		if e != nil {
 			fallback = rtc.FallbackReason(e)
 		}
 	}
 	if src == nil && ctx.Err() == nil {
-		src, e = startADB(ctx, c, root, adb, d, name, mode, o, nil)
+		src, e = start(nil)
 	}
 	if src == nil && e == nil {
 		return nil, ctx.Err()
 	}
 	if e != nil && name != "" && ctx.Err() == nil {
-		o.Size, o.FPS = codec.Limits(opts.Size, opts.FPS, true)
+		o.Size, o.FPS = status.Codec.Limits(opts.Size, opts.FPS, true)
 		src, e = startADB(ctx, c, root, adb, d, "", "auto", o, nil)
 	}
 	if e == nil {
@@ -276,6 +287,8 @@ func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d 
 	}
 	return src, e
 }
+
+var errCBR = errors.New("CBR encoder did not produce a keyframe")
 
 // startADB owns a unique remote JAR, abstract socket and process for one capture.
 func startADB(parent context.Context, c *config.Config, root string, adb device.ADB, d device.Device, encoder, mode string, o Options, hub *rtc.Hub) (*Source, error) {
@@ -375,8 +388,20 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 	workers.Go(func() { <-ctx.Done(); video.Close(); control.Close() })
 	// The control channel may reach EOF before the last buffered video frames.
 	workers.Go(func() { io.Copy(io.Discard, control) })
-	ready = true
 	src := &Source{Video: video, Control: control, Options: o, Close: stop, RTC: stream}
+	if o.Auto && o.Mode == "raw" && mode == "cbr" {
+		// Android may accept both sockets before rejecting MediaFormat. Replay the verified GOP prefix.
+		var prefix bytes.Buffer
+		d := decoder{emit: func(Frame) {}}
+		timeout := min(5.0, max(0.25, c.Float("SCRCPY_STREAM_HEALTH_TIMEOUT", 5)))
+		video.SetReadDeadline(time.Now().Add(time.Duration(timeout * float64(time.Second))))
+		if d.framed(io.TeeReader(io.LimitReader(video, maxPacket), &prefix), false, true) != nil {
+			return nil, errCBR
+		}
+		video.SetReadDeadline(time.Time{})
+		src.Video = io.MultiReader(&prefix, video)
+	}
+	ready = true
 	if syncFrame {
 		src.syncRequests = make(chan struct{}, 1)
 		workers.Go(func() { src.syncLoop(ctx) })

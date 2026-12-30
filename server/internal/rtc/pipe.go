@@ -17,6 +17,7 @@ type Message = map[string]any
 type event struct {
 	Type, ID, Stream, Peer, SDP string
 	Port                        int
+	Sent                        uint64
 }
 type pipe struct {
 	cmd         *exec.Cmd
@@ -28,7 +29,7 @@ type pipe struct {
 	mu          sync.Mutex
 	writer      sync.Mutex
 	pending     map[string]chan event
-	syncs       map[string]chan struct{}
+	streams     map[string]*Stream
 	users       int
 }
 
@@ -51,14 +52,14 @@ func launch(binary string, args ...string) (*pipe, error) {
 		out.Close()
 		return nil, e
 	}
-	p := &pipe{cmd: cmd, stdin: in, events: make(chan event, 8), done: make(chan struct{}), pending: map[string]chan event{}, syncs: map[string]chan struct{}{}}
+	p := &pipe{cmd: cmd, stdin: in, events: make(chan event, 8), done: make(chan struct{}), pending: map[string]chan event{}, streams: map[string]*Stream{}}
 	go p.drain(out)
 	return p, nil
 }
 
 // launchStream connects the existing signaling protocol to a full-duplex ADB shell stream.
 func launchStream(stream io.ReadWriteCloser) *pipe {
-	p := &pipe{stdin: stream, stream: stream, events: make(chan event, 8), done: make(chan struct{}), pending: map[string]chan event{}, syncs: map[string]chan struct{}{}}
+	p := &pipe{stdin: stream, stream: stream, events: make(chan event, 8), done: make(chan struct{}), pending: map[string]chan event{}}
 	go p.drain(stream)
 	return p
 }
@@ -80,10 +81,16 @@ func (p *pipe) drain(out io.ReadCloser) {
 		}
 		p.mu.Lock()
 		switch {
+		case ev.Type == "egress":
+			if s := p.streams[ev.Stream]; s != nil {
+				s.sent, s.reported = ev.Sent, time.Now()
+			}
 		case ev.Type == "sync":
-			select {
-			case p.syncs[ev.Stream] <- struct{}{}:
-			default:
+			if s := p.streams[ev.Stream]; s != nil {
+				select {
+				case s.Sync <- struct{}{}:
+				default:
+				}
 			}
 		case ev.ID != "":
 			select {

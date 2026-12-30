@@ -204,6 +204,7 @@ const diagnostics = computed(() => {
     s.kbps != null ? s.kbps + ' kbps' : '',
     s.fps != null ? s.fps + ' fps' : '',
     s.rttMs != null ? 'RTT ' + s.rttMs + ' ms' : '',
+    s.behind ? t('画面积压', 'Video delayed') : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -214,6 +215,14 @@ const readings = computed(() => {
   const s = stats.value;
   const gateway = s.cadence as Record<string, number> | undefined;
   return [
+    [t('编码目标', 'Encoder target'), gateway?.targetKbps, 'kbps'],
+    [t('实际编码', 'Encoded video'), gateway?.encodedKbps, 'kbps'],
+    [t('设备总出口', 'All viewers'), gateway?.egressKbps, 'kbps'],
+    [t('本端接收', 'This viewer'), s.kbps, 'kbps'],
+    [t('控制写入往返', 'Control write RTT'), s.controlMs, 'ms'],
+    [t('操作至回执后首帧', 'Input to frame after receipt'), s.nextFrameMs, 'ms'],
+    [t('上游积压增量', 'Upstream delay increase'), gateway?.sourceLagMs, 'ms'],
+    [s.player === 'webcodecs' ? t('待绘制时长', 'Pending video') : t('播放缓冲', 'Playback buffer'), s.backlogMs, 'ms'],
     [t('网关帧率', 'Gateway'), gateway?.gatewayFrames, 'fps'],
     [t('接收帧率', 'Received'), s.rxFps, 'fps'],
     [t('解码帧率', 'Decoded'), s.decodeFps, 'fps'],
@@ -224,7 +233,7 @@ const readings = computed(() => {
     [t('平均解码耗时', 'Mean decode time'), s.decodeMs, 'ms'],
     ...(s.protocol === 'webrtc' ? [
       [t('网络抖动', 'Network jitter'), typeof s.jitterMs === 'number' ? Math.round(s.jitterMs * 10) / 10 : undefined, 'ms'],
-      [t('抖动缓冲耗时', 'Jitter buffer delay'), s.bufferMs, 'ms'],
+      ...(s.player === 'webcodecs' ? [[t('抖动缓冲耗时', 'Jitter buffer delay'), s.bufferMs, 'ms']] : []),
       [t('丢包率', 'Packet loss'), s.lossPct, '%'],
       [t('重传请求', 'Retransmission requests'), s.nack, 'NACK'],
     ] : []),
@@ -587,7 +596,7 @@ onBeforeUnmount(() => {
             <dt>{{ item.label }}</dt><dd>{{ item.reading }}</dd>
           </div>
         </dl>
-        <small class="muted">{{ t('静止画面可能没有新帧。横线表示本次没有可用数据。', 'A still screen may produce no frames. A dash means no sample is available.') }}</small>
+        <small class="muted">{{ t('回执表示网关已写入控制指令。后续首帧可能与操作无关。静止画面可能没有新帧，横线表示暂无数据。', 'A receipt confirms the gateway wrote the command. The next frame may be unrelated. A still screen may produce no frames. A dash means no sample is available.') }}</small>
       </div>
     </Dialog>
     <SendText v-if="textOpen" :recipients="syncNames ?? [device.name]" @close="textOpen = false" @send="sendText" />

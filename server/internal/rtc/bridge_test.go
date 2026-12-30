@@ -94,6 +94,17 @@ func TestBridge(t *testing.T) {
 		t.Fatal("ICE restart", e)
 	}
 	a.Detach("watch")
+	// A departed viewer's DTLS traffic must survive the next report, without counting the device.
+	until := time.Now().Add(2500 * time.Millisecond)
+	for {
+		if sent, ok := a.Sent(); ok && sent > 0 {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("missing ICE egress after detach")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	if _, e = a.Answer(ctx, "peer", "invalid", false); e == nil {
 		t.Fatal("invalid offer")
 	}

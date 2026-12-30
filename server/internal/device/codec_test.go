@@ -13,6 +13,45 @@ import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 )
 
+// TestResolveMode preserves fixed presets, explicit VBR and unidentified encoder defaults.
+func TestResolveMode(t *testing.T) {
+	c := &Codec{Name: "vendor.avc", Min: 100000, Max: 2000000, VBR: true}
+	check := func(auto bool, mode, want string) {
+		t.Helper()
+		if name, rate, got := (Status{Codec: c}).Resolve(3000000, mode, auto); name != c.Name || rate != c.Max || got != want {
+			t.Fatal(name, rate, got)
+		}
+	}
+	check(true, "auto", "auto")
+	c.CBR = true
+	check(true, "auto", "cbr")
+	check(false, "auto", "auto")
+	check(true, "vbr", "vbr")
+	c.CBR, c.Name = false, "OMX.google.h264.encoder"
+	check(true, "auto", "cbr")
+	check(true, "vbr", "vbr")
+	check(false, "auto", "auto")
+}
+
+// TestSlowReDroidProbe retains the startup check even when Android times out enumerating codecs.
+func TestSlowReDroidProbe(t *testing.T) {
+	s := Status{probeEnabled: true, fingerprint: "redroid/redroid_x86_64/redroid_x86_64:12/test"}
+	for _, tc := range []struct {
+		auto       bool
+		mode, want string
+	}{
+		{true, "auto", "cbr"}, {true, "vbr", "auto"}, {false, "auto", "auto"},
+	} {
+		if name, rate, got := s.Resolve(1000000, tc.mode, tc.auto); name != "" || rate != 1000000 || got != tc.want {
+			t.Fatal("unexpected default encoder", name, rate, got)
+		}
+	}
+	s.fingerprint = "other/board/device:12/test"
+	if _, _, mode := s.Resolve(1000000, "auto", true); mode != "auto" {
+		t.Fatal("untested vendor forced to CBR")
+	}
+}
+
 // TestVideoEncoderList accepts only actual video encoder entries from the bundled scrcpy server.
 func TestVideoEncoderList(t *testing.T) {
 	out := `[server] List of video encoders:
