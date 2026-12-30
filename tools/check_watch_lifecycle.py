@@ -633,8 +633,28 @@ def check_mirror(page, url):
     assert tiles.first.bounding_box() == before
     fit.click()
     expect(fit).to_have_attribute("aria-pressed", "true")
-    assert tiles.first.bounding_box()["y"] == before["y"]
-    assert tiles.first.bounding_box()["width"] == tiles.last.bounding_box()["width"]
+
+    def fitted_boxes():
+        """The fitted group stays centered inside the padded workspace, even with empty cells."""
+        area = pane.locator(".tiles").bounding_box()
+        boxes = [tile.bounding_box() for tile in tiles.all()]
+        for axis, size in (("x", "width"), ("y", "height")):
+            start = min(box[axis] for box in boxes) - area[axis]
+            end = area[axis] + area[size] - max(box[axis] + box[size] for box in boxes)
+            assert min(start, end) >= -0.5 and abs(start - end) < 1, (area, boxes)
+        return boxes
+
+    first, second, last = fitted_boxes()
+    assert first["width"] == second["width"] == last["width"]
+    assert first["y"] == second["y"] and first["x"] == last["x"]
+    assert last["y"] >= first["y"] + first["height"]
+    page.locator('[data-grid="arrangement"]').select_option("focus")
+    expect(page.locator('[data-grid="featured"]')).to_be_visible()
+    top, left, right = fitted_boxes()
+    assert left["y"] == right["y"] and left["y"] >= top["y"] + top["height"]
+    assert left["width"] == right["width"] and left["x"] + left["width"] <= right["x"]
+    assert abs(top["x"] - left["x"]) < 1
+    assert abs(top["x"] + top["width"] - right["x"] - right["width"]) < 1
     fit.click()
     assert tiles.first.bounding_box() == before
     # Mobile selection stays separate from the desktop console, and restores without control.
