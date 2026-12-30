@@ -261,7 +261,12 @@ func ReadStream(r io.Reader, mode string, emit func(Frame)) error {
 	default:
 		return invalidStream
 	}
-	stream, err := scrcpy.Open(r, mode == "protocol")
+	return d.framed(r, mode == "protocol", false)
+}
+
+// framed can stop at the first IDR with SPS/PPS when testing encoder startup.
+func (d *decoder) framed(r io.Reader, metadata, first bool) error {
+	stream, err := scrcpy.Open(r, metadata)
 	if err != nil {
 		return err
 	}
@@ -276,6 +281,9 @@ func ReadStream(r io.Reader, mode string, emit func(Frame)) error {
 		d.width, d.height = stream.Width, stream.Height
 		if e := d.unit(annexB(packet.Data, packet.Config), packet.PTS, packet.Config, false); e != nil {
 			return e
+		}
+		if first && d.generation != 0 {
+			return nil
 		}
 	}
 }

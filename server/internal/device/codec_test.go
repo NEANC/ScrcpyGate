@@ -13,6 +13,26 @@ import (
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 )
 
+// TestResolveMode preserves fixed presets, explicit VBR and unidentified encoder defaults.
+func TestResolveMode(t *testing.T) {
+	c := &Codec{Name: "vendor.avc", Min: 100000, Max: 2000000, VBR: true}
+	check := func(auto bool, mode, want string) {
+		t.Helper()
+		if name, rate, got := c.Resolve(3000000, mode, auto); name != c.Name || rate != c.Max || got != want {
+			t.Fatal(name, rate, got)
+		}
+	}
+	check(true, "auto", "auto")
+	c.CBR = true
+	check(true, "auto", "cbr")
+	check(false, "auto", "auto")
+	check(true, "vbr", "vbr")
+	c.CBR, c.Name = false, "OMX.google.h264.encoder"
+	check(true, "auto", "cbr")
+	check(true, "vbr", "vbr")
+	check(false, "auto", "auto")
+}
+
 // TestVideoEncoderList accepts only actual video encoder entries from the bundled scrcpy server.
 func TestVideoEncoderList(t *testing.T) {
 	out := `[server] List of video encoders:

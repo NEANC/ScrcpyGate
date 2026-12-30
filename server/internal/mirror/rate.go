@@ -169,7 +169,9 @@ func (r *rateState) evaluate(now time.Time, total uint64, viewers map[string]*Vi
 			controller = nil
 		}
 	}
-	bad := !r.used && r.rates[0]*n > r.budget*11/10
+	// Tolerate isolated keyframes. A misbehaving encoder can exceed the preset even on an idle uplink.
+	overshoot := min(r.rates[0], r.rates[1]) > r.ceiling*12/10
+	bad := !r.used && (overshoot || r.rates[0]*n > r.budget*11/10)
 	known, healthy := false, false
 	missed, weak, strong := 0, 0, 0
 	for _, v := range viewers {
@@ -204,7 +206,8 @@ func (r *rateState) evaluate(now time.Time, total uint64, viewers map[string]*Vi
 	}
 	bad = bad || weak >= 2 || weak == 1 && strong < 2 || missed > 1 || missed == 1 && !healthy
 	projected := max(r.rates[0], r.rates[1]) * n
-	healthy = r.windows > 0 && weak == 0 && (healthy || !known) && projected <= r.budget*85/100 && (r.windows >= 2 || projected <= r.budget/2)
+	healthy = r.windows > 0 && weak == 0 && (healthy || !known) && max(r.rates[0], r.rates[1]) <= r.ceiling &&
+		projected <= r.budget*85/100 && (r.windows >= 2 || projected <= r.budget/2)
 	return r.decide(n, bad, healthy, now)
 }
 
@@ -221,9 +224,8 @@ func (s *Session) adjust(src *Source, now time.Time) {
 		return
 	}
 	target := r.evaluate(now, s.total, s.viewers, user, client)
-	cut := r.rates[0]*len(s.viewers) > r.budget*11/10
 	if target == r.target {
-		r.used = r.used || cut
+		r.used = true
 		s.mu.Unlock()
 		return
 	}
@@ -237,7 +239,7 @@ func (s *Session) adjust(src *Source, now time.Time) {
 	defer s.mu.Unlock()
 	if src == s.source {
 		r.target = target
-		r.used = r.used || cut
+		r.used = true
 		r.next = now.Add(1900 * time.Millisecond)
 	}
 }

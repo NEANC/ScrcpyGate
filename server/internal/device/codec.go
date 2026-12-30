@@ -246,9 +246,13 @@ func (c *Codec) Limits(size, fps int, retry bool) (int, int) {
 }
 
 // Resolve respects the configured bitrate cap even below the probe's usable range.
-func (c *Codec) Resolve(requested int, mode string) (string, int, string) {
+func (c *Codec) Resolve(requested int, mode string, auto bool) (string, int, string) {
 	if c == nil || c.Min > requested || c.Max < 100000 {
 		return "", requested, "auto"
+	}
+	// These Android software encoders can accept CBR even when the probe denies it.
+	if auto && mode != "vbr" && (c.CBR || c.Name == "OMX.google.h264.encoder" || c.Name == "c2.android.avc.encoder") {
+		return c.Name, min(requested, c.Max), "cbr"
 	}
 	if !(mode == "cbr" && c.CBR || mode == "vbr" && c.VBR) {
 		mode = "auto"

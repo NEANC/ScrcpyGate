@@ -126,6 +126,22 @@ func TestRateIntervals(t *testing.T) {
 	}
 }
 
+// TestEncoderOvershoot distinguishes a single large IDR from a sustained violation of the preset.
+func TestEncoderOvershoot(t *testing.T) {
+	now := time.Now()
+	r := rateState{ceiling: 1000000, target: 1000000, budget: 8000000, sampleAt: now}
+	viewers := map[string]*Viewer{"a": {Frames: make(chan []byte, 1)}}
+	var total uint64
+	for i, bps := range []int{2000000, 900000, 1800000, 1800000, 1050000, 1050000} {
+		now = now.Add(3 * time.Second)
+		total += uint64(bps) * 3 / 8
+		r.target = r.evaluate(now, total, viewers, "", "")
+		if want := []int{1000000, 1000000, 1000000, 700000, 700000, 700000}[i]; r.target != want {
+			t.Fatalf("window %d: got %d, want %d", i, r.target, want)
+		}
+	}
+}
+
 // TestRecovery keeps the minimum below the preset when there is insufficient bandwidth per viewer.
 func TestRecovery(t *testing.T) {
 	r := rateState{ceiling: 2200000, budget: 800000, target: 500000}
