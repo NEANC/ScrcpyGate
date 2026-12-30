@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/framebus"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/storage"
 	"maps"
 	"math"
@@ -55,6 +56,11 @@ func (m *Manager) Get(ref string) (Device, error) {
 	}
 	e = m.DB.QueryRow("SELECT id,name,coalesce(nullif(address,''),id),enabled FROM devices WHERE id=?", id).Scan(&d.ID, &d.Name, &d.Address, &d.Enabled)
 	return d, e
+}
+
+// Encoder resolves the same device overrides for discovery and capture.
+func (m *Manager) Encoder(id string) *config.Config {
+	return m.cfg.Encoder(m.DB.Setting("runtime_options_v1:"+id, "{}"))
 }
 
 // Status is an immutable copy of the latest completed probe.
@@ -182,6 +188,10 @@ func (m *Manager) check(ctx context.Context, id string, force, capture, connect 
 	}
 	now := time.Now().Unix()
 	probe := m.cfg.Bool("SCRCPY_CODEC_PROBE", true)
+	// A direct stream never needs codec-probe.jar or scrcpy --list-encoders.
+	if probe && framebus.Directory(m.cfg, d.Address) != "" && framebus.VideoEnabled(m.Encoder(id), d.Address) {
+		probe = false
+	}
 	ttl := m.cfg.Int("cache_seconds", 86400)
 	if old.Codec == nil {
 		ttl = m.cfg.Int("retry_seconds", 300)

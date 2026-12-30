@@ -112,3 +112,12 @@ describe('mirror device model', () => {
     expect(canControlDevice(normalizeDevice({ id: 'c', can_control: false }))).toBe(false);
   });
 });
+
+it('keeps a local FrameBus stream usable independently of the ADB heartbeat', () => {
+  const local = { id: 'a', adb_ok: false, framebus: true, video_source: 'framebus', framebus_ready: true };
+  expect(normalizeDevice(local)).toMatchObject({ online: true, videoSource: 'framebus' });
+  expect(normalizeDevice({ ...local, enabled: false }).online).toBe(false);
+  expect(normalizeDevice({ ...local, framebus_ready: false }).online).toBe(false);
+  expect(normalizeDevice({ ...local, video_source: 'scrcpy' }).online).toBe(false);
+  expect(normalizeDevice({ ...local, session: { video_source: 'scrcpy' } }).videoSource).toBe('scrcpy');
+});

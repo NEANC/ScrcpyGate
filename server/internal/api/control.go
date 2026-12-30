@@ -235,6 +235,12 @@ func (s *Server) wheelMode(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "device denied")
 		return
 	}
+	if session := s.mirrors.Session(d.ID); session != nil {
+		if _, _, source := session.Bridge(); source == "framebus" {
+			reply(w, 200, M{"touch": true})
+			return
+		}
+	}
 	dump, e := s.devices.ADB.Command(r.Context(), d.Address, time.Second, "shell", "dumpsys window | grep -E 'mCurrentFocus=|mFocusedApp='")
 	reply(w, 200, M{"touch": e == nil && touchWheel(dump)})
 }

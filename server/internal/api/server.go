@@ -42,6 +42,7 @@ type Server struct {
 	devices      *device.Manager
 	mirrors      *mirror.Manager
 	leaseMu      [64]sync.Mutex
+	frameSlots   chan struct{}
 	alasWrite    sync.Mutex
 	relayMu      sync.Mutex
 	relayWake    chan struct{}
@@ -69,7 +70,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	if e != nil {
 		return nil, e
 	}
-	s := &Server{Mux: chi.NewRouter(), db: db, cfg: c, events: events, guard: g, root: root, version: strings.TrimPrefix(pages.Version, "v"), cookie: "wsid"}
+	s := &Server{frameSlots: make(chan struct{}, 2), Mux: chi.NewRouter(), db: db, cfg: c, events: events, guard: g, root: root, version: strings.TrimPrefix(pages.Version, "v"), cookie: "wsid"}
 	if c.Bool("SESSION_COOKIE_SECURE", false) || strings.HasPrefix(c.String("PUBLIC_BASE_URL", ""), "https://") {
 		s.cookie = "__Host-wsid"
 	}

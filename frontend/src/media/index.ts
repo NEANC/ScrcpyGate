@@ -82,6 +82,18 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   let destroyed = false;
   let generation = 0;
   let protocol = 'pending';
+  let frameBus = false;
+  // INP1 accepts keys, touch and Back. Reject paste, panel commands and
+  // native wheel packets before sending locally or to a synchronized viewer.
+  function supportsInput(data: ArrayBuffer) {
+    if (!frameBus) return true;
+    const type = new Uint8Array(data)[0];
+    if (type === 2 || type === 4) return true;
+    if (type !== 0 || data.byteLength !== 14) return false;
+    const view = new DataView(data);
+    const code = view.getUint32(2);
+    return code > 0 && code <= 304 && view.getBigUint64(6) === 0n;
+  }
   let lastSequence: number | null = null;
   let lastGeneration: number | null = null;
   let awaitingKeyframe = true;
@@ -342,7 +354,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
 
   /** 同步目标单独掉线时只释放该目标收到的操作，恢复后忽略旧手势。 */
   function receiveSynced(data: ArrayBuffer) {
-    if (!owned || !surface) return;
+    if (!owned || !surface || !supportsInput(data)) return;
     const packet = remapInput(data, surface);
     if (!packet) return;
     const view = new DataView(packet);
@@ -481,8 +493,9 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         if (!videoSocket) return;
         viewerId = String(message.client_id || '');
         bindControl();
+        frameBus = message.video_upstream === 'framebus';
         protocol = String(message.video_transport || 'legacy-annexb');
-        options.onStats?.({ protocol, session: message.session, rtcFallback: message.rtc_fallback_reason });
+        options.onStats?.({ protocol, session: message.session, upstream: message.video_upstream, rtcFallback: message.rtc_fallback_reason });
         options.onState('starting');
         nextReset = 0;
         useNative = !options.grid && !!options.mountCanvas && protocol === 'raw-v2' && message.video_codec === 'h264' && nativePlayback();
@@ -749,7 +762,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     acquire,
     release,
     send(data) {
-      if (!owned || !surface) return false;
+      if (!owned || !surface || !supportsInput(data)) return false;
       const sent = sendToSocket(controlSocket, data);
       if (!sent && !clearing) release();
       if (sent) {
@@ -787,10 +800,10 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       clearing = false;
     },
     keyboard() {
-      keyboard?.open();
+      if (!frameBus) keyboard?.open();
     },
     text(value) {
-      if (!owned || !value) return;
+      if (!owned || !value || frameBus) return;
       const encoder = new TextEncoder();
       let chunk = '';
       let size = 0;

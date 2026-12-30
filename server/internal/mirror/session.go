@@ -198,6 +198,10 @@ func (s *Session) launch(d device.Device, o Options) error {
 	}
 	s.target = key
 	s.source = src
+	if src.Options.FrameBus {
+		// FBV1 always uses framed H.264, including for saved legacy profiles.
+		o.Mode, o.FrameBus = "raw", true
+	}
 	s.options = o
 	s.epoch++
 	s.started = time.Now()
@@ -456,7 +460,14 @@ func (s *Session) change(d device.Device, o Options, user, client string, force 
 		result["effective"] = s.options
 		return result
 	}
-	s.closeSource(s.options.Mode == o.Mode)
+	sourceChanged := s.options.FrameBus != o.FrameBus
+	if sourceChanged {
+		// A different upstream changes both the video hello and input capabilities.
+		for _, viewer := range s.viewers {
+			viewer.Interrupted = true
+		}
+	}
+	s.closeSource(!sourceChanged && s.options.Mode == o.Mode)
 	if e := s.launch(d, o); e != nil {
 		for _, v := range s.viewers {
 			s.leave(v)
@@ -786,7 +797,14 @@ func (s *Session) Snapshot(public string) M {
 			health = "warming"
 		}
 	}
-	return M{"device_id": public, "running": s.source != nil, "clients": count, "viewer_count": count, "pending_viewers": len(s.pending), "client_drops": drops, "client_queue_bytes": queued,
+	snapshot := M{"device_id": public, "running": s.source != nil, "clients": count, "viewer_count": count, "pending_viewers": len(s.pending), "client_drops": drops, "client_queue_bytes": queued,
 		"stream_mode": s.options.Mode, "stream_health": health, "last_error": s.lastError, "parse_failures": s.parseFailures, "discarded_frames": s.discarded, "resync_count": s.resyncs, "video": actual, "video_options": actual, "frame_sequence": s.last.Seq, "config_generation": s.last.Generation,
 		"last_keyframe_at": s.lastKey, "cache_peak_bytes": s.peak, "published_frame_count": s.last.Seq, "stream_started_at": s.started.Unix(), "epoch": s.epoch, "width": s.last.Width, "height": s.last.Height}
+	if s.source != nil {
+		snapshot["video_source"] = "scrcpy"
+		if actual.FrameBus {
+			snapshot["video_source"] = "framebus"
+		}
+	}
+	return snapshot
 }

@@ -90,6 +90,8 @@ const groupName = (key: string) =>
     sessions: t('会话策略', 'Session policy'),
   })[key] ?? key;
 
+const sourceLabel = (direct: Value) => direct === true ? t('FrameBus 直连', 'FrameBus direct') : 'scrcpy';
+
 // Load only the runtime settings owned by the current page and optional device.
 async function load() {
   const revision = ++loadRevision;
@@ -266,17 +268,27 @@ onMounted(() => {
             {{ t(field.zh, field.en) }}
 
             <small class="muted">
-              {{ t('默认', 'Default') }} · {{ String(field.default) }}
+              {{ t('默认', 'Default') }} · {{ field.name === 'framebus_video' ? sourceLabel(field.default) : String(field.default) }}
             </small>
           </label>
+          <select
+            v-if="field.name === 'framebus_video'"
+            :id="`runtime-${area}-${field.name}`"
+            v-model="draft[field.name]"
+            :disabled="busy"
+            @change="change(field)"
+          >
+            <option :value="false">scrcpy</option>
+            <option :value="true">{{ sourceLabel(true) }}</option>
+          </select>
           <input
-            v-if="field.kind === 'bool'"
+            v-else-if="field.kind === 'bool'"
             :id="`runtime-${area}-${field.name}`"
             v-model="draft[field.name]"
             class="switch"
             role="switch"
             type="checkbox"
-            :disabled="busy || (field.name === 'SG_RTC_ENABLED' && data.ws_only)"
+            :disabled="busy || (field.name === 'SG_RTC_ENABLED' && data.ws_only) || (field.name === 'webrtc' && draft.framebus_video === true)"
             @change="change(field)"
           />
           <textarea
@@ -333,6 +345,16 @@ onMounted(() => {
           </span>
           <span v-else-if="field.name === 'SG_RTC_ENABLED' && data.ws_only" class="muted">
             {{ t('部署模式已禁用 WebRTC', 'WebRTC is disabled by deployment') }}
+          </span>
+          <span v-else-if="field.name === 'framebus_video'" class="muted">
+            {{ draft.framebus_video
+              ? t('从原生 FrameBus 取帧，由本机编码后通过 WebSocket 播放。支持触控和按键，直连失败时不会自动启动 scrcpy。',
+                  'Captures FrameBus frames and streams locally encoded video over WebSocket. Supports touch and keys. No automatic scrcpy fallback.')
+              : t('通过 ADB 启动 scrcpy 视频服务。', 'Starts scrcpy video over ADB.') }}
+            {{ t('保存后，原有观看端全部退出再开始投屏即可切换。', 'After saving, stop all viewers and start a new stream to switch.') }}
+          </span>
+          <span v-else-if="field.name === 'webrtc' && draft.framebus_video" class="muted">
+            {{ t('此选项仅在 scrcpy 模式下生效。', 'This option applies only to scrcpy.') }}
           </span>
           <span v-else-if="field.name === 'SG_RTC_LAN_IP'" class="muted">
             <strong v-if="draft.SG_RTC_LAN_IP" class="block">UDP {{ draft.SG_RTC_LAN_IP }}:{{ data.rtc_udp_port }}</strong>

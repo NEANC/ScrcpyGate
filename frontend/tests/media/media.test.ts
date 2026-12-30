@@ -108,12 +108,12 @@ function setup(mountRtc?: () => Promise<HTMLVideoElement>, playback?: Pick<Viewe
 }
 
 // Deliver a real frame before exercising an authorized control socket.
-async function play(viewer: Viewer) {
+async function play(viewer: Viewer, upstream = 'adb-direct') {
   vi.stubGlobal('fetch', async () => Response.json({ ok: true, viewer_token: 'test' }));
   await viewer.start();
   const socket = sockets.at(-1)!;
   socket.open();
-  socket.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2' }));
+  socket.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2', video_upstream: upstream }));
   socket.message(packet(1));
   await vi.dynamicImportSettled();
 }
@@ -584,6 +584,31 @@ describe('Viewer lifecycle and input', () => {
     const up = new DataView(sockets[1].sent.at(-1) as ArrayBuffer);
     viewer.destroy();
     expect([up.getUint8(1), up.getUint16(18), up.getUint16(20)]).toEqual([1, 720, 1280]);
+  });
+
+  it('filters unsupported local and synchronized commands without releasing direct controls', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const devices = [setup().viewer, setup().viewer];
+    for (const [i, viewer] of devices.entries()) {
+      await play(viewer, i ? 'adb-direct' : 'framebus');
+      const acquired = viewer.acquire();
+      sockets.at(-1)!.open();
+      sockets.at(-1)!.message(JSON.stringify({ type: 'control_lock', ok: true }));
+      await acquired;
+    }
+    setTargets(() => devices);
+    const packets = (i: number) => sockets[i].sent.filter(p => p instanceof ArrayBuffer);
+    devices[0].text('粘贴');
+    expect(devices[0].send(Uint8Array.of(5).buffer)).toBe(false);
+    expect(packets(3)).toHaveLength(0);
+    devices[1].text('paste');
+    expect(packets(1)).toHaveLength(0);
+    expect(packets(3)).toHaveLength(1);
+    devices[0].key(4);
+    expect(packets(1)).toHaveLength(2);
+    expect(packets(3)).toHaveLength(3);
+    expect(devices[0].owned).toBe(true);
+    devices.forEach(v => v.destroy());
   });
 
   it('releases a synchronized press once before a target leaves and keeps outsiders independent', async () => {

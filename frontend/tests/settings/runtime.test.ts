@@ -120,3 +120,33 @@ it('loads a selected runtime area and saves an explicit partial replacement with
   );
   page.unmount();
 });
+
+it('selects a video source per mapped device and preserves inherited defaults', async () => {
+  const model = {
+    area: 'quality', revision: 'mode', values: {},
+    fields: [
+      { name: 'framebus_video', group: 'encoder', kind: 'bool', zh: '投屏来源', default: true },
+      { name: 'webrtc', group: 'encoder', kind: 'bool', zh: 'WebRTC 视频', default: true },
+    ],
+  };
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, opts: RequestInit) => {
+    if (opts.method === 'PUT') model.values = JSON.parse(String(opts.body)).values;
+    return Response.json(model);
+  }));
+  const page = mount(Runtime, { props: { area: 'quality', deviceId: 'dev' } });
+  await flushPromises();
+  const select = page.get('select#runtime-quality-framebus_video');
+  expect(select.text()).toContain('FrameBus 直连');
+  expect(page.get('#runtime-quality-webrtc').attributes('disabled')).toBeDefined();
+  await select.setValue('false');
+  expect(page.get('#runtime-quality-webrtc').attributes('disabled')).toBeUndefined();
+  await page.get('form').trigger('submit');
+  await flushPromises();
+  expect(model.values).toEqual({ framebus_video: false });
+  await page.get('button[aria-label*="恢复默认"]').trigger('click');
+  await page.get('form').trigger('submit');
+  await flushPromises();
+  expect(model.values).toEqual({});
+  expect((select.element as HTMLSelectElement).value).toBe('true');
+  page.unmount();
+});

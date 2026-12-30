@@ -291,7 +291,7 @@ func ValidControl(b []byte) bool {
 	case 1:
 		return len(b) >= 5 && len(b) <= 305 && int(be.Uint32(b[1:])) == len(b)-5 && utf8.Valid(b[5:])
 	case 2:
-		return len(b) == 32 && b[1] <= 2 && be.Uint16(b[18:]) != 0 && be.Uint16(b[20:]) != 0
+		return len(b) == 32 && b[1] <= 3 && be.Uint16(b[18:]) != 0 && be.Uint16(b[20:]) != 0
 	case 3:
 		return len(b) == 21 && be.Uint16(b[9:]) != 0 && be.Uint16(b[11:]) != 0
 	case 4, 10:
