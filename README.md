@@ -109,7 +109,7 @@ a traffic shaper or an Internet speed test.
 
 Auto uses the modified scrcpy 5.1 server documented in THIRD_PARTY.md.
 The shared encoder responds to viewer count, measured compressed output,
-WebSocket round-trip delay, queue pressure and browser WebRTC packet loss.
+WebSocket round-trip delay, queue pressure and WebRTC packet loss, jitter and retransmission requests.
 Viewers that do not answer probes still count toward the shared budget and
 queue checks. A lone missed reply does not reduce quality when another
 viewer has fresh, healthy feedback. Measured congestion still applies and

@@ -288,17 +288,16 @@ func (s *Server) adminUsers() ([]M, error) {
 	users := []M{}
 	for rows.Next() {
 		var u auth.Session
-		var created, qq string
+		var qq string
 		var enabled bool
 		var must, reminder int
-		if e = rows.Scan(&u.Name, &u.Role, &created, &must, &u.Expires, &enabled, &u.Visible, &u.Login, &u.IP, &reminder, &qq); e != nil {
+		if e = rows.Scan(&u.Name, &u.Role, &u.Created, &must, &u.Expires, &enabled, &u.Visible, &u.Login, &u.IP, &reminder, &qq); e != nil {
 			return nil, e
 		}
 		item := u.Public()
 		item["must_change_password"], item["password_reminder_pending"] = must, reminder
 		item["enabled"] = enabled
 		item["is_active"] = enabled && u.Active()
-		item["created_at"] = created
 		item["qq"] = qq
 		users = append(users, item)
 	}

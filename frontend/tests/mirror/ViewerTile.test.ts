@@ -2,13 +2,14 @@ import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import { expect, it, vi } from 'vitest';
 import type { ViewerOptions } from '../../src/media';
+import { session } from '../../src/app';
 import ViewerTile from '../../src/mirror/ViewerTile.vue';
 
-const media = vi.hoisted(() => ({ key: vi.fn(), acquire: vi.fn(), setRotation: vi.fn(), options: {} as ViewerOptions }));
+const media = vi.hoisted(() => ({ text: vi.fn(), key: vi.fn(), acquire: vi.fn(), setRotation: vi.fn(), options: {} as ViewerOptions }));
 vi.mock('../../src/media', () => ({
   createViewer: (_video: HTMLVideoElement, options: ViewerOptions) => {
     media.options = options;
-    return { key: media.key, acquire: media.acquire, release: vi.fn(), destroy: vi.fn(), setRotation: media.setRotation };
+    return { text: media.text, key: media.key, acquire: media.acquire, release: vi.fn(), destroy: vi.fn(), setRotation: media.setRotation };
   },
 }));
 
@@ -19,6 +20,69 @@ function mountTile() {
     actions: ['watch', 'acquire', 'nav', 'rotate'], moreActions: [], features: {},
   } });
 }
+
+it('separates transport and decoder failures and resets them on a fresh handshake', async () => {
+  const tile = mountTile();
+  const update = media.options.onStats!;
+  update({ protocol: 'raw-v2', rtcFallback: 'upstream_ice_timeout' });
+  update({ player: 'jmuxer', fallback: 'decoder' });
+  const summary = () => String(tile.emitted('stats')?.at(-1)?.[0]);
+  expect(summary()).toContain('上行 ICE 超时');
+  expect(summary()).toContain('WebCodecs');
+  update({ protocol: 'raw-v2', session: {} });
+  expect(summary()).not.toMatch(/ICE|WebCodecs/);
+  update({ rtcFallback: 'unknown private details' });
+  expect(summary()).not.toContain('private');
+  tile.unmount();
+});
+
+it('saves only explicit snippets per account, confirms group recipients and clears drafts on lease loss', async () => {
+  localStorage.clear();
+  session.username = 'first';
+  session.created_at = '2026-05-04 12:34:56.123';
+  const tile = mountTile();
+  await tile.setProps({ actions: ['text_input'], syncNames: ['Android A', 'Android C'] });
+  media.options.onState('playing');
+  media.options.onControl(true);
+  await nextTick();
+  const open = () => tile.get('[data-action="text_input"]').trigger('click');
+  await open();
+  expect(tile.get('dialog').text()).toContain('Android C');
+  await tile.get('textarea').setValue('你好\nworld');
+  await tile.get('[data-text="save"]').trigger('click');
+  expect(tile.get('[data-text="save"]').attributes('disabled')).toBeDefined();
+  await tile.get('textarea').setValue('unsaved');
+  media.options.onControl(false);
+  await nextTick();
+  expect(tile.find('dialog').exists()).toBe(false);
+  expect(JSON.stringify(localStorage)).not.toContain('unsaved');
+  media.options.onControl(true);
+  await nextTick();
+  await open();
+  expect(tile.get<HTMLTextAreaElement>('textarea').element.value).toBe('');
+  await tile.get('[data-text="reuse"]').trigger('click');
+  expect(media.text).not.toHaveBeenCalled();
+  expect(tile.get('button[type="submit"]').text()).toContain('2 台');
+  await tile.get('form').trigger('submit');
+  expect(media.text.mock.calls).toEqual([['你好\nworld']]);
+  session.username = 'second';
+  await nextTick();
+  await open();
+  expect(tile.find('[data-text="reuse"]').exists()).toBe(false);
+  session.username = 'first';
+  session.created_at = '2026-05-04 12:34:56.789';
+  await nextTick();
+  await open();
+  expect(tile.find('[data-text="reuse"]').exists()).toBe(false);
+  session.created_at = '2026-05-04 12:34:56.123';
+  await nextTick();
+  await open();
+  await tile.get('[data-text="remove"]').trigger('click');
+  expect(tile.find('[data-text="reuse"]').exists()).toBe(false);
+  expect(JSON.stringify(localStorage)).not.toContain('你好');
+  delete session.created_at;
+  tile.unmount();
+});
 
 it('does not reacquire a lease when only the player recovers', async () => {
   const tile = mountTile();
@@ -115,6 +179,29 @@ it('uses only the active decoder dimensions and preserves manual input rotation 
   expect(ws.style.transform).toBe('rotate(180deg)');
   expect(media.setRotation).toHaveBeenLastCalledWith(180);
   expect(tile.emitted('ratio')?.at(-1)).toEqual([2]);
+  tile.unmount();
+});
+
+it('keeps WS visible until the separate RTC canvas draws and can return to native video', async () => {
+  const tile = mountTile();
+  await tile.setProps({ rtcWebCodecs: true });
+  const ws = await media.options.mountCanvas!(true);
+  media.options.onStats!({ protocol: 'raw-v2', player: 'webcodecs' });
+  const video = await media.options.mountRtc!(true);
+  const direct = media.options.rtcCanvas!();
+  expect(direct).toBeInstanceOf(HTMLCanvasElement);
+  expect(direct).not.toBe(ws);
+  const active = () => tile.get('[aria-label^="设备画面"]').element;
+  expect(active()).toBe(ws);
+  media.options.onStats!({ protocol: 'webrtc', player: 'webcodecs' });
+  await media.options.mountCanvas!(false);
+  expect(active()).toBe(direct);
+  await tile.setProps({ rtcWebCodecs: false });
+  expect(active()).toBe(direct);
+  media.options.onStats!({ protocol: 'webrtc', player: 'video', rtcDecoderFallback: 'transform' });
+  await nextTick();
+  expect(active()).toBe(video);
+  expect(String(tile.emitted('stats')?.at(-1))).toContain('WebCodecs → video');
   tile.unmount();
 });
 

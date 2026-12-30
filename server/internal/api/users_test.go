@@ -30,6 +30,13 @@ func TestAccountAdministration(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	var created string
+	if e = db.QueryRow("SELECT created_at FROM users WHERE username='staff'").Scan(&created); e != nil {
+		t.Fatal(e)
+	}
+	if me := call(s, "GET", "/api/me", "", sid, ""); !strings.Contains(me.Body.String(), `"created_at":"`+created+`"`) {
+		t.Fatal("missing account creation time")
+	}
 	update(`{"username":"staff","password":"demo-changed-password"}`, 400)
 	update(`{"username":"staff","alas_visible":false,"expires_at":123}`, 200)
 	if w := call(s, "GET", "/api/me", "", sid, ""); w.Code != 401 {

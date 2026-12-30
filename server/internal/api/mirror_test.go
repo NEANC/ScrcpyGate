@@ -27,6 +27,7 @@ func TestTouchWheel(t *testing.T) {
 // TestMirrorSockets connects real browser sockets to a loopback scrcpy pair and changes permissions in flight.
 func TestMirrorSockets(t *testing.T) {
 	t.Setenv("SCRCPY_CODEC_PROBE", "false")
+	t.Setenv("SG_RTC_ENABLED", "false")
 	s, db := fixture(t)
 	admin, key := adminSession(t, s)
 	sid, csrf := addViewer(t, s)
@@ -163,7 +164,7 @@ func TestMirrorSockets(t *testing.T) {
 			t.Fatal(w.Code, w.Body)
 		}
 	}
-	if hello["video_transport"] != "raw-v2" || hello["rtc"] == true || hello["video_upstream"] != "adb-direct" {
+	if hello["video_transport"] != "raw-v2" || hello["rtc"] == true || hello["video_upstream"] != "adb-direct" || hello["rtc_fallback_reason"] != "disabled" {
 		t.Fatal(hello)
 	}
 	typ, wire, e := video.Read(ctx)

@@ -66,7 +66,7 @@ function packet(sequence: number, keyframe = true): ArrayBuffer {
   return bytes;
 }
 
-function setup(mountRtc?: () => Promise<HTMLVideoElement>, playback?: Pick<ViewerOptions, 'grid' | 'mountCanvas'>): {
+function setup(mountRtc?: () => Promise<HTMLVideoElement>, playback?: Pick<ViewerOptions, 'grid' | 'mountCanvas' | 'onStats' | 'inspecting'>): {
   video: HTMLVideoElement;
   viewer: Viewer;
   state: ReturnType<typeof vi.fn>;
@@ -216,6 +216,58 @@ describe('Raw v2 video', () => {
 });
 
 describe('Viewer lifecycle and input', () => {
+  it('samples gateway cadence only in an open single-device diagnostic and rejects stale replies', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeSocket);
+    let open = false;
+    const onStats = vi.fn();
+    const { viewer, video } = setup(undefined, { onStats, inspecting: () => open });
+    video.getVideoPlaybackQuality = vi.fn(() => ({ totalVideoFrames: 20, droppedVideoFrames: 4 } as VideoPlaybackQuality));
+    try {
+      await play(viewer);
+      const ws = sockets[0];
+      const requests = () => ws.sent.map(v => JSON.parse(String(v))).filter(m => m.type === 'video_cadence');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(requests()).toHaveLength(0);
+      expect(onStats).toHaveBeenCalledWith(expect.objectContaining({ rxFps: 1, presentFps: 16 }));
+      open = true;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(requests()).toHaveLength(1);
+      const ask = requests()[0];
+      expect(ask.windowMs).toBe(1000);
+      const sample = { gatewayFrames: 27, gatewayGapMs: 104, sourcePtsGapMs: 33 };
+      ws.message(JSON.stringify({ ...ask, token: ask.token + 1, sample }));
+      expect(onStats).not.toHaveBeenCalledWith(expect.objectContaining({ cadence: sample }));
+      ws.message(JSON.stringify({ ...ask, sample }));
+      expect(onStats).toHaveBeenCalledWith(expect.objectContaining({ cadence: sample }));
+      open = false;
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(requests()).toHaveLength(1);
+    } finally {
+      viewer.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it('retains upstream reasons from hello and capture changes without echoing them', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('fetch', async () => Response.json({ ok: true, viewer_token: 'test' }));
+    const onStats = vi.fn();
+    const { viewer } = setup(undefined, { onStats });
+    try {
+      await viewer.start();
+      const socket = sockets[0];
+      socket.open();
+      socket.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2', rtc_fallback_reason: 'upstream_video' }));
+      expect(onStats).toHaveBeenCalledWith(expect.objectContaining({ rtcFallback: 'upstream_video' }));
+      socket.message(JSON.stringify({ type: 'rtc_upstream_fallback', rtc_fallback_reason: 'upstream_ice_timeout' }));
+      expect(onStats).toHaveBeenLastCalledWith(expect.objectContaining({ rtcFallback: 'upstream_ice_timeout' }));
+      expect(socket.sent.join('')).not.toContain('rtc_fallback');
+    } finally {
+      viewer.destroy();
+    }
+  });
+
   it.each([
     { name: 'secure single view', native: true },
     { name: 'forced compatibility', preference: '0', native: false },
@@ -517,7 +569,7 @@ describe('Viewer lifecycle and input', () => {
     let show!: () => void;
     vi.spyOn(rtc, 'openReceiver').mockImplementation((_screen, h) => {
       show = h.show;
-      return { close: vi.fn(), answer: vi.fn(), feedback: vi.fn() };
+      return { close: vi.fn(), answer: vi.fn(), feedback: vi.fn(), decoderFallback: undefined };
     });
     const { video, viewer } = setup(async () => setup().video);
     await play(viewer);
@@ -534,16 +586,43 @@ describe('Viewer lifecycle and input', () => {
     expect([up.getUint8(1), up.getUint16(18), up.getUint16(20)]).toEqual([1, 720, 1280]);
   });
 
+  it('releases a synchronized press once before a target leaves and keeps outsiders independent', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const devices = [setup().viewer, setup().viewer, setup().viewer];
+    for (const viewer of devices) {
+      await play(viewer);
+      const acquire = viewer.acquire();
+      sockets.at(-1)!.open();
+      sockets.at(-1)!.message(JSON.stringify({ type: 'control_lock', ok: true }));
+      await acquire;
+    }
+    setTargets(() => devices.slice(0, 2));
+    const packets = (i: number) => sockets[i].sent.filter((x): x is ArrayBuffer => x instanceof ArrayBuffer);
+    devices[2].key(4);
+    expect(packets(1)).toHaveLength(0);
+    devices[0].send(new ArrayBuffer(14));
+    devices[1].cancelInput!();
+    devices[1].cancelInput!();
+    expect(packets(3).map(p => new DataView(p).getUint8(1))).toEqual([0, 1]);
+    devices[0].text('同步');
+    expect(packets(1)).toHaveLength(2);
+    expect(packets(3)).toHaveLength(3);
+    expect(packets(3).at(-1)).toEqual(packets(1).at(-1));
+    expect(packets(5)).toHaveLength(2);
+    devices.forEach(v => v.destroy());
+  });
+
   it('blocks stale local and synchronized input until a new frame', async () => {
     vi.stubGlobal('WebSocket', FakeSocket);
     vi.stubGlobal('fetch', async () => Response.json({ ok: true, viewer_token: 't' }));
     const hooks: Parameters<typeof rtc.openReceiver>[1][] = [];
     vi.spyOn(rtc, 'openReceiver').mockImplementation((_screen, h) => {
       hooks.push(h);
-      return { close: vi.fn(), answer: vi.fn(), feedback: vi.fn() };
+      return { close: vi.fn(), answer: vi.fn(), feedback: vi.fn(), decoderFallback: 'transform' };
     });
     const screens = [setup().video, setup().video];
-    const pair = screens.map((screen) => setup(async () => screen).viewer);
+    const onStats = vi.fn();
+    const pair = screens.map((screen) => setup(async () => screen, { onStats }).viewer);
     for (const [i, viewer] of pair.entries()) {
       await viewer.start();
       const stream = sockets[i * 2];
@@ -570,6 +649,7 @@ describe('Viewer lifecycle and input', () => {
     expect(packets(3)).toHaveLength(2);
     expect(pair[0].send(Uint8Array.of(5).buffer)).toBe(false);
     hooks[0].fallback('disconnected');
+    expect(onStats).toHaveBeenCalledWith(expect.objectContaining({ rtcFallback: 'disconnected', rtcDecoderFallback: 'transform' }));
     hooks[0].show();
     expect(pair[0].send(Uint8Array.of(5).buffer)).toBe(false);
     expect(pair[0].owned).toBe(true);

@@ -4,6 +4,14 @@
 
 Select a device in the sidebar to open its stream. The top bar shows the current device, control status and stream details. Use the toolbar below the picture to watch or take control. On a narrow screen, swipe across the status bar to see more.
 
+## Stream diagnostics and playback
+
+Select the live figures next to **Quality**, or the readout above the fullscreen toolbar, to open **Stream diagnostics**. The panel samples gateway, received, decoded and presented frames per second. Canvas reports frames drawn. A still screen may produce no frames. A dash means no sample is available. The largest gateway gap and the corresponding source timestamp gap describe the same pair of frames.
+
+WebRTC also reports network jitter, loss and retransmission requests when available. Auto uses these signals to detect congestion. Round-trip time and decode time measure individual stages. Neither measures the full delay between an input and a visible response.
+
+WebRTC uses native playback by default. Enable **Try WebCodecs for WebRTC** in **Display settings** for the next single-device connection. Direct decoding requires a secure context and access to encoded frames. When direct decoding fails, the viewer tries native playback. If WebRTC fails, it returns to WebSocket. The status bar shows the player and known fallback reasons.
+
 ## Arrange the workspace
 
 - **Sidebar:** Drag the six-dot handle on a device or ALAS instance, or focus the handle and press ↑ or ↓. The lists are ordered separately. Drag the sidebar edge on desktop to change its width; double-click to reset it. These preferences stay in this browser for your account.
@@ -24,9 +32,11 @@ If you are already watching a single stream, **Linked view** keeps the stream an
 
 **Linked view** changes the layout. It does not synchronize input. In either multi-device view, select **Control mode**, then **Control** below each running preview you want to operate. Wait for each request to succeed. By default, input affects only the window you use. A device under someone else's control stays view-only.
 
-Once you control at least two windows, select **Sync controls** to send input to all controlled windows. Touches and scrolling use relative positions, not matching buttons. Keyboard input and pasted text are shared too. **Turn sync off before entering sensitive text.** ALAS edits are never broadcast to the devices.
+With two controlled windows, select **Sync control** to link them. With three or more, select at least two devices and confirm. Use **Choose devices to sync** beside the sync button to change the group. Newly controlled devices stay independent until selected. Touches, scrolling, keys and pasted text are shared within the group from any member. Touches and scrolling use relative positions. ALAS edits stay separate.
 
-Select **Sync controls** again to work independently. Removing a window releases control of that device only. Sync turns off automatically when fewer than two controlled windows remain. Use **Exit control** to release all windows.
+Open **Send text** in the toolbar or the More menu. Check the listed devices before sending the same text to each. **Save snippet** stores text in this browser under your account. Select a snippet to fill the input or use its delete button to remove it. **Keep sensitive text out of saved snippets and disable sync before entering it.**
+
+Select the sync button again to work independently. Removing a window releases control of that device only. Sync turns off automatically when fewer than two group members remain under control. Use **Release all** to release all windows.
 
 ## On a phone
 

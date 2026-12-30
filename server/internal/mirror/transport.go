@@ -251,9 +251,10 @@ func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d 
 	}
 	var src *Source
 	var e error
-	attempt := hub != nil && o.Mode == "raw" && rtc.Enabled(c, d.Address)
 	fallback := ""
-	if attempt {
+	if !rtc.Enabled(c, d.Address) {
+		fallback = "disabled"
+	} else if hub != nil && o.Mode == "raw" {
 		src, e = startADB(ctx, c, root, adb, d, name, mode, o, hub)
 		if e != nil {
 			fallback = rtc.FallbackReason(e)
