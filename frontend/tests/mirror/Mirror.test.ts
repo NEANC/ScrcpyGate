@@ -620,6 +620,34 @@ describe('mirror workbench', () => {
     page.unmount();
   });
 
+  it.each(['grid', 'split'])('omits disabled devices in %s but keeps offline ones available', async mode => {
+    state.rows[1].enabled = false;
+    Object.assign(state.rows[2], { adb_ok: false, adb_state: 'offline' });
+    localStorage.setItem('scrcpygate-workspace:desktop:operator', JSON.stringify({
+      mode, linked: ['a', 'b', 'c'], selected: 'b', automatic: true, gridLayout: 'focus', splitLayout: 'focus',
+    }));
+    const page = mountWorkbench();
+    try {
+      await flushPromises();
+      expect(page.find('[data-device="b"]').exists()).toBe(false);
+      expect(page.find('[data-device="c"]').exists()).toBe(true);
+      expect(page.findAll('.tile header strong').map(el => el.text())).toEqual(['Android a', 'Android c']);
+      expect(page.findAll('[data-grid="featured"] option').map(el => el.text())).toEqual(['Android a', 'Android c']);
+      document.dispatchEvent(new CustomEvent('scrcpygate:event', {
+        detail: { type: 'device_status', device_id: 'a', adb_state: 'disabled', adb_ok: false },
+      }));
+      await flushPromises();
+      expect(page.find('[data-device="a"]').exists()).toBe(false);
+      expect(page.findAll('.tile')).toHaveLength(1);
+      state.rows[1].enabled = true;
+      await page.get('button[aria-label="刷新设备"]').trigger('click');
+      await flushPromises();
+      expect(page.find('[data-device="b"]').exists()).toBe(true);
+    } finally {
+      page.unmount();
+    }
+  });
+
   it('restricts ordinary accounts to one device and respects disabled ALAS', async () => {
     session.is_admin = false;
     state.enabled = false;
