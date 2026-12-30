@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -75,6 +76,36 @@ func TestRuntimeEditor(t *testing.T) {
 	}
 	if w := call(s, "POST", "/api/admin/settings/reset", "{}", sid, k); w.Code != 200 || db.Setting("video_bandwidth_preset", "") != "auto" {
 		t.Fatal("site reset changed the network mode")
+	}
+}
+
+// TestProjectionPreset360p verifies creation, reload and use at the advertised lower bound.
+func TestProjectionPreset360p(t *testing.T) {
+	s, _ := fixture(t)
+	sid, k := adminSession(t, s)
+	const path = "/api/admin/video/presets"
+	draft := `{"name":"small","width":640,"height":360,"fps":30,"bitrate":1}`
+	for _, size := range []string{"639", "1921"} {
+		if w := call(s, "POST", path, strings.Replace(draft, "640", size, 1), sid, k); w.Code != 400 {
+			t.Fatalf("unexpected response for %s: %d", size, w.Code)
+		}
+	}
+	if w := call(s, "POST", path, draft, sid, k); w.Code != 200 {
+		t.Fatalf("640x360: %d %s", w.Code, w.Body)
+	}
+	if w := call(s, "PUT", "/api/admin/video", `{"enabled_presets":["small"],"default_preset_id":"small","max_size_limit":640}`, sid, k); w.Code != 200 {
+		t.Fatalf("select: %d %s", w.Code, w.Body)
+	}
+	q, err := s.loadQuality("")
+	if err != nil || q.def != "small" || q.defaults.Size != 640 || q.full != "" {
+		t.Fatalf("reloaded %q, size %d, fullscreen %q, err %v", q.def, q.defaults.Size, q.full, err)
+	}
+	portrait := `{"name":"small","width":360,"height":640,"fps":30,"bitrate":1}`
+	if w := call(s, "PUT", path+"/small", portrait, sid, k); w.Code != 200 {
+		t.Fatalf("360x640: %d %s", w.Code, w.Body)
+	}
+	if catalog.Video["min_preset_max_size"] != float64(640) {
+		t.Fatal("catalog must advertise 360p")
 	}
 }
 

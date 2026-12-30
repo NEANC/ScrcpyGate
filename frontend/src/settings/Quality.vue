@@ -482,6 +482,7 @@ onMounted(() => {
             <input v-model.number="form.bitrate_mbps" type="number" min="0.1" max="10" step="0.1" required />
           </label>
         </div>
+        <p class="muted">{{ t('长边范围为 640 至 1920 像素，支持 640 × 360（360p）。', 'Use a long edge of 640–1920 pixels, including 640 × 360 (360p).') }}</p>
         <label class="toolbar">
           <input v-model="form.fullscreen_only" type="checkbox" />
           {{ t('仅用于全屏', 'Fullscreen only') }}
