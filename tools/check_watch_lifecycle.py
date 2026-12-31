@@ -591,9 +591,15 @@ def check_mirror(page, url):
     assert len(sent) == 2 and {dest for dest, _ in sent} == targets
     assert all(data[14:].decode() == "测试文本" for _, data in sent)
     page.set_viewport_size({"width": 390, "height": 844})
-    expect(page.locator("[data-grid=fit]")).to_be_visible()
+    expect(page.locator("[data-grid=layout]")).to_be_visible()
+    expect(page.locator("[data-grid=fit]")).to_be_hidden()
     for width in (320, 375, 390):
         page.set_viewport_size({"width": width, "height": 844})
+        page.locator("[data-grid=layout]").click()
+        expect(page.locator("[data-grid=fit]")).to_be_visible()
+        assert page.locator("#preview-layout").evaluate("el => el.scrollWidth <= el.clientWidth")
+        page.keyboard.press("Escape")
+        expect(page.locator("[data-grid=fit]")).to_be_hidden()
         tools.locator(".toggle").click()
         expect(scale).to_be_visible()
         assert tools.locator("#alas-controls").evaluate("el => el.scrollWidth <= el.clientWidth")

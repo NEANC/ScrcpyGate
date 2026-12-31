@@ -2,11 +2,13 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue';
 import {
   Activity,
+  Check,
   Eye,
   Grid2X2,
   Grip,
   Move,
   LayoutGrid,
+  PanelsTopLeft,
   ListChecks,
   Link2,
   PanelLeftOpen,
@@ -803,14 +805,28 @@ onBeforeUnmount(() => {
           </button>
         </nav>
       </div>
-      <select v-if="mode !== 'alas'" class="direction" v-model="orientation" :aria-label="t('画面方向', 'Orientation')">
+      <select v-if="mode !== 'alas' && !(narrow && previews)" class="direction" v-model="orientation" :aria-label="t('画面方向', 'Orientation')">
         <option v-if="!previews" value="auto">{{ t('自动', 'Auto') }}</option>
         <option value="portrait">{{ t('竖屏', 'Portrait') }}</option>
         <option value="landscape">{{ t('横屏', 'Landscape') }}</option>
         <option value="device">{{ narrow ? t('跟随', 'Device') : t('跟随设备', 'Device') }}</option>
       </select>
       <div v-if="previews" class="grid-tools">
-        <div class="grouped sizing">
+        <div v-if="narrow" class="grouped layout-trigger">
+          <button v-if="editing" type="button" data-grid="done" :aria-label="t('完成调整', 'Finish moving')" @click="finishMoving">
+            <Check />
+          </button>
+          <button v-else type="button" data-grid="layout" popovertarget="preview-layout" :aria-label="t('布局选项', 'Layout options')">
+            <PanelsTopLeft /><span>{{ t('布局', 'Layout') }}</span>
+          </button>
+        </div>
+        <div id="preview-layout" class="grouped sizing" :popover="narrow ? 'auto' : undefined"
+          role="group" :aria-label="t('布局选项', 'Layout options')">
+          <select v-if="narrow" v-model="orientation" :aria-label="t('画面方向', 'Orientation')">
+            <option value="portrait">{{ t('竖屏', 'Portrait') }}</option>
+            <option value="landscape">{{ t('横屏', 'Landscape') }}</option>
+            <option value="device">{{ t('跟随设备', 'Device') }}</option>
+          </select>
           <button :aria-pressed="automatic" :title="t('自动排列', 'Auto fit')" :aria-label="t('自动排列', 'Auto fit')" data-grid="fit" @click="automatic = !automatic">
             <Grid2X2 /><span>{{ t('自动排列', 'Auto fit') }}</span>
           </button>
@@ -825,17 +841,19 @@ onBeforeUnmount(() => {
             <option v-for="d in visibleTiles" :key="d.id" :value="d.id">{{ d.name }}</option>
           </select>
           <button v-if="visibleTiles.length > 1" data-grid="move" :aria-pressed="editing" @click="toggleMoving"
+            :popovertarget="narrow ? 'preview-layout' : undefined" popovertargetaction="hide"
             :aria-label="t('调整窗口', 'Move previews')" :title="t('拖动窗口或依次点选两个窗口交换位置', 'Drag or pick two previews to swap')">
             <Move /><span>{{ editing ? t('完成', 'Done') : t('调整窗口', 'Move') }}</span>
           </button>
           <button data-grid="headers" :aria-pressed="prefs.hideHeaders" :title="headerLabel" :aria-label="headerLabel"
             @click="toggleHeaders">
             <PanelTopOpen v-if="prefs.hideHeaders" /><PanelTopClose v-else />
+            <span v-if="narrow">{{ headerLabel }}</span>
           </button>
           <span>{{ t('投屏缩放', 'Preview zoom') }}</span>
           <input class="zoom" type="range" v-bind="previewZoom" :value="zoom"
             :aria-label="t('投屏缩放', 'Preview zoom')" :aria-valuetext="zoom + '%'" @input="resizePreview" />
-          <span>{{ automatic ? t('自动', 'Auto') : zoom + '%' }}</span>
+          <span>{{ narrow ? t('缩放 ', 'Zoom ') : '' }}{{ automatic ? t('自动', 'Auto') : zoom + '%' }}</span>
           <select v-model.number="fps" :aria-label="t('预览帧率', 'Preview rate')">
             <option v-for="n in [1, 2, 5, 10]" :key="n" :value="n">{{ n }} fps</option>
           </select>
@@ -1224,7 +1242,44 @@ onBeforeUnmount(() => {
   .shade { display: block; position: fixed; inset: 0; background: #11111866; z-index: 20; }
   .bar { min-height: 50px; flex-wrap: wrap; gap: 3px; padding: 4px 8px; }
   .identity { gap: 5px; }
-  .app-icon, .account span, .sizing > :not(button, [data-grid]), .sizing button span, .admin-link { display: none; }
+  .app-icon, .account span, .admin-link { display: none; }
+  .layout-trigger { flex: none; }
+  .layout-trigger [data-grid="done"] { background: var(--solid); color: white; }
+  .sizing[popover]:not(:popover-open) { display: none; }
+  .bar.console .sizing:popover-open {
+    position: fixed;
+    inset: 54px 0 auto;
+    margin: 0 auto;
+    width: min(344px, calc(100vw - 16px));
+    max-height: calc(100dvh - 64px);
+    overflow-y: auto;
+    padding: 10px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-shadow: 0 6px 22px #0002;
+  }
+  .sizing[popover] :where(button, select) {
+    width: 100%;
+    min-width: 0;
+    min-height: 40px;
+    background: var(--segment);
+    border-radius: 9px;
+    font-size: var(--ui-meta);
+  }
+  .sizing[popover] button span { overflow: hidden; text-overflow: ellipsis; }
+  .sizing[popover] :is([data-grid="arrangement"], .featured-select) { grid-column: 1 / -1; }
+  .sizing[popover] .featured-select { max-width: 100%; }
+  .sizing[popover] .zoom { width: 100%; min-width: 0; grid-column: 1; }
+  .sizing[popover] > span:last-of-type { font-variant-numeric: tabular-nums; }
+  .sizing[popover] [data-grid="move"] { grid-column: 1 / -1; }
+  .sizing[popover] > select:last-child { grid-area: 1 / 2; }
+  .sizing[popover] [data-grid="fit"] { grid-column: 1; }
+  .sizing[popover] [data-grid="headers"] { grid-area: 2 / 2; }
   .account { border: none; padding: 5px; }
   .account b { width: 26px; height: 26px; }
   .utilities { gap: 2px; }
@@ -1233,7 +1288,6 @@ onBeforeUnmount(() => {
   .status span { height: 24px; padding-inline: 4px; }
   .bar.console { flex-wrap: nowrap; }
   .bar h1, .console .refresh, .console [data-grid="sync"] span, .console .utilities :deep(.preferences) { display: none; }
-  .console .direction { width: 60px; }
   .console .grouped { padding: 1px; gap: 1px; }
   .console .grouped button { min-width: 34px; padding-inline: 4px; }
   .grid-tools { gap: 3px; padding-block: 1px; }
@@ -1244,6 +1298,7 @@ onBeforeUnmount(() => {
   .bar .alas-tools + .utilities { margin-left: 0; }
 }
 @media (max-width: 540px) {
+  .console:has([data-grid="sync"]) .layout-trigger span { display: none; }
   .views button span, .console .utilities > :not(.settings) { display: none; }
   .console .utilities { gap: 0; }
   .console .views button { padding-inline: 5px; }
@@ -1255,13 +1310,11 @@ onBeforeUnmount(() => {
   .console .utilities { display: none; }
 }
 @media (max-width: 440px) {
-  .console:has([data-grid="sync"]) .direction { display: none; }
   .bar.console .views { margin-left: 0; }
 }
 @media (max-width: 415px) {
   .bar.console.linked { padding-inline: 3px; gap: 1px; }
   .console.linked .grouped button { min-width: 29px; padding-inline: 2px; }
-  .console.linked .direction { width: 52px; }
   .console.linked .open-side { width: 26px; }
   .console.linked .grid-tools { gap: 1px; }
 }
