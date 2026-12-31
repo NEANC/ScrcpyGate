@@ -87,6 +87,15 @@ func (s *Source) Send(payload []byte) error {
 		if f.closed {
 			return unavailable
 		}
+		// A new Android activity may inherit the listeners but not our
+		// connection. Probe an idle direct channel before a new gesture.
+		// Never repeat a touch, key, or text whose delivery is uncertain.
+		if s.Options.FrameBus && f.conn != nil && !f.held() && time.Since(f.last) >= 75*time.Millisecond &&
+			len(payload) >= 2 && (payload[1] == 0 || payload[0] == 1 || payload[0] == 9) {
+			if f.request([8]byte{inpKeepAlive}) != nil {
+				f.retry = time.Time{}
+			}
+		}
 		if s.Options.FrameBus && len(payload) == 2 && payload[0] == 4 {
 			// Back-or-screen-on has no direct equivalent. Send KEYCODE_BACK.
 			key := [14]byte{0, payload[1], 0, 0, 0, 4}

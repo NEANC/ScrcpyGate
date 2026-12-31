@@ -303,3 +303,18 @@ func TestFrameInputMetadataAndUnsupportedKeysRemainOnScrcpy(t *testing.T) {
 	}
 	checkInputWire(t, req, nil)
 }
+
+func TestDirectInputReopensStaleConnectionBeforeFirstTouch(t *testing.T) {
+	s, _, req := inputPeer(t, "INP1", [4]byte{5, 0, 2, 208}, 0)
+	s.Options.FrameBus = true
+	s.Control = nil
+	old, dead := net.Pipe()
+	defer old.Close()
+	dead.Close()
+	s.input.conn = old
+	s.input.width, s.input.height = 1280, 720
+	s.input.fingers = make(map[uint64]byte)
+	s.input.keys = make(map[uint32]bool)
+	sendInputs(t, s, touchInput(0, 77, 2, 2), touchInput(1, 77, 2, 2))
+	checkInputWire(t, req, [][8]byte{{10}, {1, 0, 0, 4, 0, 4}, {3, 0, 0, 4, 0, 4}})
+}
