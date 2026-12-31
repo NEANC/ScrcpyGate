@@ -72,6 +72,9 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     probeAt = 0,
     frameTimeout = 0;
   let controlSocket: WebSocket | null = null;
+  let receipts = false, inputToken = 0;
+  let input: { sent: number; ack?: boolean; callback?: number; shown?: boolean } | undefined;
+  let lastLag: number | undefined, wsLag: number | undefined;
   let player: JMuxerPlayer | null = null;
   let decoder: ReturnType<typeof openDecoder> | undefined;
   let useNative = false;
@@ -140,6 +143,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
 
   /** 清空解码器与视频源，避免会话切换显示上一设备画面。 */
   function disposePlayer(): void {
+    lastLag = wsLag = undefined;
     playerEpoch++;
     clearTimeout(resetTimer);
     decoder?.close();
@@ -192,6 +196,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     if (epoch !== playerEpoch) return;
     if (!canvas) return useMuxer('canvas', startup.take());
     decoder = openDecoder(canvas, () => {
+      afterInput();
       if (!frameReported) {
         options.onStats?.({ protocol, player: 'webcodecs', width: canvas.width, height: canvas.height });
         reportFrameOnce(canvas);
@@ -268,6 +273,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
 
   /** 释放接收器和解码节点，后续输入回到 WebSocket 画面。 */
   function closeRtc() {
+    lastLag = wsLag = undefined;
     receiver?.close();
     receiver = undefined;
     if (rtcEpoch >= 0) void options.mountRtc?.(false);
@@ -297,7 +303,8 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     receiver = openReceiver(screen, {
       canvas: nativePlayback() ? options.rtcCanvas?.() : undefined,
       send: (message) => sendToSocket(socket, JSON.stringify({ ...message, rtc_epoch: epoch })),
-      stats: (data) => options.onStats?.(data),
+      stats: reportPlayback,
+      draw: afterInput,
       suspend: suspendInput,
       show: (canvas) => {
         if (!receiver || socket !== videoSocket || epoch !== rtcEpoch) return;
@@ -347,9 +354,43 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   /** 切换画面前先按原画面尺寸释放手势。 */
   function setSurface(screen?: Screen) {
     if (surface === screen) return;
+    clearSample();
     if (owned) bindInput();
     surface = screen;
     if (owned && surface) bindInput(surface);
+  }
+
+  /** 画面或租约切换后，旧回执与旧呈现回调全部失效。 */
+  function clearSample() {
+    if (!input) return;
+    if (input.callback !== undefined && surface instanceof HTMLVideoElement)
+      surface.cancelVideoFrameCallback?.(input.callback);
+    input = undefined;
+    options.onStats?.({ controlMs: undefined, nextFrameMs: undefined });
+  }
+
+  /** 仅记录回执后的首次绘制，不能据此判断应用是否处理了点击。 */
+  function afterInput() {
+    if (!input?.ack || input.shown) return;
+    input.shown = true;
+    input.callback = undefined;
+    const elapsed = performance.now() - input.sent;
+    if (elapsed <= 5000 && !document.hidden) options.onStats?.({ nextFrameMs: Math.round(elapsed) });
+  }
+
+  /** 每秒至多采样一次按下或按键，移动和抬起继续直发二进制。 */
+  function sendInput(data: ArrayBuffer) {
+    const bytes = new Uint8Array(data);
+    const now = performance.now();
+    if (receipts && !document.hidden && !clearing && (bytes[0] === 0 || bytes[0] === 2) &&
+        bytes[1] === 0 && (!input || now - input.sent >= 1000 && input.shown)) {
+      input = { sent: now };
+      inputToken = inputToken >= 2147483647 ? 1 : inputToken + 1;
+      return sendToSocket(controlSocket, JSON.stringify({
+        type: 'control_base64', token: inputToken, data: btoa(String.fromCharCode(...bytes)),
+      }));
+    }
+    return sendToSocket(controlSocket, data);
   }
 
   /** 同步目标单独掉线时只释放该目标收到的操作，恢复后忽略旧手势。 */
@@ -367,7 +408,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
       if (action === 1) syncedDown.delete(key);
       else syncedDown.set(key, packet);
     }
-    if (sendToSocket(controlSocket, packet)) watches.get(viewer)?.control(true);
+    if (sendInput(packet)) watches.get(viewer)?.control(true);
   }
 
   /** 旧组可能已失去输入源，目标自行释放仍按下的按键和触点。 */
@@ -409,6 +450,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     watches.get(viewer)?.control(value);
     options.onControl(value, owner);
     if (!value) {
+      clearSample();
       window.clearInterval(controlHeartbeat);
       controlHeartbeat = 0;
     } else {
@@ -420,12 +462,25 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     }
   }
 
+  /** 连续活跃窗口才判定积压。仅兼容播放器可直接跳转到缓冲尾部。 */
+  function reportPlayback(data: Record<string, unknown>) {
+    const now = performance.now();
+    const lag = data.backlogMs;
+    const slow = typeof lag === 'number' && lag >= 350;
+    const behind = slow && lastLag !== undefined && now - lastLag < 2500;
+    lastLag = slow ? now : undefined;
+    if (behind && !rtcActive && player?.mseReady && !video.seeking && video.buffered.length)
+      video.currentTime = Math.max(0, video.buffered.end(video.buffered.length - 1) - 0.12);
+    options.onStats?.({ ...data, behind });
+  }
+
   /** 共用观看时钟。网关详情仅在面板打开时采集，WebRTC 的网络统计由接收器提供。 */
   function measure() {
     if (!videoSocket || !options.onStats) return;
     const now = performance.now(),
       elapsed = now - sampleAt;
     if (elapsed < 800) return;
+    if (input && (document.hidden || now - input.sent > 5000)) clearSample();
     sampleAt = now;
     probe = probe >= 2147483647 ? 1 : probe + 1;
     if (cadenceToken) options.onStats({ cadence: undefined });
@@ -439,8 +494,15 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     const metrics = decoder?.sample(elapsed);
     const presentFps = metrics?.presentFps ?? (frames === undefined || frames < sampleFrames
       ? undefined : Math.round((frames - sampleFrames) * 1000 / elapsed));
-    options.onStats({
+    wsLag = undefined;
+    if (sampleBytes && !document.hidden && elapsed <= 2500) {
+      if (decoder) wsLag = metrics?.backlogMs;
+      else if (player?.mseReady && video.buffered.length)
+        wsLag = Math.max(0, Math.round((video.buffered.end(video.buffered.length - 1) - video.currentTime) * 1000));
+    }
+    reportPlayback({
       protocol,
+      backlogMs: wsLag,
       kbps: Math.round((sampleBytes * 8) / elapsed),
       rxFps: protocol === 'raw-v2' ? Math.round(receivedFrames * 1000 / elapsed) : undefined,
       fps: presentFps, presentFps, decodeFps: metrics?.decodeFps, decodeMs: metrics?.decodeMs,
@@ -468,10 +530,10 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         cadenceToken = 0;
         options.onStats?.({ cadence: message.sample });
       } else if (message.type === 'rate_probe') {
-        sendToSocket(
-          videoSocket,
-          JSON.stringify({ type: 'rate_ack', token: message.token, media: receiver?.feedback() }),
-        );
+        const media = rtcActive ? receiver?.feedback() :
+          wsLag !== undefined && !document.hidden && performance.now() - sampleAt < 2000 ? { backlogMs: wsLag } : undefined;
+        wsLag = undefined;
+        sendToSocket(videoSocket, JSON.stringify({ type: 'rate_ack', token: message.token, media }));
       } else if (message.type === 'viewer_limit' || message.type === 'viewer_policy') {
         watches
           .get(viewer)
@@ -666,6 +728,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     const held = owned;
     finish?.(false);
     setOwned(false);
+    receipts = false;
     controlSocket = null;
     if (!socket) return;
     if (held) sendToSocket(socket, JSON.stringify({ type: 'release_control' }));
@@ -704,13 +767,22 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     };
     socket.onmessage = (event) => {
       if (socket !== controlSocket) return;
-      let message: { type: string; ok?: boolean; owner?: string };
+      let message: { type: string; ok?: boolean; owner?: string; control_ack?: boolean; token?: number };
       try {
         message = JSON.parse(event.data);
       } catch {
         return;
       }
-      if (message.type === 'control_lock') {
+      if (message.type === 'hello') {
+        receipts = message.control_ack === true && !!options.onStats && !options.grid;
+      } else if (message.type === 'control_ack' && input && !input.ack && message.token === inputToken) {
+        const elapsed = performance.now() - input.sent;
+        if (document.hidden || elapsed > 5000) return clearSample();
+        input.ack = true;
+        options.onStats?.({ controlMs: Math.round(elapsed), nextFrameMs: undefined });
+        if (surface instanceof HTMLVideoElement)
+          input.callback = surface.requestVideoFrameCallback?.(afterInput);
+      } else if (message.type === 'control_lock') {
         const grant = message.ok === true;
         setOwned(grant, message.owner || undefined);
         finish?.(grant);
@@ -763,7 +835,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     release,
     send(data) {
       if (!owned || !surface || !supportsInput(data)) return false;
-      const sent = sendToSocket(controlSocket, data);
+      const sent = sendInput(data);
       if (!sent && !clearing) release();
       if (sent) {
         watches.get(viewer)?.control(true);

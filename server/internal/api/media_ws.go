@@ -128,6 +128,7 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 	}()
 	if control {
 		hello["lock"] = s.lockInfo(d.ID).public(pub)
+		hello["control_ack"] = true
 		defer s.release(d.ID, u.Name, client, false)
 	} else {
 		if session == nil {
@@ -268,6 +269,7 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 			if e != nil {
 				return
 			}
+			session.Sent(len(data))
 		case in, open := <-input:
 			if !open {
 				return
@@ -279,6 +281,8 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 				}
 				continue
 			}
+			tok, _ := msg.Token.(float64)
+			validToken := tok > 0 && tok <= 2147483647 && tok == float64(int32(tok))
 			if control {
 				if !valid() {
 					reason = "session_revoked"
@@ -290,6 +294,10 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 					if v != nil && session != nil {
 						session.Renew(v, client, activity.input)
 					}
+					// Only a sampled command that passed lease checks and the device write gets a receipt.
+					if msg.Type == "control_base64" && validToken {
+						reply = M{"type": "control_ack", "token": msg.Token}
+					}
 				} else if reply["ok"] == true && (msg.Type == "acquire_control" || msg.Type == "takeover_control") {
 					activity.input = time.Now()
 				}
@@ -300,8 +308,6 @@ func (s *Server) mediaSocket(w http.ResponseWriter, r *http.Request) {
 			}
 			now := time.Now()
 			var answer M
-			tok, _ := msg.Token.(float64)
-			validToken := tok > 0 && tok <= 2147483647 && tok == float64(int32(tok))
 			switch msg.Type {
 			case "rate_ack":
 				token, _ := msg.Token.(string)

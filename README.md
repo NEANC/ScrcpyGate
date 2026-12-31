@@ -26,7 +26,7 @@ ScrcpyGate is a self-hosted [scrcpy](https://github.com/Genymobile/scrcpy) gatew
 
 ## Quick start
 
-Use Docker Engine with Compose 2.24+ in an empty directory. **Choose one deployment.** Both use the prebuilt gateway `ghcr.io/neanc/scrcpygate:latest`. You can also [run each container separately](docs/deployment/guide.md#docker-run).
+Use Docker Engine with Compose 2.24+ in an empty directory. **Choose one deployment.** Both use the latest stable release (`ghcr.io/neanc/scrcpygate:latest`). To follow verified `master` builds, set `SCRCPYGATE_IMAGE=ghcr.io/neanc/scrcpygate:edge` in `.env`. You can also [run each container separately](docs/deployment/guide.md#docker-run).
 
 ### Gateway only
 
@@ -108,8 +108,11 @@ simultaneously active devices when assigning budgets. This is a target, not
 a traffic shaper or an Internet speed test.
 
 Auto uses the modified scrcpy 5.1 server documented in THIRD_PARTY.md.
-The shared encoder responds to viewer count, measured compressed output,
-WebSocket round-trip delay, queue pressure and WebRTC packet loss, jitter and retransmission requests.
+The shared encoder responds to viewer count, measured viewer traffic, sustained
+encoder overshoot, playback backlog, WebSocket round-trip delay and WebRTC
+packet loss, jitter and retransmission requests. Open **Stream diagnostics**
+to compare the encoder target, encoded video, total device egress and local
+receive rate, or to check control write time alongside the next displayed frame.
 Viewers that do not answer probes still count toward the shared budget and
 queue checks. A lone missed reply does not reduce quality when another
 viewer has fresh, healthy feedback. Measured congestion still applies and
@@ -138,7 +141,9 @@ Docker builds embed the compiled assets in the Go gateway. No Node.js service
 is required at runtime. See the [contributing guide](CONTRIBUTING.md) for frontend checks.
 
 > [!IMPORTANT]
-> **Upgrading to 1.1.0** — Keep the same project name and update the single Compose file for your deployment. Stop the project and back up all volumes, `.env` and external keys. Test any [bind mount migration](server/PREVIEW.md) on a copy.
+> **Upgrading to 1.2.0** — Keep the project name. Stop the project and back up all volumes, `.env` and external keys before replacing your Compose file. Test any [bind mount migration](server/PREVIEW.md) on a copy.
+>
+> **Full deployments** now use a separate ALAS checkout. [Copy your ALAS configuration](docs/deployment/guide.md#upgrade-from-earlier-versions) before replacing `compose.full.yaml`. The new runtime does not import the old `alas` volume automatically. Gateway-only deployments can skip this step.
 
 ## Support and credits
 

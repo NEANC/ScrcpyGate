@@ -4,6 +4,8 @@ import {
   Activity,
   Eye,
   Grid2X2,
+  Grip,
+  Move,
   LayoutGrid,
   ListChecks,
   Link2,
@@ -32,9 +34,9 @@ import AlasTools from './AlasTools.vue';
 import DeviceSidebar from './DeviceSidebar.vue';
 import Divider from './Divider.vue';
 import ViewerTile from './ViewerTile.vue';
+import { arrange, type Arrangement } from './arrange';
 import { layoutMemory, previewZoom } from './layoutMemory';
 import {
-  fitGrid,
   pictureBox,
   linkedRowHeight,
   minTileWidth,
@@ -95,7 +97,6 @@ const automatic = computed({
   get: () => prefs.value.automatic,
   set: (value: boolean) => {
     prefs.value.automatic = value;
-    if (column.value) desktop.columnWidth = undefined;
     rememberView();
   },
 });
@@ -116,7 +117,7 @@ const syncing = computed(() => targets.value.size >= 2);
 const syncNotice = computed(() => devices.value.some(d => targets.value.has(d.id) && d.videoSource === 'framebus')
   ? t('FrameBus 仅同步触控和按键', 'FrameBus syncs only touch and keys')
   : t('操作和粘贴内容将同步', 'Input and pasted text are shared'));
-const targetNames = computed(() => devices.value.filter(d => targets.value.has(d.id)).map(d => d.name));
+const targetNames = computed(() => devices.value.filter(d => d.online && targets.value.has(d.id)).map(d => d.name));
 const syncLabel = computed(() => syncing.value
   ? t('同步 ' + targets.value.size + ' 台', 'Sync ' + targets.value.size)
   : t('同步控制', 'Sync control'));
@@ -137,7 +138,12 @@ const selectedConfig = computed(() => configs.value.find((c) => c.config_name ==
 const scope = computed(() => (session.is_admin ? '' : selected.value));
 const activeId = computed(() => selectedConfig.value?.device_id || scope.value);
 const visibleTiles = computed(() => {
-  if (isGrid.value) return devices.value;
+  if (isGrid.value) {
+    const order = prefs.value.gridOrder;
+    if (!order.length) return devices.value;
+    const rank = new Map(order.map((id, i) => [id, i]));
+    return [...devices.value].sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length));
+  }
   if (isSplit.value && session.is_admin)
     return linked.value.map((id) => devices.value.find((d) => d.id === id)).filter((d): d is MirrorDevice => !!d);
   return sessionDevice.value ? [sessionDevice.value] : [];
@@ -160,37 +166,94 @@ const aspects = computed(() => visibleTiles.value.map(d =>
 const headerLabel = computed(() => prefs.value.hideHeaders
   ? t('显示设备栏', 'Show device headers') : t('隐藏设备栏', 'Hide device headers'));
 const inset = computed(() => prefs.value.hideHeaders ? 2 : 10);
-const paging = computed(() => isSplit.value && previews.value && narrow.value && stacked.value);
+const paging = computed(() => !automatic.value && isSplit.value && previews.value && narrow.value && stacked.value);
 const gap = computed(() => narrow.value ? 8 : 12);
 const headerHeight = computed(() => viewportWidth.value <= 720 || touch ? 36 : tileHeader);
 const chrome = computed(() => prefs.value.hideHeaders ? 2 : headerHeight.value + tileSpacing);
 const paneSize = ref({ width: window.innerWidth - side.value, height: window.innerHeight });
-const autoGrid = computed(() => isGrid.value && automatic.value);
-const grid = computed(() => fitGrid(
-  bounds.value.width, bounds.value.height, aspects.value, gap.value, chrome.value, inset.value,
-));
-// A full desktop column has one size for both the divider and the cards.
-// Only an explicit minimum zoom can add a fifth row. Never reserve an empty slot.
+const autoGrid = computed(() => previews.value && automatic.value);
+const layoutKey = computed(() => isSplit.value ? 'splitLayout' : 'gridLayout');
+const arrangement = computed({
+  get: () => prefs.value[layoutKey.value],
+  set: (value: Arrangement) => { prefs.value[layoutKey.value] = value; },
+});
+const editing = ref(false);
+const picking = ref('');
+const hovering = ref('');
+function finishMoving() {
+  editing.value = false;
+  picking.value = hovering.value = '';
+}
+watch([mode, automatic, arrangement], finishMoving);
+watch(visibleTiles, tiles => {
+  if (tiles.length < 2) finishMoving();
+  else if (!tiles.some(d => d.id === picking.value)) picking.value = hovering.value = '';
+});
+function swap(from: string, to: string) {
+  const ids = visibleTiles.value.map(d => d.id);
+  const a = ids.indexOf(from), b = ids.indexOf(to);
+  picking.value = hovering.value = '';
+  if (a < 0 || b < 0 || a === b) return;
+  [ids[a], ids[b]] = [ids[b], ids[a]];
+  if (isGrid.value) prefs.value.gridOrder = ids;
+  else linked.value = ids;
+  rememberView();
+}
+function toggleMoving() {
+  if (editing.value) return finishMoving();
+  for (const v of viewers.values()) v.cancelInput?.();
+  editing.value = true;
+}
+function pick(id: string) {
+  if (picking.value) swap(picking.value, id);
+  else picking.value = id;
+}
+function dropTarget(event: PointerEvent) {
+  const button = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-place]');
+  return button && workspace.value?.contains(button) ? button.dataset.place || '' : '';
+}
+function beginMove(event: PointerEvent) {
+  if (event.isPrimary && event.button === 0) (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+function trackMove(event: PointerEvent) {
+  if ((event.currentTarget as HTMLElement).hasPointerCapture(event.pointerId)) hovering.value = dropTarget(event);
+}
+function endMove(event: PointerEvent, id: string) {
+  const button = event.currentTarget as HTMLElement;
+  if (!button.hasPointerCapture(event.pointerId)) return;
+  const target = dropTarget(event);
+  hovering.value = '';
+  if (target && target !== id) swap(id, target);
+  else if (target) pick(id);
+}
+// Use the same four-row stop even when only part of the column is occupied.
 const column = computed(() => {
-  if (!isSplit.value || !previews.value || narrow.value || stacked.value || aspects.value.length < 4) return;
+  if (!isSplit.value || stacked.value) return;
+  const count = aspects.value.length;
   const maxRows = !automatic.value && zoom.value === previewZoom.min ? 5 : 4;
-  const ratio = Math.max(...aspects.value);
-  const height = linkedRowHeight(paneSize.value.height - 2 * gap.value, aspects.value.length, gap.value, maxRows);
+  const ratio = count ? Math.max(...aspects.value) : 16 / 9;
+  const height = linkedRowHeight(paneSize.value.height - 2 * gap.value, Math.max(4, count), gap.value, maxRows);
   const width = Math.max(minTileWidth, Math.ceil((height - chrome.value) * ratio) + inset.value);
-  return { width, height, ratio };
+  return { width, height, ratio, full: count >= 4 && !autoGrid.value };
+});
+const grid = computed(() => {
+  // The normal desktop divider stop always has room for a single column of four.
+  // Keep the selected layout so widening the pane restores it immediately.
+  const fourRows = column.value && aspects.value.length === 4 && division.value <= splitMin.value + 1;
+  return arrange(bounds.value.width, bounds.value.height, aspects.value, fourRows ? 1 : arrangement.value,
+    gap.value, chrome.value, inset.value);
 });
 const boxes = computed(() => {
-  if (!previews.value || autoGrid.value || paging.value) return [];
+  if (!previews.value || paging.value) return [];
+  if (autoGrid.value) return grid.value.boxes;
   const fit = column.value;
   if (fit) {
     const width = division.value - 2 * gap.value;
     const height = fit.height + Math.max(0, width - fit.width) / fit.ratio;
     return aspects.value.map(() => ({ width, height }));
   }
-  const { width, height } = bounds.value;
-  const limit = isSplit.value && automatic.value ? linkedRowHeight(height, aspects.value.length, gap.value) : Infinity;
   return aspects.value.map(ratio =>
-    pictureBox(width, ratio, automatic.value ? 0 : zoom.value, chrome.value, inset.value, limit));
+    pictureBox(bounds.value.width, ratio, zoom.value, chrome.value, inset.value));
 });
 const tileStyles = computed(() => {
   if (!previews.value) return;
@@ -200,49 +263,48 @@ const tileStyles = computed(() => {
     const firstFour = boxes.value.slice(0, 4).reduce((sum, box) => sum + box.height, 3 * gap.value);
     return { ...common, maxHeight: firstFour + 'px' };
   }
-  const { widths, height } = grid.value;
-  const rows = aspects.value.map((ratio, i) => (widths[i % widths.length] - inset.value) / ratio);
-  const tracks = [];
-  for (let i = 0; i < rows.length; i += widths.length) {
-    const picture = height || Math.max(...rows.slice(i, i + widths.length));
-    tracks.push(Math.floor(picture + chrome.value) + 'px');
-  }
+  const { columns, rows, gap: spacing, top, boxes: fitted, trackWidth, trackHeight } = grid.value;
+  const firstRow = top ? fitted[0].height + 'px ' : '';
   return {
     ...common,
-    gridTemplateRows: tracks.join(' '),
-    gridTemplateColumns: widths.map(w => Math.floor(w) + 'px').join(' '),
+    gap: spacing + 'px',
+    gridTemplateRows: firstRow + 'repeat(' + (rows - Number(!!top)) + ', ' + trackHeight + 'px)',
+    gridTemplateColumns: 'repeat(' + columns + ', ' + trackWidth + 'px)',
   };
 });
 const cards = computed(() => visibleTiles.value.map((device, index) => {
   const box = boxes.value[index];
-  const width = box?.width ?? (paging.value ? bounds.value.width : grid.value.widths[index % grid.value.widths.length]);
-  return { device, narrow: width < 200, style: box ? { width: box.width + 'px', height: box.height + 'px' } : undefined };
+  const large = autoGrid.value && !!grid.value.top && index === 0;
+  const width = box?.width ?? bounds.value.width;
+  const style = box ? { width: box.width + 'px', height: box.height + 'px',
+    gridColumn: large ? '1 / -1' : undefined } : undefined;
+  return { device, narrow: width < 200, style };
 }));
 
-// Reserve the editor's usable width, including its outer margins.
-const availableWidth = computed(() => Math.max(
-  minTileWidth + 2 * gap.value, paneSize.value.width - 320 - (narrow.value ? 12 : 28),
-));
+// The handle stays inside the viewport even when ALAS is completely folded.
+const folded = computed(() => isSplit.value && prefs.value.alasCollapsed);
+const splitMax = computed(() => Math.max(0, paneSize.value[axis.value] - (stacked.value ? 14 : 12)));
+// Both ends of the snap zone must be reachable with a 16px arrow-key step.
+const snap = 12;
+const openLimit = computed(() => Math.max(0, splitMax.value - 2 * snap));
 const splitMin = computed(() => {
-  if (stacked.value) return paging.value ? 108 : 156;
-  return Math.min(availableWidth.value, (column.value?.width ?? minTileWidth) + 2 * gap.value);
-});
-// Cap the phone strip at one complete picture, leaving the rest of the height to ALAS.
-const splitMax = computed(() => {
+  if (!stacked.value) return Math.min(openLimit.value, (column.value?.width ?? minTileWidth) + 2 * gap.value);
   const { width, height } = paneSize.value;
-  if (!stacked.value) return availableWidth.value;
-  let limit = height - 156 - 8;
-  if (paging.value) {
-    const ratio = Math.min(...(aspects.value.length ? aspects.value : [16 / 9]));
-    const box = pictureBox(width - 8, ratio, automatic.value ? 0 : zoom.value, chrome.value, inset.value);
-    limit = Math.min(limit, box.height + 8);
-  }
-  return Math.max(splitMin.value, limit);
+  // One full-width landscape picture is the upward stop. Keep space for the editor on short screens.
+  const frame = paging.value ? pictureBox(width - 8, 16 / 9, 0, chrome.value, inset.value).height + 8
+    : Math.ceil((width - 16) * 9 / 16) + 16;
+  return Math.min(openLimit.value, frame, Math.max(108, height - 164));
 });
 const suggestedSplit = computed(() => {
   const { width, height } = paneSize.value;
-  if (stacked.value) return paging.value ? splitMax.value : Math.round((height - 8) / 2);
-  if (column.value) return splitMin.value;
+  if (stacked.value) {
+    if (!paging.value) return Math.round((height - 8) / 2);
+    const ratio = aspects.value.length ? Math.min(...aspects.value) : 16 / 9;
+    const box = pictureBox(width - 8, ratio, zoom.value, chrome.value, inset.value);
+    return Math.max(splitMin.value, Math.min(height - 164, box.height + 8));
+  }
+  if (autoGrid.value) return Math.round(width * 0.48);
+  if (column.value?.full) return splitMin.value;
   if (!previews.value) return Math.round(width * 0.46);
   if (!aspects.value.length) return Math.round(width * 0.32);
   const padding = 2 * gap.value;
@@ -253,14 +315,17 @@ const suggestedSplit = computed(() => {
 });
 const division = computed({
   get: () => {
+    if (folded.value) return splitMax.value;
     const ratio = prefs.value[axis.value];
-    const size = column.value ? desktop.columnWidth ?? splitMin.value
+    const size = column.value?.full ? desktop.columnWidth ?? splitMin.value
       : ratio ? Math.round(ratio * paneSize.value[axis.value]) : suggestedSplit.value;
-    return Math.min(splitMax.value, Math.max(splitMin.value, size));
+    return Math.min(openLimit.value, Math.max(splitMin.value, size));
   },
   set: (value: number) => {
+    prefs.value.alasCollapsed = value >= splitMax.value - snap;
+    if (folded.value) return;
     const total = paneSize.value[axis.value];
-    if (column.value) desktop.columnWidth = value > splitMin.value ? value : undefined;
+    if (column.value?.full) desktop.columnWidth = value > splitMin.value ? value : undefined;
     else if (total > 0) prefs.value[axis.value] = value / total;
     rememberView();
   },
@@ -269,15 +334,17 @@ const division = computed({
 function resizePreview(event: Event) {
   automatic.value = false;
   prefs.value.zoom = Number((event.target as HTMLInputElement).value);
-  if (column.value && zoom.value > previewZoom.min) {
-    const card = pictureBox(splitMax.value - 2 * gap.value, column.value.ratio, zoom.value, chrome.value, inset.value);
-    division.value = card.width + 2 * gap.value;
-  }
+  if (!column.value || folded.value) return;
+  const padding = 2 * gap.value;
+  const card = pictureBox(openLimit.value - padding, column.value.ratio, zoom.value, chrome.value, inset.value);
+  division.value = zoom.value === previewZoom.min ? splitMin.value : Math.max(splitMin.value, card.width + padding);
 }
 
 function toggleHeaders() {
+  const atStop = division.value === splitMin.value;
   prefs.value.hideHeaders = !prefs.value.hideHeaders;
-  if (column.value) desktop.columnWidth = undefined;
+  if (column.value?.full) desktop.columnWidth = undefined;
+  else if (isSplit.value && atStop) division.value = splitMin.value;
 }
 
 const showEditor = computed(() => visibleAlas.value && (isSplit.value || mode.value === 'alas'));
@@ -312,6 +379,7 @@ let timer = 0,
   catalogGeneration = 0;
 let observe: ResizeObserver | undefined;
 const pendingCounts = new Map<string, number>();
+const pendingDisabled = new Set<string>();
 
 const collapsed = computed({
   get: () => !narrow.value && desktop.collapsed,
@@ -363,6 +431,7 @@ async function refresh() {
   const stamp = ++revision;
   loading.value = true;
   pendingCounts.clear();
+  pendingDisabled.clear();
   try {
     const data = await request<Snapshot>('/api/workbench/snapshot');
     if (stamp !== revision) return;
@@ -372,7 +441,8 @@ async function refresh() {
     }
     if (data.user) session.alas_visible = data.user.alas_visible;
     snapshot.value = data;
-    devices.value = data.devices.map(normalizeDevice).filter((d) => d.id && d.permission);
+    devices.value = data.devices.map(normalizeDevice)
+      .filter(d => d.id && d.permission && d.state !== 'disabled' && !pendingDisabled.has(d.id));
     for (const d of devices.value) d.viewers = pendingCounts.get(d.id) ?? d.viewers;
     const ids = devices.value.map((d) => d.id);
     // Restore once, after the first authorized snapshot. Explicit device links take precedence.
@@ -387,6 +457,7 @@ async function refresh() {
       }
     }
     linked.value = selectVisibleDevices(linked.value, ids);
+    if (!ids.includes(runtimeDevice.value)) runtimeDevice.value = '';
     if (!ids.includes(selected.value)) selected.value = ids[0] || '';
     failure.value = '';
   } catch (e) {
@@ -547,6 +618,7 @@ function openConfig(item: Instance) {
   if (!visibleAlas.value) return;
   current.value = item.config_name;
   sidebarOpen.value = false;
+  if (folded.value) division.value = suggestedSplit.value;
   if (!showEditor.value) layout('alas');
   else rememberView();
 }
@@ -567,6 +639,21 @@ async function start(ids: string[]) {
   }
 }
 
+// Remember explicit clicks, not every offline device restored from storage.
+// A status event or a refreshed inventory can make several slots ready at once.
+const waitingForPreview = shallowReactive(new Set<string>());
+watch(() => isSplit.value && canWatch.value && session.is_admin
+  ? visibleTiles.value.map(d => [d.id, d.online] as const) : [], items => {
+  const ready: string[] = [];
+  for (const id of waitingForPreview) {
+    const tile = items.find(([key]) => key === id);
+    if (tile && !tile[1]) continue;
+    waitingForPreview.delete(id);
+    if (tile && linked.value.includes(id)) ready.push(id);
+  }
+  if (ready.length) void start(ready);
+}, { flush: 'post' });
+
 // A direct device selection in the linked workspace toggles only that preview.
 async function choose(id: string, open = false) {
   const d = devices.value.find((item) => item.id === id);
@@ -577,12 +664,14 @@ async function choose(id: string, open = false) {
       rememberView();
       return;
     }
-    if (!d.online || linked.value.length >= 12) {
-      toast(d.online ? t('预览数量已达上限', 'Preview limit reached') : deviceStatus(d));
+    // Layout slots are independent of the 12 active stream limit in start().
+    if (linked.value.length >= 16) {
+      toast(t('预览数量已达上限', 'Preview limit reached'));
       return;
     }
     const restart = keepLive.value;
     keepLive.value = false;
+    if (!d.online) waitingForPreview.add(id);
     linked.value = [...linked.value, id];
     rememberView();
     await start(restart ? linked.value : [id]);
@@ -601,6 +690,7 @@ async function choose(id: string, open = false) {
 // Stop only this browser's own watchers.
 async function stopAll() {
   if (!confirm(t('停止当前所有投屏？', 'Stop all your streams?'))) return;
+  waitingForPreview.clear();
   exitControl();
   busy.value = true;
   try {
@@ -623,6 +713,15 @@ function event({ detail }: CustomEvent) {
   }
   // A slow snapshot must not overwrite a count received while it was loading.
   if (detail?.type === 'viewer_count' && loading.value) pendingCounts.set(detail.device_id, detail.viewer_count);
+  if (detail?.type === 'device_status' && detail.adb_state === 'disabled') {
+    const id = detail.device_id;
+    if (loading.value) pendingDisabled.add(id);
+    devices.value = devices.value.filter(d => d.id !== id);
+    linked.value = linked.value.filter(item => item !== id);
+    if (runtimeDevice.value === id) runtimeDevice.value = '';
+    if (selected.value === id) selected.value = devices.value[0]?.id ?? '';
+    return;
+  }
   const d = devices.value.find((item) => item.id === detail?.device_id);
   if (!d) return;
   if (detail.type === 'viewer_count') d.viewers = detail.viewer_count;
@@ -656,8 +755,9 @@ onMounted(() => {
       if (visibleAlas.value) void instances();
     }
   }, 15000);
-  setTargets(() => [...targets.value].flatMap(id => {
-    const viewer = viewers.get(id);
+  setTargets(() => visibleTiles.value.flatMap(device => {
+    if (!device.online || !targets.value.has(device.id)) return [];
+    const viewer = viewers.get(device.id);
     return viewer?.owned ? [viewer] : [];
   }));
   document.addEventListener('scrcpygate:event', event as EventListener);
@@ -717,6 +817,20 @@ onBeforeUnmount(() => {
           <button :aria-pressed="automatic" :title="t('自动排列', 'Auto fit')" :aria-label="t('自动排列', 'Auto fit')" data-grid="fit" @click="automatic = !automatic">
             <Grid2X2 /><span>{{ t('自动排列', 'Auto fit') }}</span>
           </button>
+          <select v-if="automatic" v-model="arrangement" data-grid="arrangement" :aria-label="t('排列布局', 'Preview layout')">
+            <option value="auto">{{ t('自适应', 'Best fit') }}</option>
+            <option v-for="n in 4" :key="n" :value="n">{{ t('等分 · ' + n + ' 列', 'Equal · ' + n + ' cols') }}{{ visibleTiles.length >= n ? ' × ' + Math.ceil(visibleTiles.length / n) : '' }}</option>
+            <option value="focus">{{ visibleTiles.length > 1 ? t('上大下小 · 1大' + (visibleTiles.length - 1) + '小', 'Featured · 1 + ' + (visibleTiles.length - 1)) : t('上大下小', 'Featured') }}</option>
+          </select>
+          <select v-if="automatic && arrangement === 'focus' && visibleTiles.length > 1"
+            class="featured-select" data-grid="featured" :aria-label="t('放大窗口', 'Featured device')"
+            :value="visibleTiles[0].id" @change="swap(visibleTiles[0].id, ($event.target as HTMLSelectElement).value)">
+            <option v-for="d in visibleTiles" :key="d.id" :value="d.id">{{ d.name }}</option>
+          </select>
+          <button v-if="visibleTiles.length > 1" data-grid="move" :aria-pressed="editing" @click="toggleMoving"
+            :aria-label="t('调整窗口', 'Move previews')" :title="t('拖动窗口或依次点选两个窗口交换位置', 'Drag or pick two previews to swap')">
+            <Move /><span>{{ editing ? t('完成', 'Done') : t('调整窗口', 'Move') }}</span>
+          </button>
           <button data-grid="headers" :aria-pressed="prefs.hideHeaders" :title="headerLabel" :aria-label="headerLabel"
             @click="toggleHeaders">
             <PanelTopOpen v-if="prefs.hideHeaders" /><PanelTopClose v-else />
@@ -737,7 +851,7 @@ onBeforeUnmount(() => {
           <template v-if="canWatch">
             <button data-grid="start" :disabled="busy || !visibleTiles.length || liveIds.length === visibleTiles.length"
               :aria-label="t('全部预览', 'Start all previews')" :title="t('全部预览', 'Start all previews')" @click="start(visibleTiles.map(d => d.id))"><Play /></button>
-            <button :disabled="busy || !liveIds.length" :aria-label="t('全部停止', 'Stop all')" :title="t('全部停止', 'Stop all')" @click="stopAll"><Square /></button>
+            <button :disabled="busy || (!liveIds.length && !waitingForPreview.size)" :aria-label="t('全部停止', 'Stop all')" :title="t('全部停止', 'Stop all')" @click="stopAll"><Square /></button>
           </template>
           <button class="refresh" :disabled="loading" :title="t('刷新设备', 'Refresh devices')" :aria-label="t('刷新设备', 'Refresh devices')" @click="reload">
             <RefreshCw :class="{ spin: loading }" />
@@ -829,20 +943,20 @@ onBeforeUnmount(() => {
     <section class="content flex min-w-0 grow flex-col">
       <div v-if="failure || configError" class="error m-3" role="alert">{{ failure || configError }}</div>
       <div ref="panes" class="panes" :class="{ stacked }">
-        <section v-show="mode !== 'alas'" ref="workspace" class="workspace" :class="{ split: isSplit, previews, paging }">
+        <section v-show="mode !== 'alas'" ref="workspace" class="workspace" :class="{ split: isSplit, previews, paging, fitted: autoGrid }" @keydown.esc="finishMoving">
           <div
             v-if="visibleTiles.length"
             class="tiles"
-            :class="{ flow: previews && !autoGrid, column: isSplit && previews && !paging, carousel: paging }"
+            :class="{ flow: previews && !autoGrid, column: isSplit && previews && !paging && !autoGrid, carousel: paging }"
             :style="tileStyles"
           >
             <ViewerTile
-              v-for="{ device, style, narrow: tight } in cards"
+              v-for="({ device, style, narrow: tight }, index) in cards"
               :key="device.id + ':' + (previews ? fps : 0)"
               v-model:inspecting="inspecting"
               :device="device"
               :grid="previews"
-              :hide-header="prefs.hideHeaders"
+              :hide-header="prefs.hideHeaders || (autoGrid && grid.compact)"
               :style="style"
               :narrow="tight"
               :fps="fps"
@@ -857,7 +971,7 @@ onBeforeUnmount(() => {
               :alas-details="cardStatuses?.get(device.id)?.details"
               @stats="measurements = $event"
               :control-mode="controlMode"
-              :sync-names="targets.has(device.id) ? targetNames : undefined"
+              :sync-names="device.online && targets.has(device.id) ? targetNames : undefined"
               @toggle-auto="fullscreenAuto = !fullscreenAuto"
               @open="choose(device.id, true)"
               @alas="runtimeDevice = device.id"
@@ -866,7 +980,15 @@ onBeforeUnmount(() => {
               @state="states.set(device.id, $event)"
               @ratio="ratios.set(device.id, $event)"
               @disposed="dispose(device.id)"
-            />
+            >
+              <button v-if="editing" class="position-handle" :data-place="device.id"
+                :class="{ destination: hovering === device.id }" :aria-pressed="picking === device.id"
+                :aria-label="t('移动窗口', 'Move preview') + ' ' + (index + 1) + ' · ' + device.name"
+                @pointerdown.stop="beginMove" @pointermove.stop="trackMove" @pointerup.stop="endMove($event, device.id)"
+                @pointercancel="hovering = ''" @click.stop="!$event.detail && pick(device.id)">
+                <Grip /><span>{{ index + 1 }} · {{ device.name }}</span>
+              </button>
+            </ViewerTile>
           </div>
           <div v-else-if="!loading" class="empty-state">
             <Monitor />
@@ -897,7 +1019,7 @@ onBeforeUnmount(() => {
             :initial="suggestedSplit"
             pane
           />
-          <section class="edit-area" :class="{ rotated: narrow && phone.alasRotated }" :style="{ '--alas-scale': alasZoom / 100 }">
+          <section v-show="!folded" class="edit-area" :class="{ rotated: narrow && phone.alasRotated }" :style="{ '--alas-scale': alasZoom / 100 }">
             <div class="edit-content">
               <h2 class="mb-3 truncate">{{ current || t('选择 ALAS 实例', 'Select an ALAS instance') }}</h2>
               <AlasPanel v-if="current" :enabled="visibleAlas" :device-id="activeId" :config="current" inline />
@@ -1105,7 +1227,7 @@ onBeforeUnmount(() => {
   .shade { display: block; position: fixed; inset: 0; background: #11111866; z-index: 20; }
   .bar { min-height: 50px; flex-wrap: wrap; gap: 3px; padding: 4px 8px; }
   .identity { gap: 5px; }
-  .app-icon, .account span, .sizing > :not(button), .sizing button span, .admin-link { display: none; }
+  .app-icon, .account span, .sizing > :not(button, [data-grid]), .sizing button span, .admin-link { display: none; }
   .account { border: none; padding: 5px; }
   .account b { width: 26px; height: 26px; }
   .utilities { gap: 2px; }
@@ -1144,7 +1266,7 @@ onBeforeUnmount(() => {
   .console.linked .grouped button { min-width: 29px; padding-inline: 2px; }
   .console.linked .direction { width: 52px; }
   .console.linked .open-side { width: 26px; }
-  .console.linked .views { margin-left: 2px; }
+  .console.linked .grid-tools { gap: 1px; }
 }
 .panes {
   display: flex;
@@ -1162,6 +1284,33 @@ onBeforeUnmount(() => {
   padding: 10px 18px 16px;
 }
 .workspace.previews { padding: 12px; }
+.workspace.fitted { overflow: hidden; }
+.workspace.fitted .tiles { place-items: center; place-content: center; }
+.workspace.fitted .tiles > .tile { min-width: 0; min-height: 0; }
+.grouped .featured-select { max-width: 128px; }
+.position-handle {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px;
+  background: #0b173a80;
+  color: white;
+  border-radius: inherit;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+}
+.position-handle span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.position-handle:active { cursor: grabbing; }
+.position-handle:is(.destination, [aria-pressed=true], :focus-visible) {
+  background: #1357bd80;
+  box-shadow: inset 0 0 0 3px var(--blue);
+}
 .workspace.split {
   flex: 0 0 var(--split);
 }
@@ -1169,7 +1318,6 @@ onBeforeUnmount(() => {
   flex-direction: column;
   overflow: auto;
 }
-.stacked .edit-area { min-height: 150px; }
 .tiles.flow {
   display: flex;
   flex-wrap: wrap;

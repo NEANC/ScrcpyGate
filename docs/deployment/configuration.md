@@ -72,6 +72,8 @@ Unlinking ends all OIDC sessions for the account. An administrator password rese
 - **Quality & transfer** manages device and global settings. Device overrides take precedence over global settings, then environment variables, legacy YAML and built-in defaults. Choose **Inherit** to clear an override. The editor shows where each value comes from and whether it overrides its parent.
 - **[Notifications](notifications.md)** offers all 18 OnePush providers. Use the channel-specific fields and test with a designated recipient.
 
+In **Video & transport**, custom presets accept a long edge of 640–1920 pixels in either orientation, including 640 × 360 and 360 × 640. Fullscreen-only presets require at least 1280 pixels. If the new preset is disabled, select it and save the settings to enable it. The editor shows the stored dimensions even when the resolution cap reduces the preview.
+
 ## Mirror playback
 
 WebRTC takes over once it displays a frame. While connecting or falling back to WebSocket, a secure page automatically tries WebCodecs for a single H.264 raw-v2 stream. The browser chooses a decoder first. On failure, the player retries once with a software preference, then loads JMuxer and MSE on demand. Switching players leaves the shared video quality unchanged.
@@ -87,6 +89,16 @@ Auto is enabled by default. In **Video & transport → Adjust uplink budget**, s
 Each device reserves 20% and shares the remaining budget across viewers. Three viewers on 10 Mbps can target up to 2.6 Mbps each. Keyframes and retransmissions may exceed that target briefly. The fixed 10 Mbps preset caps each stream at 6.5 Mbps. The default `SG_AUTO_RATE_POLICY=controller_first` uses a uniquely matched controller's feedback from the last 2.5 seconds, otherwise it uses `shared` feedback. Both policies respect gateway queue congestion and measured output.
 
 Upgrades keep explicit presets, budgets and policies. Older releases stored both the default and Custom as blank. The first upgrade enables Auto once for blank settings. To turn it off, save Custom or a fixed preset. This choice persists across restarts.
+
+### Reading stream diagnostics
+
+Open the statistics in a single viewer's status bar. The gateway samples encoded H.264 and combined viewer egress over roughly three seconds. Egress counts successful WebSocket video payload writes and bytes written by each viewer's WebRTC ICE transport, including retransmissions. It excludes the device uplink, internal mirror, unrelated traffic and lower-layer overhead. The browser shows its own receive rate over a shorter interval. Upgrade the gateway and bridge together. A missing bridge sample appears as a dash.
+
+Auto tries constant bitrate on framed raw streams when the encoder advertises support or matches the Android AVC software encoders tested on ReDroid. When the probe cannot return details for a recognized ReDroid build, Auto tries the device's default encoder with the same hint. If no IDR with decoder configuration arrives, it retries without the hint. Explicit VBR and fixed network settings keep their existing behavior. Two consecutive samples more than 20% over the quality ceiling can lower the target. A single large keyframe can temporarily raise the measured rate.
+
+Upstream delay increase compares elapsed arrival time with the advance of the source timestamps over up to three seconds. WebCodecs reports the gap between the newest submitted and last drawn timestamps. Native WebRTC uses mean jitter buffer delay and MSE uses remaining buffered time. Two active intervals at or above 350 ms flag delayed playback. Auto uses this feedback when adjusting bitrate. MSE can also seek closer to live playback.
+
+Sampled taps and key presses show the time to receive confirmation of the gateway's control write and the time from input to the first presentation after that receipt. Neither confirms an app response. Samples expire after five seconds. A still screen can legitimately show a dash. Inputs are never replayed.
 
 ## Legacy runtime YAML and secrets
 

@@ -120,7 +120,7 @@ func TestFrameVideoMissingMappingDoesNotLaunchADB(t *testing.T) {
 		t.Error("direct capture attempted to run ADB")
 		return "", unavailable
 	}}
-	src, err := Open(t.Context(), new(config.Config), ".", adb, device.Device{Address: "screen-a:5555"}, nil, Options{FrameBus: true}, nil)
+	src, err := Open(t.Context(), new(config.Config), ".", adb, device.Device{Address: "screen-a:5555"}, device.Status{}, Options{FrameBus: true}, nil)
 	if src != nil || err == nil {
 		t.Fatal("missing direct source accepted")
 	}

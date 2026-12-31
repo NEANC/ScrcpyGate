@@ -17,8 +17,8 @@ availability; there is no guaranteed response time or bug bounty program.
 
 ## Supported versions
 
-Security fixes currently target the latest `master` commit and its published
-`latest` image. There are no maintained historical release branches yet.
+Security fixes target `master` and reach `edge` after verification. They reach
+`latest` with a stable release. There are no maintained historical release branches yet.
 The `canary` channel is experimental. Report vulnerabilities found in any channel privately.
 
 Deployments pinned to an older digest must explicitly update to receive fixes.

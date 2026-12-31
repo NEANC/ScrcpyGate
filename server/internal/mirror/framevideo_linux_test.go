@@ -22,7 +22,7 @@ func mappedVideo(t *testing.T, dir string) (*Manager, device.Device) {
 		return "", unavailable
 	}}
 	m := NewManager(c, func(ctx context.Context, d device.Device, o Options) (*Source, error) {
-		return Open(ctx, c, ".", adb, d, nil, o, &rtc.Hub{})
+		return Open(ctx, c, ".", adb, d, device.Status{}, o, &rtc.Hub{})
 	})
 	t.Cleanup(m.Close)
 	return m, device.Device{ID: "test", Address: "screen-a:5555", Enabled: true}

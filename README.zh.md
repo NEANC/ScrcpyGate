@@ -26,7 +26,7 @@ ScrcpyGate 是基于 [scrcpy](https://github.com/Genymobile/scrcpy) 的自托管
 
 ## 快速开始
 
-安装 Docker Engine 和 Compose 2.24+，在空目录中**任选一套**。网关使用 `ghcr.io/neanc/scrcpygate:latest`，无需下载 ScrcpyGate 源码。也可以[逐个运行容器](docs/deployment/guide.zh.md#docker-run)。
+安装 Docker Engine 和 Compose 2.24+，在空目录中**任选一套**。网关默认使用最新正式版 `ghcr.io/neanc/scrcpygate:latest`，无需下载 ScrcpyGate 源码。要跟随通过验证的 `master` 构建，在 `.env` 设置 `SCRCPYGATE_IMAGE=ghcr.io/neanc/scrcpygate:edge`。也可以[逐个运行容器](docs/deployment/guide.zh.md#docker-run)。
 
 ### 独立网关
 
@@ -102,6 +102,7 @@ flowchart LR
 
 默认开启自动网络档，每台设备的上行预算为 10 Mbps。预留 20% 后所有观看端共享约 8 Mbps 的视频预算。
 默认优先使用控制者的网络反馈，包括 WebRTC 丢包、网络抖动和重传请求。旁观者的弱网反馈不会单独拖低健康控制者的画质，实际出口拥塞或排队丢帧仍会降码率。
+点击单台设备状态栏的投屏统计可打开“投屏诊断”，对照编码目标、实际编码、设备总出口和本端接收速率。操作后可分别查看控制写入往返、回执后首帧和播放积压。
 在后台“画质与传输”中点击“调整上行预算”，可修改全局或单台设备的值。[升级影响、生效时间与回退](docs/deployment/configuration.zh.md#自动码率反馈)。
 
 ## 使用文档
@@ -117,7 +118,9 @@ flowchart LR
 前端使用 Node.js 24、Vue 3、TypeScript 和 Tailwind CSS 构建。Docker 会将构建产物打包进 Go 网关，运行时无需额外的 Node.js 服务。前端检查命令见[贡献指南](CONTRIBUTING.md)。
 
 > [!IMPORTANT]
-> **1.1.0 升级提示**　保持项目名不变，只更新所选版本的 Compose 文件。升级前停服并备份全部数据卷、`.env` 和外部密钥。旧版绑定目录请先按 [迁移说明](server/PREVIEW.md#迁移演练与回退) 演练。
+> **升级到 1.2.0**　保持项目名不变，更换 Compose 文件前先停服并备份全部数据卷、`.env` 和外部密钥。旧版绑定目录请先用副本按[迁移说明](server/PREVIEW.md#迁移演练与回退)演练。
+>
+> **整套部署**改用独立的 ALAS 源码目录。请先[迁移 ALAS 配置](docs/deployment/guide.zh.md#从旧版升级)，再替换 `compose.full.yaml`。新版不会自动导入旧 `alas` 卷。仅部署网关的用户可跳过这一步。
 
 ## 反馈与致谢
 

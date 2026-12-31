@@ -115,6 +115,8 @@ special GitHub template filename.
 5. Copy the generated list into **Full changelog** in the release template.
    Write up to three highlights, upgrade actions and validation above it.
    Replace every placeholder and remove empty sections before publication.
+6. When publishing a stable release as Latest, check that **Stable image**
+   promotes the exact digest recorded in the release notes to `latest`.
 
 PR titles should remain specific enough to make the generated list useful.
 Highlights explain user outcomes rather than repeating every PR title. For

@@ -46,7 +46,19 @@ type Stream struct {
 	id          string
 	Video       net.Conn
 	Sync        chan struct{}
+	sent        uint64
+	reported    time.Time
 	once        sync.Once
+}
+
+// Sent distinguishes an idle stream from an older bridge without traffic reports.
+func (s *Stream) Sent() (uint64, bool) {
+	if s.pipe == nil {
+		return 0, false
+	}
+	s.pipe.mu.Lock()
+	defer s.pipe.mu.Unlock()
+	return s.sent, time.Since(s.reported) < 2500*time.Millisecond
 }
 
 // Enabled prefers WebRTC unless the deployment or the selected device opts out.
@@ -106,7 +118,7 @@ func (h *Hub) open(ctx context.Context, c *config.Config, host string) (*Stream,
 	}
 	s := &Stream{hub: h, cfg: c, pipe: p, id: storage.Token(16), Sync: make(chan struct{}, 1)}
 	p.mu.Lock()
-	p.syncs[s.id] = s.Sync
+	p.streams[s.id] = s
 	p.mu.Unlock()
 	ok := false
 	defer func() {
@@ -142,7 +154,7 @@ func (s *Stream) Close() {
 		}
 		p := s.pipe
 		p.mu.Lock()
-		delete(p.syncs, s.id)
+		delete(p.streams, s.id)
 		p.mu.Unlock()
 		p.send(Message{"type": "stop", "stream": s.id})
 		h := s.hub

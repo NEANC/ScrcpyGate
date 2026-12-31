@@ -157,7 +157,8 @@ func TestTransport(t *testing.T) {
 	t.Setenv("SG_AUTO_RATE_POLICY", "")
 	t.Setenv("SG_AUTO_UPLINK_MBPS", "")
 	opts := Options{Profile: "balanced", Bitrate: 3000000, Size: 1280, FPS: 30, Mode: "raw", Auto: true}
-	src, e := Open(ctx, c, ".", adb, device.Device{Address: "emulator-5554"}, nil, opts, &rtc.Hub{})
+	codec := &device.Codec{Name: "OMX.google.h264.encoder", Min: 100000, Max: 8000000}
+	src, e := Open(ctx, c, ".", adb, device.Device{Address: "emulator-5554"}, device.Status{Codec: codec}, opts, &rtc.Hub{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -189,10 +190,56 @@ func TestTransport(t *testing.T) {
 		t.Fatal(n, stopped.Load(), removed.Load())
 	}
 	cmd := launcher.Load().(string)
-	for _, arg := range []string{"Server 5.1", "video_codec=h264", "send_frame_meta=true", "send_stream_meta=false", "max_size=1280", "scid="} {
+	for _, arg := range []string{"Server 5.1", "video_codec=h264", "bitrate-mode=2", "send_frame_meta=true", "send_stream_meta=false", "max_size=1280", "scid="} {
 		if !strings.Contains(cmd, arg) {
 			t.Fatal(cmd)
 		}
+	}
+}
+
+// TestAutoCBRRetry simulates Android accepting both sockets but returning only configuration.
+func TestAutoCBRRetry(t *testing.T) {
+	t.Setenv("SCRCPY_BITRATE_MODE", "auto")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := make(chan string, 3)
+	adb := device.ADB{Run: func(ctx context.Context, args ...string) (string, error) {
+		if cmd := strings.Join(args, " "); strings.Contains(cmd, "app_process") {
+			commands <- cmd
+			<-ctx.Done()
+		}
+		return "", nil
+	}}
+	calls := 0
+	adb.Dial = func(ctx context.Context, target, socket string) (net.Conn, error) {
+		a, b := net.Pipe()
+		calls++
+		if calls%2 == 1 {
+			data := streamFixture("raw")
+			if calls == 1 {
+				data = data[:39]
+			}
+			go func() { defer b.Close(); b.Write(data) }()
+		} else {
+			t.Cleanup(func() { b.Close() })
+		}
+		return a, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	opts := Options{Bitrate: 1000000, Auto: true, Mode: "raw"}
+	codec := &device.Codec{Name: "c2.android.avc.encoder", Min: 100000, Max: 8000000}
+	src, err := Open(ctx, cfg, ".", adb, device.Device{Address: "emulator-5554"}, device.Status{Codec: codec}, opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	var key bool
+	ReadStream(src.Video, "raw", func(f Frame) { key = key || f.Key })
+	if !key || calls != 4 || !strings.Contains(<-commands, "bitrate-mode=2") || strings.Contains(<-commands, "bitrate-mode=") {
+		t.Fatal("expected a clean retry without CBR", calls, key)
 	}
 }
 
@@ -271,7 +318,7 @@ func TestOpenUsesSyncServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg = cfg.Encoder(`{"webrtc":false}`)
-	src, err := Open(ctx, cfg, root, adb, device.Device{Address: "emulator-5554"}, nil, Options{Mode: "raw", Bitrate: 3000000, Size: 1280, FPS: 30}, &rtc.Hub{})
+	src, err := Open(ctx, cfg, root, adb, device.Device{Address: "emulator-5554"}, device.Status{}, Options{Mode: "raw", Bitrate: 3000000, Size: 1280, FPS: 30}, &rtc.Hub{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -70,13 +70,13 @@ func (s *Server) openCapture(ctx context.Context, d device.Device, o mirror.Opti
 		return nil, errors.New("video source changed")
 	}
 	if o.FrameBus {
-		return mirror.Open(ctx, cfg, s.root, device.ADB{}, d, nil, o, nil)
+		return mirror.Open(ctx, cfg, s.root, device.ADB{}, d, device.Status{}, o, nil)
 	}
 	st := s.devices.CheckCapture(ctx, d.ID)
 	if !st.OK {
 		return nil, errors.New("device not ready")
 	}
-	return mirror.Open(ctx, cfg, s.root, s.devices.ADB, d, st.Codec, o, &s.rtcHub)
+	return mirror.Open(ctx, cfg, s.root, s.devices.ADB, d, st, o, &s.rtcHub)
 }
 
 // limited enforces the selected network ceiling without modifying a saved preference.

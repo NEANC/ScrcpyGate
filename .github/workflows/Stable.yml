@@ -1,0 +1,50 @@
+name: Stable image
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  attestations: read
+  packages: write
+
+jobs:
+  promote:
+    name: Promote the latest stable release
+    if: >-
+      github.repository == 'NEANC/ScrcpyGate' &&
+      ((github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'))
+    concurrency: scrcpygate-stable-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          persist-credentials: false
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify the tagged build and promote its existing index
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Resolve GitHub's current release even on a delayed event or manual rerun.
+          latest="repos/$GITHUB_REPOSITORY/releases/latest"
+          tag=$(gh api "$latest" | python3 tools/ci.py stable-tag)
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha)
+          digest=$(docker buildx imagetools inspect "$image:$tag" --format '{{.Manifest.Digest}}')
+          gh attestation verify "oci://$image@$digest" -R "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/Builds.yml" \
+            --source-ref "refs/tags/$tag" --source-digest "$commit"
+          test "$(gh api "$latest" --jq .tag_name)" = "$tag"
+          docker buildx imagetools create --tag "$image:latest" "$image@$digest"
+          test "$(docker buildx imagetools inspect "$image:latest" --format '{{.Manifest.Digest}}')" = "$digest"
+          printf 'Promoted `%s` to `latest` at `%s@%s`\n' "$tag" "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"

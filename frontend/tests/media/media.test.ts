@@ -216,6 +216,78 @@ describe('Raw v2 video', () => {
 });
 
 describe('Viewer lifecycle and input', () => {
+  it('times accepted input and a later presentation separately without repeating or waiting on input', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const onStats = vi.fn();
+    const { video, viewer } = setup(undefined, { onStats });
+    let draw!: VideoFrameRequestCallback;
+    video.requestVideoFrameCallback = vi.fn(cb => { draw = cb; return 42; });
+    video.cancelVideoFrameCallback = vi.fn();
+    try {
+      await play(viewer);
+      const lease = viewer.acquire();
+      const ctrl = sockets[1];
+      ctrl.open();
+      ctrl.message(JSON.stringify({ type: 'hello', control_ack: true }));
+      ctrl.message(JSON.stringify({ type: 'control_lock', ok: true }));
+      expect(await lease).toBe(true);
+      viewer.key(3);
+      const request = JSON.parse(String(ctrl.sent.at(-2)));
+      expect(request.type).toBe('control_base64');
+      expect(atob(request.data)).toHaveLength(14);
+      expect(ctrl.sent.at(-1)).toBeInstanceOf(ArrayBuffer);
+      ctrl.message(JSON.stringify({ type: 'control_ack', token: request.token + 1 }));
+      expect(video.requestVideoFrameCallback).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(37);
+      ctrl.message(JSON.stringify({ type: 'control_ack', token: request.token }));
+      expect(onStats).toHaveBeenCalledWith(expect.objectContaining({ controlMs: 37, nextFrameMs: undefined }));
+      vi.advanceTimersByTime(120);
+      draw(performance.now(), {} as VideoFrameCallbackMetadata);
+      expect(onStats).toHaveBeenCalledWith(expect.objectContaining({ nextFrameMs: 157 }));
+      vi.advanceTimersByTime(1000);
+      viewer.key(3);
+      const next = JSON.parse(String(ctrl.sent.at(-2)));
+      ctrl.message(JSON.stringify({ type: 'control_ack', token: next.token }));
+      const before = ctrl.sent.length;
+      vi.advanceTimersByTime(6000);
+      expect(ctrl.sent).toHaveLength(before);
+      expect(video.cancelVideoFrameCallback).toHaveBeenCalledWith(42);
+    } finally {
+      viewer.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports a growing MSE backlog once per sample and clears it on a still screen', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const onStats = vi.fn();
+    const { video, viewer } = setup(undefined, { onStats });
+    try {
+      await play(viewer);
+      const ws = sockets[0];
+      Object.defineProperty(video, 'buffered', { value: { length: 1, end: () => 0.7 } });
+      const ack = () => {
+        ws.message(JSON.stringify({ type: 'rate_probe', token: 'p' }));
+        return JSON.parse(String(ws.sent.at(-1))).media;
+      };
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(ack()).toMatchObject({ backlogMs: 700 });
+      expect(ack()).toBeUndefined();
+      ws.message(packet(2, false));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(onStats).toHaveBeenCalledWith(expect.objectContaining({ behind: true, backlogMs: 700 }));
+      expect(video.currentTime).toBeCloseTo(0.58);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(ack()).toBeUndefined();
+      expect(onStats).toHaveBeenCalledWith(expect.objectContaining({ behind: false, backlogMs: undefined }));
+    } finally {
+      viewer.destroy();
+      vi.useRealTimers();
+    }
+  });
+
   it('samples gateway cadence only in an open single-device diagnostic and rejects stale replies', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('WebSocket', FakeSocket);

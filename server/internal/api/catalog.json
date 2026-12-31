@@ -779,7 +779,7 @@
       "protocol",
       "legacy"
     ],
-    "min_preset_max_size": 854,
+    "min_preset_max_size": 640,
     "max_preset_max_size": 1920,
     "fullscreen_min_max_size": 1280
   }

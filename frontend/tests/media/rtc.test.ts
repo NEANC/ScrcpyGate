@@ -62,12 +62,13 @@ it('measures actual receiver stages over the same interval without inventing mis
   expect(observe({
     ...sample(3, 61, 50), framesRendered: 45, totalDecodeTime: 0.2, jitterBufferDelay: 1.6,
     jitterBufferEmittedCount: 120, packetsLost: 2,
-  })).toMatchObject({ rxFps: 30, decodeFps: 25, presentFps: 20, decodeMs: 2, bufferMs: 10, lossPct: 20 });
+  })).toMatchObject({ rxFps: 30, decodeFps: 25, presentFps: 20, decodeMs: 2, bufferMs: 10, backlogMs: 10, lossPct: 20 });
   const idle = observe(sample(4, 61, 50));
   expect(idle?.rxFps).toBe(0);
   expect(idle?.decodeMs).toBeUndefined();
   expect(idle?.presentFps).toBeUndefined();
   expect(idle?.bufferMs).toBeUndefined();
+  expect(idle?.backlogMs).toBeUndefined();
 });
 
 it('normalizes jitter and sends only the latest NACK delta once per interval', async () => {

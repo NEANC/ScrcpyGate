@@ -67,6 +67,25 @@ func TestStartWarmup(t *testing.T) {
 	}
 }
 
+// TestSourceLag uses only elapsed time, and drops evidence across idle screens or a PTS reset.
+func TestSourceLag(t *testing.T) {
+	now := time.Now()
+	s := &Session{}
+	for i := range 9 {
+		s.frames = append(s.frames, stamp{at: now.Add(time.Duration(i-8) * 100 * time.Millisecond), pts: uint64(1000 + i*40000)})
+	}
+	if got := s.Cadence(now, 1000)["sourceLagMs"]; got != int64(480) {
+		t.Fatal("unreported upstream backlog", got)
+	}
+	if s.Cadence(now.Add(2*time.Second), 3000)["sourceLagMs"] != nil {
+		t.Fatal("a still screen cannot establish backlog")
+	}
+	s.frames = append(s.frames, stamp{at: now.Add(time.Millisecond), pts: 50})
+	if s.Cadence(now.Add(time.Millisecond), 1000)["sourceLagMs"] != nil {
+		t.Fatal("PTS reset compared unrelated frames")
+	}
+}
+
 // TestJoinRequestsSyncForEmptyCache asks a capable encoder to shorten the first-viewer wait.
 func TestJoinRequestsSyncForEmptyCache(t *testing.T) {
 	cfg, err := config.Load()

@@ -137,39 +137,3 @@ export function linkedRowHeight(height: number, count: number, gap: number, maxR
   const rows = Math.min(maxRows, Math.max(1, count));
   return Math.max(96, (height + gap) / rows - gap);
 }
-
-// Each column accommodates its widest screen. Maximize the common picture height, not the card area.
-export function fitGrid(width: number, height: number, ratios: number[], gap = 12, chrome = tileHeader + tileSpacing, inset = 10) {
-  const limit = Math.max(1, Math.min(ratios.length, Math.floor((width + gap) / (minTileWidth + gap))));
-  const minHeight = ratios.reduce((min, r) => Math.max(min, 44 / r), 44);
-  let best = 0;
-  let widths: number[] = [];
-  for (let n = 1; n <= limit && ratios.length; n++) {
-    const rows = Math.ceil(ratios.length / n);
-    const available = (height + gap) / rows - gap - chrome;
-    if (available < minHeight || available <= best) continue;
-    const columns = Array<number>(n).fill(0);
-    ratios.forEach((r, i) => { columns[i % n] = Math.max(columns[i % n], r); });
-    let space = width - (n - 1) * gap - n * inset;
-    const minWidth = Math.min(158 - inset, space / n);
-    let sum = columns.reduce((a, b) => a + b, 0);
-    // Freeze undersized columns at their minimum, then redistribute the remaining width.
-    const sorted = [...columns].sort((a, b) => a - b);
-    for (let i = 0; i < n - 1; i++) {
-      const r = sorted[i];
-      if (r * space >= minWidth * sum) break;
-      space -= minWidth;
-      sum -= r;
-    }
-    const size = Math.min(available, space / sum);
-    if (size < minHeight || size <= best) continue;
-    best = size;
-    widths = columns.map(r => Math.max(minWidth, r * size) + inset);
-  }
-  // With too little height, balance the rows and let the workspace scroll vertically.
-  if (!widths.length) {
-    const count = !ratios.length ? limit : Math.ceil(ratios.length / Math.ceil(ratios.length / limit));
-    widths = Array(count).fill((width + gap) / count - gap);
-  }
-  return { widths, height: best };
-}

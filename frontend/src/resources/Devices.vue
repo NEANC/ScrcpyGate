@@ -70,7 +70,7 @@ const selected = ref('');
 const editor = ref(false);
 const access = ref(false);
 const loadingAccess = ref(false);
-const deleting = ref(false);
+const deleting = ref<Device>();
 const stoppingSession = ref(false);
 const saving = ref(false);
 const form = ref({ id: '', name: '', address: '', enabled: true });
@@ -90,15 +90,20 @@ const draft = computed(() => ({
 }));
 const conflict = computed(() => bindingConflict(assignments.value, draft.value, true));
 
+// Use the inventory returned by the mutation and keep the selection if it still exists.
+function updateInventory(rows: Device[]) {
+  devices.value = rows;
+  updated.value = Date.now() / 1000;
+  if (!rows.some(item => item.id === selected.value)) selected.value = rows[0]?.id ?? '';
+}
+
 // Load the current administrator inventory and retain selection only while its device exists.
 async function load() {
   loading.value = true;
   error.value = '';
   try {
     const result = await request<{ devices: Device[] }>('/api/admin/devices');
-    devices.value = result.devices ?? [];
-    updated.value = Date.now() / 1000;
-    if (!devices.value.some((item) => item.id === selected.value)) selected.value = devices.value[0]?.id ?? '';
+    updateInventory(result.devices ?? []);
   } catch (reason) {
     error.value = errorText(reason);
   } finally {
@@ -123,6 +128,7 @@ async function probe() {
 
 // Open a fresh create or edit form from the selected inventory row.
 function openEditor(item?: Device) {
+  error.value = '';
   form.value = item
     ? { id: item.id, name: item.name, address: item.address ?? '', enabled: item.enabled }
     : { id: '', name: '', address: '', enabled: true };
@@ -137,9 +143,11 @@ function statusOf(row: Device) {
 
 // Save one device through the Go upsert route and refresh the server snapshot.
 async function saveDevice() {
+  if (saving.value) return;
+  error.value = '';
   saving.value = true;
   try {
-    const result = await request<{ device_id: string }>('/api/admin/devices', {
+    const result = await request<{ device_id: string; devices: Device[] }>('/api/admin/devices', {
       method: 'PUT',
       body: {
         device_id: form.value.id || undefined,
@@ -150,8 +158,8 @@ async function saveDevice() {
     });
     const savedId = form.value.id || result.device_id;
     editor.value = false;
-    await load();
     selected.value = savedId;
+    updateInventory(result.devices);
     toast(t('设备已保存', 'Device saved'), 'success');
   } catch (reason) {
     error.value = errorText(reason);
@@ -160,30 +168,39 @@ async function saveDevice() {
   }
 }
 
-// Delete only after the native confirmation dialog has been accepted.
+// Keep the confirmation bound to the device named in the dialog.
 async function removeDevice() {
-  if (!device.value) return;
+  const target = deleting.value;
+  if (!target || saving.value) return;
+  saving.value = true;
+  error.value = '';
   try {
-    await request(`/api/admin/devices/${encodeURIComponent(device.value.id)}`, { method: 'DELETE' });
-    deleting.value = false;
-    await load();
+    const result = await request<{ devices: Device[] }>(`/api/admin/devices/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
+    updateInventory(result.devices);
+    deleting.value = undefined;
     toast(t('设备已删除', 'Device deleted'), 'success');
   } catch (reason) {
     error.value = errorText(reason);
+  } finally {
+    saving.value = false;
   }
 }
 
 // Persist enabled state through the same upsert route, preserving the other fields.
 async function setEnabled(enabled: boolean) {
-  if (!device.value) return;
+  if (!device.value || saving.value) return;
+  saving.value = true;
+  error.value = '';
   try {
-    await request('/api/admin/devices', {
+    const result = await request<{ devices: Device[] }>('/api/admin/devices', {
       method: 'PUT',
       body: { device_id: device.value.id, name: device.value.name, address: device.value.address, enabled },
     });
-    await load();
+    updateInventory(result.devices);
   } catch (reason) {
     error.value = errorText(reason);
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -331,11 +348,11 @@ onMounted(() => {
         </p>
       </div>
       <div class="actions">
-        <button class="btn" type="button" :disabled="loading" @click="load">
+        <button class="btn" type="button" :disabled="loading || saving" @click="load">
           <RefreshCw />
           {{ t('刷新', 'Refresh') }}
         </button>
-        <button class="btn primary" type="button" @click="openEditor()">
+        <button class="btn primary" type="button" :disabled="saving || loading" @click="openEditor()">
           <Plus />
           {{ t('新增设备', 'Add device') }}
         </button>
@@ -437,11 +454,11 @@ onMounted(() => {
             <Shield />
             {{ t('访问授权', 'Access') }}
           </button>
-          <button class="btn" type="button" @click="openEditor(device)">
+          <button class="btn" type="button" :disabled="saving || loading" @click="openEditor(device)">
             <Pencil />
             {{ t('编辑', 'Edit') }}
           </button>
-          <button class="btn" type="button" @click="setEnabled(!device.enabled)">
+          <button class="btn" type="button" :disabled="saving || loading" @click="setEnabled(!device.enabled)">
             {{ device.enabled ? t('停用', 'Disable') : t('启用', 'Enable') }}
           </button>
           <button v-if="device.session" class="btn" type="button" @click="stoppingSession = true">
@@ -450,7 +467,7 @@ onMounted(() => {
           <button v-if="device.session" class="btn" type="button" @click="releaseControl">
             {{ t('释放控制权', 'Release control') }}
           </button>
-          <button class="btn danger" type="button" @click="deleting = true">
+          <button class="btn danger" type="button" :disabled="saving || loading" @click="error = ''; deleting = device">
             <Trash2 />
             {{ t('删除', 'Delete') }}
           </button>
@@ -468,6 +485,7 @@ onMounted(() => {
     </template>
     <Dialog
       v-if="editor"
+      :locked="saving"
       :title="form.id ? t('编辑设备', 'Edit device') : t('新增设备', 'Add device')"
       @close="editor = false"
     >
@@ -487,25 +505,25 @@ onMounted(() => {
         </label>
       </form>
       <template #footer>
-        <button class="btn" type="button" @click="editor = false">{{ t('取消', 'Cancel') }}</button>
+        <button class="btn" type="button" :disabled="saving" @click="editor = false">{{ t('取消', 'Cancel') }}</button>
         <button class="btn primary" type="submit" form="device-form" :disabled="saving">
           {{ t('保存', 'Save') }}
         </button>
       </template>
     </Dialog>
-    <Dialog v-if="deleting" :title="t('删除设备', 'Delete device')" @close="deleting = false">
+    <Dialog v-if="deleting" :locked="saving" :title="t('删除设备', 'Delete device')" @close="deleting = undefined">
       <p v-if="error" role="alert" class="error mb-2">{{ error }}</p>
       <p>
         {{
           t(
-            `确定删除设备「${device?.name}」？设备的运行配置和权限也会一并清除。`,
+            `确定删除设备「${deleting.name}」？设备的运行配置和权限也会一并清除。`,
             'Delete this device and its runtime settings and grants?',
           )
         }}
       </p>
       <template #footer>
-        <button class="btn" type="button" @click="deleting = false">{{ t('取消', 'Cancel') }}</button>
-        <button class="btn danger" type="button" @click="removeDevice">{{ t('确认删除', 'Delete') }}</button>
+        <button class="btn" type="button" :disabled="saving" @click="deleting = undefined">{{ t('取消', 'Cancel') }}</button>
+        <button class="btn danger" type="button" :disabled="saving" @click="removeDevice">{{ saving ? t('删除中…', 'Deleting…') : t('确认删除', 'Delete') }}</button>
       </template>
     </Dialog>
     <Dialog v-if="stoppingSession" :title="t('停止投屏会话', 'Stop mirror session')" @close="stoppingSession = false">

@@ -8,23 +8,23 @@ Select a device in the sidebar to open its stream. The top bar shows the current
 
 Select the live figures next to **Quality**, or the readout above the fullscreen toolbar, to open **Stream diagnostics**. The panel samples gateway, received, decoded and presented frames per second. Canvas reports frames drawn. A still screen may produce no frames. A dash means no sample is available. The largest gateway gap and the corresponding source timestamp gap describe the same pair of frames.
 
-WebRTC also reports network jitter, loss and retransmission requests when available. Auto uses these signals to detect congestion. Round-trip time and decode time measure individual stages. Neither measures the full delay between an input and a visible response.
+Compare the encoder target and actual rate with the combined viewer egress and this browser's receive rate. WebRTC also reports jitter, loss and retransmission requests when available. Auto uses these signals and playback backlog to detect congestion. For sampled inputs, the gateway acknowledges a successful control write. The next frame displayed after that acknowledgement can be unrelated to the input. See [stream diagnostics](configuration.md#reading-stream-diagnostics) for the measurement boundaries.
 
 WebRTC uses native playback by default. Enable **Try WebCodecs for WebRTC** in **Display settings** for the next single-device connection. Direct decoding requires a secure context and access to encoded frames. When direct decoding fails, the viewer tries native playback. If WebRTC fails, it returns to WebSocket. The status bar shows the player and known fallback reasons.
 
 ## Arrange the workspace
 
 - **Sidebar:** Drag the six-dot handle on a device or ALAS instance, or focus the handle and press ↑ or ↓. The lists are ordered separately. Drag the sidebar edge on desktop to change its width; double-click to reset it. These preferences stay in this browser for your account.
-- **Console:** Administrators can open **Console** in the top bar. It lists only devices added to ScrcpyGate. Choose **Start snapshots** on one window or **Snapshot all** to start previews. Choose **Open** to return to a single device.
-- **Pictures:** **Auto fit** preserves each stream's aspect ratio. Choose **Follow device** to mix portrait and landscape views. Drag the zoom slider to size windows manually, then select **Auto fit** to switch back.
+- Open **Console** as an administrator to see enabled devices. Choose **Preview** on a window or **Start all previews** for up to 12 simultaneous streams. Choose **Open** to return to a single device.
+- Enable **Auto fit** to choose the best fit, a fixed column count or a featured device above the other windows. Select **Move** and drag a window onto another, or select two windows in turn to swap them. Drag the zoom slider to return to manual sizing.
 
 ## Use ALAS alongside the streams
 
 The workbench's [profile editor](guide.md#profile-settings-and-native-webui) shows the native ALAS fields you can access. It does not load the full WebUI or use an iframe. You can edit permitted fields when the task is stopped. Only administrators can open the full site under **ALAS management → Native WebUI**.
 
 1. With ALAS enabled, select **Linked view** beside **ALAS instances**. Select an instance to show its profile or switch profiles without restarting previews.
-2. Standard users can view one device and only the profiles assigned to them for that device. For administrators, the linked pane shows only devices selected manually or already streaming. Select an online device in the sidebar to preview it. Select another to add a second preview, or select the same device again to remove it. You need not open **Console** first.
-3. On desktop, streams appear on the left and the editor on the right. **Auto fit** chooses rows and columns based on the available area and each stream's aspect ratio. For example, widening the pane can change four landscape streams from one column to a 2×2 grid. Drag the divider or use the arrow keys to resize the pane; double-click to restore automatic sizing. Select **Linked view** again to close the editor.
+2. Standard users can view one device and only the profiles assigned to them for that device. Administrators can select up to 16 devices in the sidebar. Selecting an offline device reserves a window and requests a preview when it reconnects. Select it again or use **Stop all** to cancel the pending preview.
+3. Drag the divider or use its arrow keys to resize the panes. Move it all the way right on desktop or down on a phone to hide ALAS without discarding edits. Drag it back to reopen the editor or double-click the divider to restore automatic sizing.
 
 If you are already watching a single stream, **Linked view** keeps the stream and its bottom toolbar. Adding a second device switches both to previews. Request control again in the preview windows.
 

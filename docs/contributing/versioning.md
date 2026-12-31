@@ -29,8 +29,11 @@ Check the image and GitHub Release separately for publication status.
   `1.0.0-dev.master.g0123456789ab`. This distinguishes snapshots from a release.
 - A tag build requires the exact tag `v` plus `VERSION`. Its image version is
   the source version; CI also records it in `org.opencontainers.image.version`.
-- Verified `master` builds publish `latest`, `edge` and `sha-<full-commit>`.
-  A tag build publishes only the matching version, including its `v` prefix.
+- Verified `master` builds publish `edge` and `sha-<full-commit>`. A tag build
+  publishes only the matching version, including its `v` prefix. It refuses to
+  replace an existing version with a different digest.
+- `latest` follows the stable release GitHub marks as Latest. Drafts and
+  prereleases leave it unchanged.
 - `SCRCPYGATE_VERSION` remains a compatibility fallback for legacy runtime
   layouts without a valid version file. An old `.env` value cannot override the
   version of the selected image.
@@ -50,7 +53,8 @@ Follow [CI/CD](../deployment/ci-cd.md#publish-a-release) and the
 [release writing guide](pull-requests-and-releases.md#release-notes). Push the
 matching annotated tag only when ready to publish the verified source. Wait
 for both architecture checks and GHCR publication, then create the GitHub
-Release using its existing tag and verified image digest.
+Release using its existing tag and verified image digest. For a new stable
+release marked Latest, confirm that **Stable image** published that same digest.
 
 Adding or editing `VERSION` does not create a Git tag, GitHub Release or image
 publication by itself.

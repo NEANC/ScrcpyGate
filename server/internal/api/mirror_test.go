@@ -184,7 +184,10 @@ func TestMirrorSockets(t *testing.T) {
 		t.Fatal(probe)
 	}
 	wsjson.Write(ctx, video, M{"type": "rate_ack", "token": probe["token"]})
-	ctrl, _ := dial("/control", sid)
+	ctrl, controlHello := dial("/control", sid)
+	if controlHello["control_ack"] != true {
+		t.Fatal("missing control sampling support")
+	}
 	wsjson.Write(ctx, ctrl, M{"type": "bind_viewer", "id": hello["client_id"]})
 	wsjson.Write(ctx, ctrl, M{"type": "acquire_control"})
 	if receive(ctrl, "control_lock")["ok"] != true {
@@ -215,6 +218,14 @@ func TestMirrorSockets(t *testing.T) {
 	}
 	if packet := next(); !bytes.Equal(packet, []byte{5}) {
 		t.Fatal(packet)
+	}
+	wsjson.Write(ctx, other, M{"type": "control_base64", "data": "Bg==", "token": 4})
+	if receive(other, "control_lock")["ok"] != false {
+		t.Fatal("unowned command acknowledged")
+	}
+	wsjson.Write(ctx, ctrl, M{"type": "control_base64", "data": "Bg==", "token": 5})
+	if !bytes.Equal(next(), []byte{6}) || receive(ctrl, "control_ack")["token"] != float64(5) {
+		t.Fatal("missing sampled input receipt")
 	}
 	// The high half of the pointer ID must survive a change of controller.
 	touch := func(action, finger, x byte) []byte {
