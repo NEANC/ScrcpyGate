@@ -72,6 +72,7 @@ function setup(mountRtc?: () => Promise<HTMLVideoElement>, playback?: Pick<Viewe
   state: ReturnType<typeof vi.fn>;
   control: ReturnType<typeof vi.fn>;
   frame: ReturnType<typeof vi.fn>;
+  notice: ReturnType<typeof vi.fn>;
 } {
   const video = document.createElement('video');
   Object.defineProperties(video, {
@@ -92,6 +93,7 @@ function setup(mountRtc?: () => Promise<HTMLVideoElement>, playback?: Pick<Viewe
   });
   video.load = vi.fn();
   video.setPointerCapture = vi.fn();
+  const notice = vi.fn();
   const state = vi.fn(),
     control = vi.fn(),
     frame = vi.fn();
@@ -101,10 +103,10 @@ function setup(mountRtc?: () => Promise<HTMLVideoElement>, playback?: Pick<Viewe
     ...playback,
     onState: state,
     onControl: control,
-    onNotice: vi.fn(),
+    onNotice: notice,
     onFrame: frame,
   });
-  return { video, viewer, state, control, frame };
+  return { video, viewer, state, control, frame, notice };
 }
 
 // Deliver a real frame before exercising an authorized control socket.
@@ -538,6 +540,27 @@ describe('Viewer lifecycle and input', () => {
       viewer.destroy();
       vi.useRealTimers();
     }
+  });
+
+  it('keeps control on an input failure without replaying it, but honors revocation', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const { viewer, notice } = setup();
+    const acquired = viewer.acquire();
+    const socket = sockets[0];
+    socket.open();
+    socket.message(JSON.stringify({ type: 'control_lock', ok: true }));
+    expect(await acquired).toBe(true);
+    const before = socket.sent.slice();
+    socket.message(JSON.stringify({ type: 'input_error' }));
+    socket.message(JSON.stringify({ type: 'input_error' }));
+    expect(viewer.owned).toBe(true);
+    expect(socket.readyState).toBe(FakeSocket.OPEN);
+    expect(socket.sent).toEqual(before);
+    expect(notice).toHaveBeenCalledTimes(1);
+    socket.message(JSON.stringify({ type: 'control_released', reason: 'takeover' }));
+    expect(viewer.owned).toBe(false);
+    expect(socket.readyState).toBe(3);
+    viewer.destroy();
   });
 
   it('drops the previous lease callback instead of overriding a new grant', async () => {

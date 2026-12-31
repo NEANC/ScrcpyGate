@@ -250,6 +250,15 @@ func TestMirrorSockets(t *testing.T) {
 		t.Fatal(w.Code, w.Body)
 	}
 	inject(ctrl, touch(0, 1, 50))
+	// A rejected duplicate down must not revoke the lease or replay the tap.
+	if err := ctrl.Write(ctx, websocket.MessageBinary, touch(0, 1, 50)); err != nil {
+		t.Fatal(err)
+	}
+	receive(ctrl, "input_error")
+	wsjson.Write(ctx, ctrl, M{"type": "control_keepalive"})
+	if receive(ctrl, "control_lock")["ok"] != true {
+		t.Fatal("input failure revoked control")
+	}
 	inject(ctrl, touch(0, 2, 80))
 	inject(ctrl, touch(0, 3, 110))
 	// Lifting the middle finger must leave both other drags active and allow its ID to be reused.
@@ -324,7 +333,7 @@ func TestMirrorSockets(t *testing.T) {
 		inject(ctrl, touch(0, finger, 60))
 	}
 	ctrl.Write(ctx, websocket.MessageBinary, touch(0, 11, 60))
-	receive(ctrl, "error")
+	receive(ctrl, "input_error")
 	for finger := byte(1); finger <= 10; finger++ {
 		inject(ctrl, touch(1, finger, 60))
 	}

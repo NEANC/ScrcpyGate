@@ -101,6 +101,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
   let retryTimer = 0;
   let retryCount = 0;
   let controlHeartbeat = 0;
+  let nextInputNotice = 0;
   let viewerId = '';
   let pending: Promise<boolean> | null = null;
   let finish: ((ok: boolean) => void) | undefined;
@@ -774,6 +775,13 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
         setOwned(grant, message.owner || undefined);
         finish?.(grant);
         if (!grant) release();
+      } else if (message.type === 'input_error' && owned) {
+        // A drag may produce several failures. Keep the lease and never replay the input.
+        const now = performance.now();
+        if (now >= nextInputNotice) {
+          nextInputNotice = now + 3000;
+          options.onNotice(t('设备未确认操作，请查看画面后再试', 'Input unconfirmed. Check the screen before trying again.'));
+        }
       } else if (['control_released', 'control_error', 'error'].includes(message.type)) release();
     };
     socket.onclose = socket.onerror = () => {

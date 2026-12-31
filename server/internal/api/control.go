@@ -69,6 +69,7 @@ func (s *Server) lease(id, user, client, op string, onlyFree bool, data []byte) 
 			return result(false, s.lockInfo(id))
 		}
 		var denied M
+		authorized := false
 		err := session.Send(data, func() bool {
 			l, e := readLock(s.db, id)
 			if e != nil || l.user != user || l.client != client || !s.canDevice(user, id, true) {
@@ -84,10 +85,16 @@ func (s *Server) lease(id, user, client, op string, onlyFree bool, data []byte) 
 					return false
 				}
 			}
+			authorized = true
 			return true
 		})
 		if denied != nil {
 			return denied
+		}
+		// A delivery failure is not a lease revocation. Never retry an input
+		// that the device may already have processed.
+		if err != nil && authorized {
+			return M{"type": "input_error", "error": "control unavailable"}
 		}
 		if err != nil {
 			return M{"type": "error", "error": "control unavailable"}
