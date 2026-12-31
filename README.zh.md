@@ -26,7 +26,7 @@ ScrcpyGate 是基于 [scrcpy](https://github.com/Genymobile/scrcpy) 的自托管
 
 ## 快速开始
 
-安装 Docker Engine 和 Compose 2.24+，在空目录中**任选一套**。网关使用 `ghcr.io/neanc/scrcpygate:latest`，无需下载 ScrcpyGate 源码。也可以[逐个运行容器](docs/deployment/guide.zh.md#docker-run)。
+安装 Docker Engine 和 Compose 2.24+，在空目录中**任选一套**。网关默认使用最新正式版 `ghcr.io/neanc/scrcpygate:latest`，无需下载 ScrcpyGate 源码。要跟随通过验证的 `master` 构建，在 `.env` 设置 `SCRCPYGATE_IMAGE=ghcr.io/neanc/scrcpygate:edge`。也可以[逐个运行容器](docs/deployment/guide.zh.md#docker-run)。
 
 ### 独立网关
 

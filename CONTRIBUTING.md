@@ -100,7 +100,8 @@ Target `NEANC/ScrcpyGate:master` when opening a pull request. Check
 `Source and workflow checks`, `Verify image (amd64)`, and `Verify image (arm64)`.
 Keep your branch current with `master` and resolve review conversations before merging.
 
-PRs only run checks. Verified `master` builds publish `latest`, `edge` and a full
-commit SHA tag to `ghcr.io/neanc/scrcpygate`. A Git tag matching `v` plus
-`VERSION` publishes the corresponding version without moving `latest`. See the [release guide](docs/deployment/ci-cd.md) for digest deployment,
+PRs only run checks. Verified `master` builds publish `edge` and a full commit
+SHA tag to `ghcr.io/neanc/scrcpygate`. A Git tag matching `v` plus `VERSION`
+publishes the fixed version. Publishing a stable GitHub Release promotes the
+current Latest release to `latest`. See the [release guide](docs/deployment/ci-cd.md) for digest deployment,
 prereleases, and publication recovery.
