@@ -43,6 +43,8 @@ def slot(sock, marker):
         for level, kind, payload in rights:
             if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
                 fds.frombytes(payload)
+        if not data and not fds:
+            raise EOFError
         if data != bytes([marker]) or flags & socket.MSG_CTRUNC or len(fds) != 1:
             raise ValueError("invalid slot")
         fd = fds[0]
@@ -91,6 +93,29 @@ def capture(path):
                     item.close()
             with suppress(OSError):
                 sock.sendall(b"\0")
+
+
+def continuous_capture(path):
+    """Keep the encoder and FBV1 client while an app hands off its FB02 listener."""
+    live = False
+    deadline = None
+    while True:
+        try:
+            for rgb in capture(path):
+                live = True
+                deadline = None
+                yield rgb
+            return
+        except (EOFError, BrokenPipeError, ConnectionResetError, ConnectionRefusedError,
+                FileNotFoundError, TimeoutError):
+            # Never relax peer, descriptor, seal or frame validation on reconnect.
+            now = time.monotonic()
+            if not live or (deadline is not None and now >= deadline):
+                raise
+            if deadline is None:
+                deadline = now + 2
+            if STOP.wait(0.05):
+                return
 
 
 @contextmanager
@@ -185,7 +210,7 @@ def request(client):
 def stream(client, args):
     w, h, fps, bitrate = request(client)
     command = [args.encoder, *map(str, (w, h, fps, bitrate))]
-    frames = capture(args.capture)
+    frames = continuous_capture(args.capture)
     try:
         with scaler(w, h) as resize:
             first = True
@@ -207,7 +232,10 @@ def stream(client, args):
                         if pending and now - started >= 0.35:
                             break
                         due = max(now, due) + 1 / fps
-                        io.sendall(resize(next(frames)))
+                        frame = next(frames, None)
+                        if frame is None:
+                            return
+                        io.sendall(resize(frame))
                         length, = struct.unpack("!I", receive(io, 4))
                         if not 0 < length <= 8 << 20:
                             raise ValueError("bad access unit size")
