@@ -302,6 +302,19 @@ jobs:
           IMAGE_TAGS: ${{ needs.checks.outputs.tags }}
           DIGEST: ${{ steps.candidate.outputs.digest }}
         run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            ref="$IMAGE_REPO:$GITHUB_REF_NAME"
+            if current=$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}' 2>&1); then
+              if [[ "$current" != "$DIGEST" ]]; then
+                echo "::error::Refusing to replace $ref at $current with $DIGEST"
+                exit 1
+              fi
+              exit 0
+            elif [[ "$current" != *"$ref: not found" ]]; then
+              echo "$current" >&2
+              exit 1
+            fi
+          fi
           args=()
           while IFS= read -r tag; do
             [ -z "$tag" ] || args+=(--tag "$tag")

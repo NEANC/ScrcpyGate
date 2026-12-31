@@ -26,7 +26,7 @@ ScrcpyGate is a self-hosted [scrcpy](https://github.com/Genymobile/scrcpy) gatew
 
 ## Quick start
 
-Use Docker Engine with Compose 2.24+ in an empty directory. **Choose one deployment.** Both use the prebuilt gateway `ghcr.io/neanc/scrcpygate:latest`. You can also [run each container separately](docs/deployment/guide.md#docker-run).
+Use Docker Engine with Compose 2.24+ in an empty directory. **Choose one deployment.** Both use the latest stable release (`ghcr.io/neanc/scrcpygate:latest`). To follow verified `master` builds, set `SCRCPYGATE_IMAGE=ghcr.io/neanc/scrcpygate:edge` in `.env`. You can also [run each container separately](docs/deployment/guide.md#docker-run).
 
 ### Gateway only
 

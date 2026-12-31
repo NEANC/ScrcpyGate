@@ -9,9 +9,11 @@
 | 事件 | 结果 |
 | --- | --- |
 | 向 `master` 提交 PR | 仅验证 |
-| 推送到 `master` | 发布 `latest`、`edge` 和 `sha-<完整提交哈希>` |
-| 推送与 `VERSION` 匹配的 Git 标签 | 只发布该标签，例如 `v1.1.0`，保留 `latest` |
-| 手动运行 | 仅在 `master` 或匹配的版本标签上发布 |
+| 推送到 `master` | 发布 `edge` 和 `sha-<完整提交哈希>` |
+| 推送与 `VERSION` 匹配的 Git 标签 | 只发布固定版本，例如 `v1.2.0` 或 `v1.3.0-rc.1` |
+| 手动运行 **Builds** | 对 `master` 和匹配的版本标签执行上述规则 |
+| 发布 GitHub 正式版 | [Stable image](../../.github/workflows/Stable.yml) 将 `latest` 指向 GitHub 当前标记为 Latest 的正式版镜像 |
+| 草稿或预发布版 | 保持 `latest` 不变 |
 
 工作流检查 Go、OnePush Python 文件、前端、两套 Compose 配置、依赖和敏感信息。在原生 amd64 和 arm64 环境构建网关，验证首次登录、改密、持久化和 ALAS 默认绑定。两种架构均通过扫描后，发布作业校验镜像文件，组合多架构镜像，生成来源证明和软件物料清单（SBOM），最后更新标签。
 
@@ -24,6 +26,9 @@ ScrcpyGate 的发布流程只构建网关。[ALAS 运行时](https://github.com/
 1. 在本仓库启用 Actions。发布作业使用 `GITHUB_TOKEN`，需要 Packages、OIDC 和 Attestations 写权限。
 2. 如遇 `permission_denied: write_package`，在[容器包](https://github.com/users/NEANC/packages/container/package/scrcpygate)设置的 **Manage Actions access** 中检查 `NEANC/ScrcpyGate` 是否有 **Write** 权限。要允许匿名拉取，包须公开。参见 [GitHub 权限说明](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)。
 3. 按[版本约定](../contributing/versioning.zh.md)更新 `VERSION`，在已验证的提交上创建匹配的 `vMAJOR.MINOR.PATCH` 或预发布标签。检查工作流摘要中的平台、镜像摘要和标签。发布中断时先核对候选镜像与证明，再重跑同一引用的失败作业。
+4. 版本镜像发布后再发布 GitHub Release。新正式版标记为 Latest 后，确认 **Stable image** 输出的摘要与版本镜像一致。它会核验标签对应的源码提交和构建证明，复用已验证的多架构镜像。
+
+如需重试，或已手动更改 Latest 标记，请在 `master` 上运行 **Stable image** 重新同步。请避免重跑采用旧发布规则的历史标签构建。
 
 ## 手动部署
 
