@@ -149,6 +149,52 @@ func TestFrameInputReleasesLeaseAndDropsStaleInput(t *testing.T) {
 	checkInputWire(t, req, [][8]byte{{10}, {1, 0, 0, 2, 0, 4}, {6, 0, 0, 0, 0, 0, 1, 48}, {8}})
 }
 
+func TestFrameInputSlowGreeting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer local.Close()
+		defer peer.Close()
+		s := &Source{Options: Options{FrameBus: true}, input: &frameInput{dial: func() (net.Conn, error) { return local, nil }}}
+		go func() {
+			// Some Android hosts accept a new client on the next one-second poll.
+			time.Sleep(950 * time.Millisecond)
+			defer peer.Close()
+			if _, err := io.WriteString(peer, "INP1"); err != nil {
+				return
+			}
+			for _, op := range []byte{inpGetSize, inpDown, inpUp} {
+				var msg [8]byte
+				if _, err := io.ReadFull(peer, msg[:]); err != nil || msg[0] != op {
+					t.Errorf("expected %d, got %x: %v", op, msg, err)
+					return
+				}
+				reply := []byte{0}
+				if op == inpGetSize {
+					reply = []byte{0, 5, 0, 2, 208}
+				}
+				if _, err := peer.Write(reply); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}()
+		sendInputs(t, s, touchInput(0, 1, 3, 4), touchInput(1, 1, 3, 4))
+	})
+}
+
+func TestFrameInputSilentGreetingTimesOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		local, peer := net.Pipe()
+		defer local.Close()
+		defer peer.Close()
+		f := &frameInput{dial: func() (net.Conn, error) { return local, nil }}
+		start := time.Now()
+		if f.ready() || f.conn != nil || time.Since(start) > 3*time.Second {
+			t.Fatal("unbounded or accepted silent input peer")
+		}
+	})
+}
+
 func TestFrameInputInvalidHandshakeFallsBackBeforeSending(t *testing.T) {
 	for _, tt := range []struct {
 		hello string

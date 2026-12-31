@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// R16b may take a full polling interval to greet a new client. Only
+// the initial, side-effect-free greeting gets the longer deadline.
+const inputGreetingDeadline = 2 * time.Second
 const inputDeadline = 500 * time.Millisecond
 
 // INP1 opcodes. All unused request fields must be zero.
@@ -65,7 +68,7 @@ func (f *frameInput) ready() bool {
 	}
 	f.conn = c
 	var buf [4]byte
-	if c.SetDeadline(time.Now().Add(inputDeadline)) != nil || !readInput(c, buf[:]) || string(buf[:]) != "INP1" ||
+	if c.SetDeadline(time.Now().Add(inputGreetingDeadline)) != nil || !readInput(c, buf[:]) || string(buf[:]) != "INP1" ||
 		f.request([8]byte{inpGetSize}) != nil || !readInput(c, buf[:]) {
 		f.reset()
 		return false
