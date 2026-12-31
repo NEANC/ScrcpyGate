@@ -77,20 +77,19 @@ class SourceValidationTests(unittest.TestCase):
 class ImagePublicationTests(unittest.TestCase):
     """Only the independent repository can move the public gateway tags."""
 
-    def metadata(self, ref, event="push", repository="NEANC/ScrcpyGate"):
+    def metadata(self, ref, event="push", repository="NEANC/ScrcpyGate", version="3.0.0"):
         """Use a deterministic checkout version without reading a live repository."""
-        with patch.object(ci, "source_version", return_value="3.0.0"):
+        with patch.object(ci, "source_version", return_value=version):
             return ci.image_metadata(event, ref, "d" * 40, repository)
 
-    def test_master_publishes_to_the_project(self):
-        """Automatic and manual builds must agree on the image consumed by Compose."""
+    def test_master_only_publishes_edge_and_commit(self):
+        """A manual or automatic development build cannot move the Compose default."""
         for event in ("push", "workflow_dispatch"):
             data = self.metadata("refs/heads/master", event)
             self.assertEqual(data["version"], "3.0.0-dev.master.g" + "d" * 12)
             self.assertEqual(data["image"], "ghcr.io/neanc/scrcpygate")
             self.assertEqual(data["publish"], "true")
-            self.assertIn(data["image"] + ":latest", data["tags"])
-            self.assertIn(data["image"] + ":sha-" + "d" * 40, data["tags"])
+            self.assertCountEqual(data["tags"], [data["image"] + ":edge", data["image"] + ":sha-" + "d" * 40])
 
     def test_other_sources_never_publish(self):
         """A fork, old branch or PR cannot publish this gateway."""
@@ -100,16 +99,27 @@ class ImagePublicationTests(unittest.TestCase):
             ("heads/main", "push", "NEANC/ScrcpyGate"),
             ("heads/main", "workflow_dispatch", "NEANC/ScrcpyGate"),
             ("heads/master", "push", "other/ScrcpyGate"),
+            ("tags/v3.0.0", "workflow_dispatch", "other/ScrcpyGate"),
+            ("tags/v3.0.0", "release", "NEANC/ScrcpyGate"),
             ("pull/1/merge", "pull_request", "NEANC/ScrcpyGate"),
         ):
             data = self.metadata("refs/" + ref, event, repo)
             self.assertEqual((data["publish"], data["tags"]), ("false", []))
 
-    def test_tag_does_not_move_master(self):
-        """Rebuilding a release must never downgrade the rolling tag."""
-        data = self.metadata("refs/tags/v3.0.0")
-        self.assertEqual(data["version"], "3.0.0")
-        self.assertIn(data["image"] + ":v3.0.0", data["tags"])
-        self.assertNotIn(data["image"] + ":latest", data["tags"])
+    def test_tag_builds_only_publish_the_version(self):
+        """Tag pushes and rebuilds leave both channels alone, including release candidates."""
+        for version in ("3.0.0", "3.0.0-rc.1"):
+            for event in ("push", "workflow_dispatch"):
+                data = self.metadata("refs/tags/v" + version, event, version=version)
+                self.assertEqual(data["version"], version)
+                self.assertEqual(data["tags"], ["ghcr.io/neanc/scrcpygate:v" + version])
         with self.assertRaises(ValueError):
             self.metadata("refs/tags/v2.11.1")
+
+    def test_only_published_stable_versions_can_become_latest(self):
+        """Reject draft releases, both kinds of prerelease signals and arbitrary image tags."""
+        release = {"tag_name": "v1.2.0", "draft": False, "prerelease": False}
+        self.assertEqual(ci.stable_tag(release), "v1.2.0")
+        for change in ({"draft": True}, {"prerelease": True}, {"tag_name": "v3.0.0-rc.1"}, {"tag_name": "edge"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                ci.stable_tag(release | change)

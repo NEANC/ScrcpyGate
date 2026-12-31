@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import xml.etree.ElementTree as ET
 
 
@@ -37,8 +38,16 @@ def source_version() -> str:
     return value
 
 
+def stable_tag(release: dict) -> str:
+    """Only a published final version can become the default Compose image."""
+    tag = release["tag_name"]
+    if release["draft"] or release["prerelease"] or validate_release_tag(tag).group(4):
+        raise ValueError("Expected a published stable release")
+    return tag
+
+
 def image_metadata(event: str, ref: str, sha: str, repository: str) -> dict[str, object]:
-    """Only validated builds from this repository's master branch move the rolling tags."""
+    """Builds publish development or version tags. Release promotion owns latest."""
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("Expected a full commit SHA")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
@@ -50,7 +59,7 @@ def image_metadata(event: str, ref: str, sha: str, repository: str) -> dict[str,
     build_version = f"{source}-dev.{channel}.g{sha[:12]}"
     tags = []
     if ref == "refs/heads/master":
-        tags = [f"{image}:sha-{sha}", f"{image}:edge", f"{image}:latest"]
+        tags = [f"{image}:sha-{sha}", f"{image}:edge"]
     elif ref.startswith("refs/tags/"):
         version = ref.removeprefix("refs/tags/")
         if version != "v" + source:
@@ -107,9 +116,13 @@ def check_files() -> None:
 
 
 def main() -> None:
+    """Run the source, build metadata or release eligibility check requested by CI."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check-files", "metadata"))
+    parser.add_argument("command", choices=("check-files", "metadata", "stable-tag"))
     args = parser.parse_args()
+    if args.command == "stable-tag":
+        print(stable_tag(json.load(sys.stdin)))
+        return
     if args.command == "check-files":
         check_files()
         return
