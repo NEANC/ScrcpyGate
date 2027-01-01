@@ -109,7 +109,7 @@ flowchart LR
 
 | 我想…… | 查看 |
 | --- | --- |
-| 安装和连接设备 | [部署与使用指南](docs/deployment/guide.zh.md) · [Docker Compose](docs/deployment/guide.zh.md#docker-compose) · [独立 Docker 部署](docs/deployment/docker-run.zh.md) |
+| 安装和连接设备 | [部署与使用指南](docs/deployment/guide.zh.md) · [Docker Compose](docs/deployment/guide.zh.md#docker-compose) · [独立 Docker 部署](docs/deployment/docker-run.zh.md) · [Linux 可选 FrameBus 接入](docs/deployment/framebus.zh.md) |
 | 了解投屏操作 | [总控台与联动模式](docs/deployment/multiview.zh.md) · [键盘、鼠标和画面方向](docs/deployment/guide.zh.md#工作台操作) · [界面布局](docs/contributing/ui-layout.zh.md) |
 | 配置服务 | [可选配置](docs/deployment/configuration.zh.md) · [反向代理](docs/deployment/guide.zh.md#安全与反向代理) |
 | 维护已有实例 | [备份与恢复](docs/deployment/guide.zh.md#备份与恢复) · [版本更新](docs/deployment/guide.zh.md#更新版本) · [常见问题](docs/deployment/guide.zh.md#常见问题) |

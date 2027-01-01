@@ -5,6 +5,9 @@ export interface MirrorDevice {
   name: string;
   state: string;
   online: boolean;
+  framebus?: boolean;
+  framebusReady?: boolean;
+  videoSource?: 'framebus' | 'scrcpy';
   permission: boolean;
   canControl: boolean;
   viewers: number;
@@ -62,13 +65,18 @@ export type Layout = 'single' | 'grid' | 'split' | 'alas';
 // Read only public device IDs, including on administrator accounts.
 export function normalizeDevice(value: Record<string, unknown>): MirrorDevice {
   const raw = String(value.adb_state ?? value.state ?? value.status ?? '');
-  const live = value.session as { viewer_count: number; control_lock?: { username: string } } | null;
+  const live = value.session as { video_source?: string; viewer_count: number; control_lock?: { username: string } } | null;
+  const source = live?.video_source ?? value.video_source;
+  const localReady = value.framebus === true && source === 'framebus' && (live?.video_source === 'framebus' || value.framebus_ready === true);
   const online = value.adb_ok ?? value.online ?? ['device', 'ready', 'connected', 'online'].includes(raw);
   return {
     id: String(value.id ?? ''),
     name: String(value.name || value.display_name || value.id),
     state: value.enabled === false ? 'disabled' : raw,
-    online: value.enabled !== false && online === true,
+    online: value.enabled !== false && (online === true || localReady),
+    ...(localReady ? { framebusReady: true } : {}),
+    ...(value.framebus === true ? { framebus: true } : {}),
+    ...(value.framebus === true && (source === 'framebus' || source === 'scrcpy') ? { videoSource: source } : {}),
     permission: value.can_view !== false,
     canControl: value.can_control !== false,
     viewers: Number(live?.viewer_count ?? 0),

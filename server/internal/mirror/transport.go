@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/config"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/framebus"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/rtc"
 	"io"
 	"net"
@@ -29,6 +30,7 @@ type Options struct {
 	Mode     string `json:"scrcpy_stream_mode"`
 	Adaptive bool   `json:"adaptive"`
 	Auto     bool   `json:"-"`
+	FrameBus bool   `json:"-"`
 }
 type Source struct {
 	Video        io.Reader
@@ -37,6 +39,7 @@ type Source struct {
 	Close        func()
 	writer       sync.Mutex
 	touches      map[uint64][32]byte
+	input        *frameInput
 	rate         *rateState
 	RTC          *rtc.Stream
 	Fallback     string
@@ -59,7 +62,13 @@ func (s *Source) syncLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-s.syncRequests:
-			s.Send([]byte{126})
+			if s.Options.FrameBus {
+				if video, ok := s.Video.(net.Conn); ok && video.SetWriteDeadline(time.Now().Add(time.Second)) == nil {
+					video.Write([]byte{'K'})
+				}
+			} else {
+				s.Send([]byte{126})
+			}
 		}
 		// Keep one pending hint if a decoder loses another frame during cooldown.
 		select {
@@ -74,8 +83,36 @@ func (s *Source) syncLoop(ctx context.Context) {
 func (s *Source) Send(payload []byte) error {
 	s.writer.Lock()
 	defer s.writer.Unlock()
+	if f := s.input; f != nil {
+		if f.closed {
+			return unavailable
+		}
+		// A new Android activity may inherit the listeners but not our
+		// connection. Probe an idle direct channel before a new gesture.
+		// Never repeat a touch, key, or text whose delivery is uncertain.
+		if s.Options.FrameBus && f.conn != nil && !f.held() && time.Since(f.last) >= 75*time.Millisecond &&
+			len(payload) >= 2 && (payload[1] == 0 || payload[0] == 1 || payload[0] == 9) {
+			if f.request([8]byte{inpKeepAlive}) != nil {
+				f.retry = time.Time{}
+			}
+		}
+		if s.Options.FrameBus && len(payload) == 2 && payload[0] == 4 {
+			// Back-or-screen-on has no direct equivalent. Send KEYCODE_BACK.
+			key := [14]byte{0, payload[1], 0, 0, 0, 4}
+			return s.sendKeyLocked(key[:])
+		}
+		if len(payload) == 14 && payload[0] == 0 {
+			return s.sendKeyLocked(payload)
+		}
+	}
 	if len(payload) != 32 || payload[0] != 2 {
 		return s.writeLocked(ControlWire(payload))
+	}
+	if f := s.input; f != nil && (len(f.fingers) > 0 || payload[1] == 0 && s.startFrameInputLocked()) {
+		return f.touch(payload)
+	}
+	if payload[1] == 3 {
+		return s.cancelTouchesLocked()
 	}
 	id := be.Uint64(payload[2:])
 	_, down := s.touches[id]
@@ -104,6 +141,9 @@ func (s *Source) Send(payload []byte) error {
 
 // writeLocked bounds a whole batch of control messages to one write deadline.
 func (s *Source) writeLocked(payload []byte) error {
+	if s.Control == nil {
+		return unavailable
+	}
 	if e := s.Control.SetWriteDeadline(time.Now().Add(time.Second)); e != nil {
 		return e
 	}
@@ -117,15 +157,24 @@ func (s *Source) hasTouches() bool {
 		return false
 	}
 	defer s.writer.Unlock()
-	return len(s.touches) > 0
+	return len(s.touches) > 0 || s.input != nil && (s.input.held() || len(s.input.fallbackKeys) > 0)
 }
 
-// releaseTouches sends UP at each last position before a different owner can send DOWN.
+// releaseTouches clears held keys and touches before a new lease takes effect.
 func (s *Source) releaseTouches() {
 	s.writer.Lock()
 	defer s.writer.Unlock()
+	if s.input != nil {
+		s.input.release(s)
+	}
+	if s.cancelTouchesLocked() != nil {
+		s.Control.Close()
+	}
+}
+
+func (s *Source) cancelTouchesLocked() error {
 	if len(s.touches) == 0 {
-		return
+		return nil
 	}
 	releases := make([]byte, 0, 32*len(s.touches))
 	for _, packet := range s.touches {
@@ -134,9 +183,7 @@ func (s *Source) releaseTouches() {
 		releases = append(releases, packet[:]...)
 	}
 	clear(s.touches)
-	if s.writeLocked(releases) != nil {
-		s.Control.Close()
-	}
+	return s.writeLocked(releases)
 }
 
 // serverArgs builds only validated flags. Neither addresses nor user strings are embedded in Android shell code.
@@ -234,10 +281,25 @@ func dialVideo(ctx context.Context, dial func(context.Context) (net.Conn, error)
 	return nil, ctx.Err()
 }
 
-// Open retries a failed vendor encoder once with Android's default encoder.
+// Open selects the direct local stream before attempting any Android launch.
 func Open(ctx context.Context, c *config.Config, root string, adb device.ADB, d device.Device, status device.Status, opts Options, hub *rtc.Hub) (*Source, error) {
 	if !device.Valid(d.Address, "") {
 		return nil, errors.New("invalid scrcpy target")
+	}
+	if framebus.VideoEnabled(c, d.Address) {
+		dir := framebus.Directory(c, d.Address)
+		if dir == "" || ctx.Err() != nil {
+			return nil, unavailable
+		}
+		conn, err := framebus.Dial(filepath.Join(dir, "video.sock"), time.Second)
+		if err != nil {
+			return nil, unavailable
+		}
+		return startFrameVideo(ctx, conn, dir, opts)
+	}
+	// A stale direct-mode request must never start a scrcpy server.
+	if opts.FrameBus {
+		return nil, unavailable
 	}
 	name, bitrate, mode := status.Resolve(opts.Bitrate, c.String("SCRCPY_BITRATE_MODE", "auto"), opts.Auto && opts.Mode == "raw")
 	opts.Bitrate = bitrate
@@ -400,6 +462,10 @@ func startADB(parent context.Context, c *config.Config, root string, adb device.
 		}
 		video.SetReadDeadline(time.Time{})
 		src.Video = io.MultiReader(&prefix, video)
+	}
+	if dir := framebus.Directory(c, d.Address); dir != "" {
+		src.input = localInput(dir)
+		workers.Go(func() { src.inputLoop(ctx) })
 	}
 	ready = true
 	if syncFrame {

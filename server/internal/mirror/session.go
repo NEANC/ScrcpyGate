@@ -200,6 +200,10 @@ func (s *Session) launch(d device.Device, o Options) error {
 	}
 	s.target = key
 	s.source = src
+	if src.Options.FrameBus {
+		// FBV1 always uses framed H.264, including for saved legacy profiles.
+		o.Mode, o.FrameBus = "raw", true
+	}
 	s.options = o
 	s.epoch++
 	s.started = time.Now()
@@ -463,7 +467,14 @@ func (s *Session) change(d device.Device, o Options, user, client string, force 
 		result["effective"] = s.options
 		return result
 	}
-	s.closeSource(s.options.Mode == o.Mode)
+	sourceChanged := s.options.FrameBus != o.FrameBus
+	if sourceChanged {
+		// A different upstream changes both the video hello and input capabilities.
+		for _, viewer := range s.viewers {
+			viewer.Interrupted = true
+		}
+	}
+	s.closeSource(!sourceChanged && s.options.Mode == o.Mode)
 	if e := s.launch(d, o); e != nil {
 		for _, v := range s.viewers {
 			s.leave(v)
@@ -841,6 +852,12 @@ func (s *Session) Snapshot(public string) M {
 		result["encoded_bps"] = t.encoded[0]
 		if t.egress[0] >= 0 {
 			result["egress_bps"] = t.egress[0]
+		}
+	}
+	if s.source != nil {
+		result["video_source"] = "scrcpy"
+		if actual.FrameBus {
+			result["video_source"] = "framebus"
 		}
 	}
 	return result

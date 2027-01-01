@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/framebus"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/notification"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/rtc"
 	"github.com/go-chi/chi/v5"
@@ -96,7 +97,17 @@ func (s *Server) deviceList(u *request, admin bool) ([]M, error) {
 		item["can_view"] = true
 		item["can_control"] = control
 		item["session"] = nil
-		if helpers && d.Enabled && rtc.Enabled(s.cfg.Encoder(overrides), d.Address) {
+		cfg := s.cfg.Encoder(overrides)
+		direct := d.Enabled && framebus.VideoEnabled(cfg, d.Address)
+		if dir := framebus.Directory(s.cfg, d.Address); d.Enabled && dir != "" {
+			item["framebus"] = true
+			item["video_source"] = "scrcpy"
+			if direct {
+				item["video_source"] = "framebus"
+				item["framebus_ready"] = framebus.VideoReady(dir)
+			}
+		}
+		if helpers && d.Enabled && !direct && rtc.Enabled(cfg, d.Address) {
 			item["rtc_available"] = true
 		}
 		if admin {

@@ -126,3 +126,14 @@ export function saveFile(blob: Blob, name: string) {
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(anchor.href), 1000);
 }
+
+// Fetch only images from the authenticated device route, with the same CSRF and expiry checks as other requests.
+export async function deviceFrame(deviceId: string, clientId?: string, signal?: AbortSignal) {
+  const response = await send('/api/devices/' + encodeURIComponent(deviceId) + '/mirror/frame', {
+    method: 'POST', timeout: 4500, signal,
+    body: clientId ? { client_id: clientId } : { preview: true },
+  }, true) as Response;
+  const blob = await response.blob();
+  if (!blob.size || blob.type !== (clientId ? 'image/png' : 'image/jpeg')) throw new ApiError(0, 'INVALID_FRAME');
+  return blob;
+}

@@ -9,7 +9,7 @@ const media = vi.hoisted(() => ({ text: vi.fn(), key: vi.fn(), acquire: vi.fn(),
 vi.mock('../../src/media', () => ({
   createViewer: (_video: HTMLVideoElement, options: ViewerOptions) => {
     media.options = options;
-    return { text: media.text, key: media.key, acquire: media.acquire, release: vi.fn(), destroy: vi.fn(), setRotation: media.setRotation };
+    return { clientId: 'viewer-a', text: media.text, key: media.key, acquire: media.acquire, release: vi.fn(), destroy: vi.fn(), setRotation: media.setRotation };
   },
 }));
 
@@ -254,4 +254,39 @@ it('publishes merged measurements without leaking the previous transport or stop
     ['webrtc · RTT 12 ms'], ['webrtc · 24 fps · RTT 12 ms'], ['ws'], [''],
   ]);
   tile.unmount();
+});
+
+it('requests a native frame only on a mapped tile and keeps the clipboard workflow', async () => {
+  const tile = mountTile();
+  const write = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('ClipboardItem', class { constructor(public data: unknown) {} });
+  vi.stubGlobal('navigator', { clipboard: { write } });
+  const fetchFrame = vi.fn().mockResolvedValue(new Response(new Blob(['png'], {type:'image/png'}), { headers: {'Content-Type':'image/png'} }));
+  vi.stubGlobal('fetch', fetchFrame);
+  await tile.setProps({ actions: ['shot'], device: { ...tile.props('device'), framebus: true } });
+  media.options.onState('playing');
+  await nextTick();
+  await tile.get('[data-action="shot"]').trigger('click');
+  await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+  expect(fetchFrame).toHaveBeenCalledWith(expect.stringContaining('/api/devices/a/mirror/frame'),expect.objectContaining({method:'POST',body:JSON.stringify({client_id:'viewer-a'})}));
+  tile.unmount();
+});
+
+it('offers an on-demand frame only to administrators on an idle mapped grid tile', async () => {
+  const tile = mountTile();
+  const old = session.is_admin;
+  session.is_admin = false;
+  await tile.setProps({grid:true,device:{...tile.props('device'),framebus:true}});
+  expect(tile.find('[data-action="frame"]').exists()).toBe(false);
+  session.is_admin = true;
+  await nextTick();
+  const jpeg = new Blob(['jpeg'], { type: 'image/jpeg' });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(jpeg, { headers: { 'Content-Type': 'image/jpeg' } })));
+  await tile.get('[data-action="frame"]').trigger('click');
+  await vi.waitFor(() => expect(tile.get('img.still').attributes('src')).toMatch(/^data:image\/jpeg;base64,/));
+  media.options.onState('playing');
+  await nextTick();
+  expect(tile.find('[data-action="frame"]').exists()).toBe(false);
+  tile.unmount();
+  session.is_admin = old;
 });

@@ -114,6 +114,9 @@ const busy = ref(false),
   targets = ref(new Set<string>()),
   targetDraft = ref<Set<string>>();
 const syncing = computed(() => targets.value.size >= 2);
+const syncNotice = computed(() => devices.value.some(d => targets.value.has(d.id) && d.videoSource === 'framebus')
+  ? t('FrameBus 仅同步触控和按键', 'FrameBus syncs only touch and keys')
+  : t('操作和粘贴内容将同步', 'Input and pasted text are shared'));
 const targetNames = computed(() => devices.value.filter(d => d.online && targets.value.has(d.id)).map(d => d.name));
 const syncLabel = computed(() => syncing.value
   ? t('同步 ' + targets.value.size + ' 台', 'Sync ' + targets.value.size)
@@ -538,7 +541,7 @@ function sync(selection?: Set<string>) {
   if (!next.size && !syncing.value) return;
   for (const id of new Set([...targets.value, ...next])) viewers.get(id)?.cancelInput?.();
   targets.value = next;
-  if (syncing.value && compactSync.value) toast(t('操作和粘贴内容将同步', 'Input and pasted text are shared'), 'info');
+  if (syncing.value && compactSync.value) toast(syncNotice.value, 'info');
 }
 
 /** 两台可控设备只有一种组合，多台时先确认范围。 */
@@ -723,7 +726,7 @@ function event({ detail }: CustomEvent) {
   if (!d) return;
   if (detail.type === 'viewer_count') d.viewers = detail.viewer_count;
   if (detail.type === 'device_status') {
-    d.online = detail.adb_ok;
+    d.online = detail.adb_state !== 'disabled' && (detail.adb_ok || d.framebusReady === true);
     d.state = detail.adb_state;
   }
   if (detail.type === 'control_lock') d.controller = detail.lock?.username || '';
@@ -863,7 +866,7 @@ onBeforeUnmount(() => {
             :title="t('选择同步设备', 'Choose devices to sync')" :aria-label="t('选择同步设备', 'Choose devices to sync')"
             @click="targetDraft = new Set(targets)"><ListChecks /></button>
         </div>
-        <small v-if="syncing && !compactSync" class="sync-note">{{ t('操作和粘贴内容将同步', 'Input and pasted text are shared') }}</small>
+        <small v-if="syncing && !compactSync" class="sync-note">{{ syncNotice }}</small>
       </div>
       <div v-else-if="mode === 'alas'" class="truncate current">ALAS · {{ current }}</div>
       <div v-else-if="sessionDevice && features.status !== false" class="status" role="region" tabindex="0" :aria-label="t('设备状态', 'Device status')">

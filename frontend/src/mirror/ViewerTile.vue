@@ -24,8 +24,8 @@ import {
 } from '@lucide/vue';
 import { screenSize, type Screen } from '../media/pointer';
 import { createViewer, type Viewer, type ViewerState } from '../media';
-import { request } from '../api';
-import { errorText, t, toast } from '../app';
+import { deviceFrame, request } from '../api';
+import { errorText, session, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
 import SendText from './SendText.vue';
 import { alasStatus as formatAlas, canControlDevice, deviceStatus, displayAngle, type MirrorDevice, type Orientation } from './model';
@@ -192,9 +192,14 @@ function fallbackLabel(code: unknown) {
   }
 }
 
+const direct = computed(() => stats.value.upstream
+  ? stats.value.upstream === 'framebus' : props.device.videoSource === 'framebus');
+const sourceLabel = computed(() => direct.value ? 'FrameBus' : props.device.framebus ? 'scrcpy' : '');
+
 const diagnostics = computed(() => {
   const s = stats.value;
   return [
+    sourceLabel.value,
     s.protocol,
     s.player,
     s.rtcFallback ? 'WebRTC → WS · ' + fallbackLabel(s.rtcFallback) : '',
@@ -242,6 +247,7 @@ const readings = computed(() => {
 
 // A lease granted on another device must never enable this tile.
 function disabled(id: string) {
+  if (direct.value && ['keyboard', 'text_input', 'alt_keyboard', 'notification_panel', 'settings_panel', 'collapse_panels'].includes(id)) return true;
   if (id === 'watch') return !live.value && !props.device.online;
   if (id === 'acquire') return !owned.value && (!allowed.value || !playing.value);
   if (['more', 'fullscreen', 'rotate', 'reset_view', '@alas', 'auto_control'].includes(id)) return false;
@@ -333,17 +339,66 @@ async function syncFullscreen() {
   }
 }
 
-// Fall back to downloading the frame when clipboard writes are unavailable on HTTP.
+const previewUrl = ref('');
+const fetching = ref(false);
+const canPreview = computed(() => compact.value && session.is_admin && props.device.framebus &&
+  props.device.state !== 'disabled' && props.device.permission && !live.value &&
+  (visible.value.includes('watch') || gridMenu.value.includes('watch')));
+let pending: AbortController | undefined;
+function clearPreview() {
+  pending?.abort();
+  pending = undefined;
+  fetching.value = false;
+  previewUrl.value = '';
+}
+watch([canPreview, () => props.device.id], clearPreview);
+onBeforeUnmount(clearPreview);
+
+async function previewFrame() {
+  if (!canPreview.value || fetching.value) return;
+  clearPreview();
+  const task = new AbortController();
+  pending = task;
+  fetching.value = true;
+  try {
+    const image = await deviceFrame(props.device.id, undefined, task.signal);
+    // The page only permits self and data: images. The preview is a bounded JPEG.
+    const src = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(image);
+    });
+    if (pending === task) previewUrl.value = src;
+  } catch {
+    if (!task.signal.aborted) toast(t('取图失败，可使用实时预览', 'Frame unavailable. Try live preview.'), 'error');
+  } finally {
+    if (pending === task) fetching.value = false;
+  }
+}
+
 async function screenshot() {
   const v = screens[activeScreen.value];
   if (!v || !playing.value) return;
-  const { width, height } = screenSize(v);
-  if (!width || !height) return;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  canvas.getContext('2d')?.drawImage(v, 0, 0);
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  const clientId = viewer.value?.clientId;
+  let blob: Blob | null = null;
+  if (props.device.framebus && clientId) {
+    try {
+      blob = await deviceFrame(props.device.id, clientId);
+    } catch {
+      // A missing local socket must not disable the original video screenshot.
+    }
+    if (!playing.value || viewer.value?.clientId !== clientId) return;
+  }
+  if (!blob) {
+    const { width, height } = screenSize(v);
+    if (!width || !height) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext('2d')?.drawImage(v, 0, 0);
+    blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  }
   if (!blob) throw new Error(t('截图失败', 'Screenshot failed'));
   if (navigator.clipboard?.write && window.ClipboardItem) {
     try {
@@ -421,7 +476,7 @@ async function run(id: string) {
 
 /** 从当前设备发送一次，由同一条输入路径分发给选中的同步目标。 */
 function sendText(text: string) {
-  if (owned.value && playing.value) viewer.value?.text(text);
+  if (!direct.value && owned.value && playing.value) viewer.value?.text(text);
   textOpen.value = false;
 }
 
@@ -490,7 +545,7 @@ onBeforeUnmount(() => {
     <header v-if="compact && !hideHeader">
       <i :class="{ online: device.online }" :title="deviceStatus(device)" />
       <strong class="truncate" :title="device.name">{{ device.name }}</strong>
-      <span class="truncate">{{ deviceStatus(device) }}</span>
+      <span class="truncate">{{ device.online && sourceLabel ? sourceLabel : deviceStatus(device) }}</span>
       <small v-if="alasStatus" class="alas-state" :data-state="alasStatus"
         :title="alasDetails?.join('\n')" :aria-label="'ALAS · ' + formatAlas(alasStatus)">
         <Bot /><b>{{ formatAlas(alasStatus) }}</b>
@@ -524,7 +579,13 @@ onBeforeUnmount(() => {
           :style="{ transform: 'rotate(' + rotation + 'deg)' }"
           @resize="kind === activeScreen && measureSource()"
         />
-        <div v-if="!playing" class="overlay">
+        <img v-if="previewUrl && canPreview" class="still" :src="previewUrl" :alt="device.name" />
+        <button v-if="canPreview" data-action="frame" class="frame" :disabled="fetching" @click="previewFrame"
+          :title="t('FrameBus 单帧预览', 'FrameBus still preview')">
+          <LoaderCircle v-if="fetching" class="spin" /><Camera v-else />
+          {{ previewUrl ? t('刷新静帧', 'Refresh still') : t('单帧预览', 'Still preview') }}
+        </button>
+        <div v-if="!playing && !(previewUrl && canPreview)" class="overlay">
           <LoaderCircle v-if="live" class="spin" />
           <Monitor v-else />
           <strong :class="{ 'text-sm': grid }">{{ status }}</strong>
@@ -749,6 +810,22 @@ header button {
   width: 100cqh;
   height: 100cqw;
 }
+.still { position: absolute; width: 100%; height: 100%; object-fit: contain; }
+.frame {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  z-index: 1;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #172333db;
+  color: white;
+  font-size: var(--ui-meta);
+}
+.frame svg.lucide { width: 15px; height: 15px; }
 .overlay {
   position: absolute;
   inset: 0;

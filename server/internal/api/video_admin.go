@@ -171,13 +171,14 @@ func (s *Server) videoStatus(w http.ResponseWriter, r *http.Request) {
 			item := M{"device_id": d["public_id"]}
 			kind := "failed"
 			if device, e := s.devices.Get(id); e == nil {
-				result := session.Restart(device, q.limited(q.defaults))
+				effective := s.captureOptions(device, q.limited(q.defaults))
+				result := session.Restart(device, effective)
 				item["viewer_count"] = result["viewer_count"]
 				if result["deferred"] == true {
 					kind = "deferred"
 				} else if result["restarted"] == true {
 					kind = "restarted"
-					item["stream_mode"] = q.defaults.Mode
+					item["stream_mode"] = effective.Mode
 				}
 			}
 			if kind == "failed" {

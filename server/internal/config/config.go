@@ -146,7 +146,11 @@ func (c *Config) Encoder(raw string) *Config {
 		}
 	}
 	for key, v := range local {
-		if key == "webrtc" || fields["encoder"][key] {
+		if key == "framebus_video" {
+			if enabled, ok := v.(bool); ok {
+				values[key] = enabled
+			}
+		} else if key == "webrtc" || fields["encoder"][key] {
 			values[key] = v
 		}
 	}

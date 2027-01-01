@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/device"
+	"github.com/Ange-Katrina/ScrcpyGate/server/internal/framebus"
 	"github.com/Ange-Katrina/ScrcpyGate/server/internal/mirror"
 	"github.com/go-chi/chi/v5"
 	"net/http"
@@ -18,6 +19,7 @@ func (s *Server) mirrorRoutes(r chi.Router) {
 		r.Post(d+"mirror/"+op, s.mirrorRequest)
 	}
 	r.Put(d+"mirror/settings", s.mirrorRequest)
+	r.Post(d+"mirror/frame", s.frameBusImage)
 	for _, op := range []string{"acquire", "release", "takeover"} {
 		r.Post(d+"control/"+op, s.controlRequest)
 	}
@@ -43,18 +45,37 @@ func (s *Server) MonitorMirrors(ctx context.Context) {
 	}
 }
 
+// captureOptions adjusts the effective capture without changing saved scrcpy presets.
+func (s *Server) captureOptions(d device.Device, o mirror.Options) mirror.Options {
+	if framebus.Directory(s.cfg, d.Address) == "" {
+		return o
+	}
+	cfg := s.devices.Encoder(d.ID)
+	if framebus.VideoEnabled(cfg, d.Address) {
+		o = o.ForFrameBus()
+		o.Bitrate = min(o.Bitrate, s.cfg.Rate("max_mbps", 10000000), cfg.Rate("max_mbps", 10000000))
+	}
+	return o
+}
+
 // openCapture rechecks the actual target after obtaining the per-device startup lock.
 func (s *Server) openCapture(ctx context.Context, d device.Device, o mirror.Options) (*mirror.Source, error) {
 	latest, e := s.devices.Get(d.ID)
 	if e != nil || !latest.Enabled || latest.Address != d.Address {
 		return nil, errors.New("device changed")
 	}
+	cfg := s.devices.Encoder(d.ID)
+	o.Bitrate = min(o.Bitrate, s.cfg.Rate("max_mbps", 10000000), cfg.Rate("max_mbps", 10000000))
+	if framebus.VideoEnabled(cfg, d.Address) != o.FrameBus {
+		return nil, errors.New("video source changed")
+	}
+	if o.FrameBus {
+		return mirror.Open(ctx, cfg, s.root, device.ADB{}, d, device.Status{}, o, nil)
+	}
 	st := s.devices.CheckCapture(ctx, d.ID)
 	if !st.OK {
 		return nil, errors.New("device not ready")
 	}
-	cfg := s.cfg.Encoder(s.db.Setting("runtime_options_v1:"+d.ID, "{}"))
-	o.Bitrate = min(o.Bitrate, s.cfg.Rate("max_mbps", 10000000), cfg.Rate("max_mbps", 10000000))
 	return mirror.Open(ctx, cfg, s.root, s.devices.ADB, d, st, o, &s.rtcHub)
 }
 
@@ -291,7 +312,7 @@ func (s *Server) mirrorRequest(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		effective := q.limited(o)
+		effective := s.captureOptions(d, q.limited(o))
 		if op == "settings" {
 			result = M{"ok": true, "effective": effective, "deferred": false, "restarted": false, "viewer_count": 0}
 			if session != nil {
