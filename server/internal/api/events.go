@@ -46,6 +46,7 @@ func (s *Server) Close() {
 	h.mu.Lock()
 	h.closing = true
 	h.mu.Unlock()
+	s.rds.close()
 	h.revoke("", "")
 	s.mirrors.Close()
 	h.pending.Wait()

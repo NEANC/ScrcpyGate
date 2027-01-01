@@ -286,6 +286,8 @@ func (s *Server) siteSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	result["settings"] = s.siteValues()
+	result["webEnabled"] = !s.webDisabled.Load()
+	result["rdsSupported"] = s.rdsSupported()
 	result["serverTime"], result["updatedAt"], result["timezone"] = now.Unix(), now.Unix(), now.Format("MST")
 	result["system"] = M{"version": s.version, "build": ""}
 	result["version"] = s.version

@@ -121,6 +121,20 @@ func (p *Pages) Serve(w http.ResponseWriter, r *http.Request, role, csrf string,
 			return
 		}
 	}
+	nonce := storage.Token(16)
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-"+nonce+"'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' ws: wss:; media-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+	shell.Execute(w, struct {
+		Main        entry
+		Site        map[string]any
+		CSRF, Nonce string
+	}{p.main, p.Site(r), csrf, nonce})
+}
+
+// Site shares only the public login metadata that also appears in the Vue shell.
+func (p *Pages) Site(r *http.Request) map[string]any {
 	lang := r.Header.Get("Accept-Language")
 	if cookie, e := r.Cookie("scrcpygate_locale"); e == nil {
 		lang = cookie.Value
@@ -136,14 +150,5 @@ func (p *Pages) Serve(w http.ResponseWriter, r *http.Request, role, csrf string,
 	if p.cfg.Bool("show_version", true) {
 		site["version"] = p.Version
 	}
-	nonce := storage.Token(16)
-	h := w.Header()
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Cache-Control", "no-store")
-	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'nonce-"+nonce+"'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' ws: wss:; media-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
-	shell.Execute(w, struct {
-		Main        entry
-		Site        map[string]any
-		CSRF, Nonce string
-	}{p.main, site, csrf, nonce})
+	return site
 }
