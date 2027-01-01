@@ -591,11 +591,12 @@ def check_mirror(page, url):
     assert len(sent) == 2 and {dest for dest, _ in sent} == targets
     assert all(data[14:].decode() == "测试文本" for _, data in sent)
     page.set_viewport_size({"width": 390, "height": 844})
-    expect(page.locator("[data-grid=layout]")).to_be_visible()
+    layout = page.locator("[data-grid=layout]")
+    expect(layout).to_be_visible()
     expect(page.locator("[data-grid=fit]")).to_be_hidden()
     for width in (320, 375, 390):
         page.set_viewport_size({"width": width, "height": 844})
-        page.locator("[data-grid=layout]").click()
+        layout.click()
         expect(page.locator("[data-grid=fit]")).to_be_visible()
         assert page.locator("#preview-layout").evaluate("el => el.scrollWidth <= el.clientWidth")
         page.keyboard.press("Escape")
@@ -680,16 +681,22 @@ def check_mirror(page, url):
     strip = page.locator(".tiles.carousel")
     expect(strip).to_be_visible()
     assert strip.evaluate("el => el.scrollWidth > el.clientWidth && el.scrollHeight <= el.clientHeight")
-    page.locator(".bar .direction").select_option("landscape")
+    layout.click()
+    page.get_by_role("combobox", name="画面方向").select_option("landscape")
+    page.keyboard.press("Escape")
     divider.press("Home")
     phone_min = pane.bounding_box()["height"]
     assert 265 <= phone_min <= 270
     drag(divider, dy=-140)
     assert pane.bounding_box()["height"] == phone_min
+    layout.click()
     headers.click()
+    page.keyboard.press("Escape")
     divider.press("Home")
     assert pane.bounding_box()["height"] == phone_min - 45
+    layout.click()
     headers.click()
+    page.keyboard.press("Escape")
     assert pane.bounding_box()["height"] == phone_min
     drag(divider, dy=115)
     assert pane.bounding_box()["height"] > phone_min + 100
