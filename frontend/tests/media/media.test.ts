@@ -72,6 +72,7 @@ function setup(mountRtc?: () => Promise<HTMLVideoElement>, playback?: Pick<Viewe
   state: ReturnType<typeof vi.fn>;
   control: ReturnType<typeof vi.fn>;
   frame: ReturnType<typeof vi.fn>;
+  notice: ReturnType<typeof vi.fn>;
 } {
   const video = document.createElement('video');
   Object.defineProperties(video, {
@@ -92,6 +93,7 @@ function setup(mountRtc?: () => Promise<HTMLVideoElement>, playback?: Pick<Viewe
   });
   video.load = vi.fn();
   video.setPointerCapture = vi.fn();
+  const notice = vi.fn();
   const state = vi.fn(),
     control = vi.fn(),
     frame = vi.fn();
@@ -101,10 +103,10 @@ function setup(mountRtc?: () => Promise<HTMLVideoElement>, playback?: Pick<Viewe
     ...playback,
     onState: state,
     onControl: control,
-    onNotice: vi.fn(),
+    onNotice: notice,
     onFrame: frame,
   });
-  return { video, viewer, state, control, frame };
+  return { video, viewer, state, control, frame, notice };
 }
 
 // Deliver a real frame before exercising an authorized control socket.
@@ -534,6 +536,142 @@ describe('Viewer lifecycle and input', () => {
       expect(lease.readyState).toBe(3);
       expect(state.mock.calls.at(-1)?.[0]).toBe('idle');
       expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {
+      viewer.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps control on an input failure without replaying it, but honors revocation', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const { viewer, notice } = setup();
+    const acquired = viewer.acquire();
+    const socket = sockets[0];
+    socket.open();
+    socket.message(JSON.stringify({ type: 'control_lock', ok: true }));
+    expect(await acquired).toBe(true);
+    const before = socket.sent.slice();
+    socket.message(JSON.stringify({ type: 'input_error' }));
+    socket.message(JSON.stringify({ type: 'input_error' }));
+    expect(viewer.owned).toBe(true);
+    expect(socket.readyState).toBe(FakeSocket.OPEN);
+    expect(socket.sent).toEqual(before);
+    expect(notice).toHaveBeenCalledTimes(1);
+    socket.message(JSON.stringify({ type: 'control_released', reason: 'takeover' }));
+    expect(viewer.owned).toBe(false);
+    expect(socket.readyState).toBe(3);
+    viewer.destroy();
+  });
+
+  async function controlledViewer() {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('fetch', async () => Response.json({ ok: true, viewer_token: 'switch' }));
+    const { viewer } = setup();
+    await viewer.start();
+    const video = sockets.at(-1)!;
+    video.open();
+    video.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2', client_id: 'first' }));
+    video.message(packet(1));
+    await vi.dynamicImportSettled();
+    const acquired = viewer.acquire(true);
+    const control = sockets.at(-1)!;
+    control.open();
+    control.message(JSON.stringify({ type: 'control_lock', ok: true }));
+    expect(await acquired).toBe(true);
+    return { viewer, video, control };
+  }
+
+  it('recovers an interrupted lease only after the replacement viewer displays a frame', async () => {
+    vi.useFakeTimers();
+    const { viewer, video } = await controlledViewer();
+    try {
+      viewer.key(3);
+      video.onclose!(new CloseEvent('close', { code: 1012 }));
+      expect(viewer.owned).toBe(false);
+      await vi.advanceTimersByTimeAsync(1500);
+      const replacement = sockets[2];
+      replacement.open();
+      replacement.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2', client_id: 'next' }));
+      await vi.advanceTimersByTimeAsync(500);
+      expect(sockets).toHaveLength(3);
+      replacement.message(packet(1));
+      await vi.dynamicImportSettled();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(sockets).toHaveLength(4);
+      const restored = sockets[3];
+      restored.open();
+      expect(restored.sent.map(data => JSON.parse(String(data)))).toEqual([
+        { type: 'bind_viewer', id: 'next' },
+        { type: 'acquire_control', force: false, only_if_free: true },
+      ]);
+      expect(viewer.owned).toBe(false);
+      restored.message(JSON.stringify({ type: 'control_lock', ok: true }));
+      expect(viewer.owned).toBe(true);
+      expect(restored.sent.some(p => p instanceof ArrayBuffer)).toBe(false);
+    } finally {
+      viewer.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it('reconnects control alone, stops on refusal and never forces a takeover', async () => {
+    vi.useFakeTimers();
+    const { viewer, control } = await controlledViewer();
+    try {
+      control.onclose!(new CloseEvent('close', { code: 1006 }));
+      await vi.advanceTimersByTimeAsync(600);
+      expect(sockets).toHaveLength(3);
+      sockets[2].open();
+      expect(JSON.parse(String(sockets[2].sent.at(-1)))).toEqual({
+        type: 'acquire_control', force: false, only_if_free: true,
+      });
+      sockets[2].message(JSON.stringify({ type: 'control_lock', ok: false, owner: 'new tab' }));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(sockets).toHaveLength(3);
+      expect(viewer.owned).toBe(false);
+    } finally {
+      viewer.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['release', 'takeover', 'idle', 'forbidden', 'stop', 'destroy'])(
+    'does not reconnect after %s',
+    async reason => {
+      vi.useFakeTimers();
+      const { viewer, control } = await controlledViewer();
+      try {
+        if (reason === 'takeover' || reason === 'idle') {
+          control.message(JSON.stringify({ type: 'control_released', reason }));
+        } else if (reason === 'forbidden') control.onclose!(new CloseEvent('close', { code: 4403 }));
+        else {
+          control.onclose!(new CloseEvent('close', { code: 1006 }));
+          if (reason === 'stop') await viewer.stop();
+          else if (reason === 'destroy') viewer.destroy();
+          else viewer.release();
+        }
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(viewer.owned).toBe(false);
+        expect(sockets).toHaveLength(2);
+      } finally {
+        viewer.destroy();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it('bounds recovery attempts when control stays offline', async () => {
+    vi.useFakeTimers();
+    const { viewer, control } = await controlledViewer();
+    try {
+      control.onclose!(new CloseEvent('close', { code: 1006 }));
+      for (const wait of [500, 1500, 3000]) {
+        await vi.advanceTimersByTimeAsync(wait);
+        sockets.at(-1)!.onclose!(new CloseEvent('close', { code: 1006 }));
+      }
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(sockets).toHaveLength(5);
+      expect(viewer.owned).toBe(false);
     } finally {
       viewer.destroy();
       vi.useRealTimers();
