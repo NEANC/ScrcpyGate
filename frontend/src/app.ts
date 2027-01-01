@@ -34,8 +34,17 @@ export interface Site {
 declare global {
   interface Window {
     ScrcpyGateConfig?: Site;
+    RedawnClient?: { api: number; alasNative: boolean; admin?: boolean; landscape?: boolean };
+    __rdForceRelay?: boolean;
   }
 }
+
+// A local shell can request presentation changes only. Roles still come from /api/me.
+export function nativeClient() {
+  const client = window.RedawnClient;
+  return client?.api === 1 && client.alasNative === true ? client : undefined;
+}
+
 export const site: Site = window.ScrcpyGateConfig ?? {
   title: 'ScrcpyGate',
   locale: 'zh-CN',

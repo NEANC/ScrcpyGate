@@ -126,6 +126,26 @@ afterEach(() => {
 });
 
 describe('Raw v2 video', () => {
+  it.each([true, false])('honors WebSocket-only playback only inside a compatible client (%s)', async (alasNative) => {
+    vi.stubGlobal('RedawnClient', { api: 1, alasNative });
+    vi.stubGlobal('__rdForceRelay', true);
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('fetch', async () => Response.json({ ok: true, viewer_token: 'test' }));
+    const mountRtc = vi.fn();
+    const { viewer } = setup(mountRtc);
+    await viewer.start();
+    const socket = sockets[0];
+    const query = new URL(socket.url).searchParams;
+    expect(query.has('rtc')).toBe(!alasNative);
+    expect(query.has('view')).toBe(false);
+    socket.open();
+    if (alasNative) {
+      socket.message(JSON.stringify({ type: 'hello', video_transport: 'raw-v2', rtc: true, rtc_epoch: 1 }));
+      expect(mountRtc).not.toHaveBeenCalled();
+    }
+    viewer.destroy();
+  });
+
   it('validates packet framing and wraps sequence numbers', () => {
     expect(parseRawPacket(packet(7)).sequence).toBe(7);
     expect(isNewerSequence(0, 0xffff_ffff)).toBe(true);

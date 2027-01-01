@@ -1,9 +1,42 @@
 import { expect, it, vi } from 'vitest';
 import { effectScope, nextTick } from 'vue';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { syncPreferences, refreshSession, session, t, locale } from '../../src/app';
 import Dialog from '../../src/components/Dialog.vue';
 import App from '../../src/App.vue';
+
+it('boots the native toolbar and CSRF from /me only and clears privileges on revocation', async () => {
+  const client = { api: 1, alasNative: true, admin: false };
+  const replace = vi.fn();
+  vi.stubGlobal('RedawnClient', client);
+  vi.stubGlobal('location', { origin: location.origin, pathname: '/mirror', search: '', replace });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  vi.stubGlobal('WebSocket', class { close() {} });
+  document.head.innerHTML = '<meta name="csrf-token" content="">';
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({
+    user: { username: 'test', is_active: true, is_admin: true, oidc_enabled: false }, csrf_token: 'fresh',
+  })).mockImplementation(() => new Promise(() => {}));
+  vi.stubGlobal('fetch', fetcher);
+  const page = mount(App, { global: { stubs: { AsyncComponentWrapper: true } } });
+  try {
+    expect(client.admin).toBe(false);
+    await flushPromises();
+    expect(fetcher.mock.calls[0][0]).toBe(location.origin + '/api/me');
+    expect(document.head.querySelector('meta')?.content).toBe('fresh');
+    expect(client.admin).toBe(true);
+    session.is_admin = false;
+    await nextTick();
+    expect(client.admin).toBe(false);
+    session.is_admin = true;
+    await nextTick();
+    document.dispatchEvent(new Event('scrcpygate:auth-invalid'));
+    expect(replace).toHaveBeenCalledWith('/login');
+    expect(client.admin).toBe(false);
+  } finally {
+    page.unmount();
+    document.head.innerHTML = '';
+  }
+});
 
 it('discards the previous role even when an old session request finishes late', async () => {
   let done!: (res: Response) => void;

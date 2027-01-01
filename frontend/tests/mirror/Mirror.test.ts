@@ -104,6 +104,22 @@ describe('mirror workbench', () => {
     history.replaceState(null, '', '/mirror');
   });
 
+  it.each([true, false])('stops only native workbench streams on hide (native ALAS = %s)', async (alasNative) => {
+    vi.stubGlobal('RedawnClient', { api: 1, alasNative, landscape: true });
+    const page = mountWorkbench();
+    await flushPromises();
+    const viewer = state.viewers.get('a')!;
+    await viewer.start();
+    await flushPromises();
+    document.dispatchEvent(new Event('redawn:hide'));
+    await flushPromises();
+    expect(viewer.stop).toHaveBeenCalledTimes(alasNative ? 1 : 0);
+    expect(page.get<HTMLSelectElement>('select.direction').element.value).toBe(alasNative ? 'landscape' : 'auto');
+    page.unmount();
+    document.dispatchEvent(new Event('redawn:hide'));
+    expect(viewer.stop).toHaveBeenCalledTimes(alasNative ? 1 : 0);
+  });
+
   it('opens only authorized ALAS links and consumes the initial selection once', async () => {
     history.replaceState(null, '', '/mirror?alas=Unbound');
     const page = mountWorkbench();

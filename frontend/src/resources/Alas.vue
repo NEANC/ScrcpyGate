@@ -14,7 +14,7 @@ import {
 } from '@lucide/vue';
 import { request } from '../api';
 import { bindingConflict, configDevice, removeBinding as unlink, saveBinding as writeBinding, type Binding } from './grants';
-import { dateTime, errorText, t, toast } from '../app';
+import { dateTime, errorText, nativeClient, t, toast } from '../app';
 import Dialog from '../components/Dialog.vue';
 import AlasEditor from './AlasEditor.vue';
 import AlasRelay from './AlasRelay.vue';
@@ -508,7 +508,7 @@ onBeforeUnmount(() => {
           <RefreshCw />
           {{ t('刷新', 'Refresh') }}
         </button>
-        <a class="btn" href="/api/admin/alas/webui/" target="_blank" rel="noopener noreferrer">
+        <a v-if="!nativeClient()" class="btn" href="/api/admin/alas/webui/" target="_blank" rel="noopener noreferrer">
           <ExternalLink />
           {{ t('原生 WebUI', 'Native WebUI') }}
         </a>

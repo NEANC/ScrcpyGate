@@ -5,6 +5,18 @@ import Account from '../../src/components/Account.vue';
 import Notifications from '../../src/components/Notifications.vue';
 import { session, site } from '../../src/app';
 
+it('keeps a same-origin client on local sign-in when OIDC redirects are configured', async () => {
+  vi.stubGlobal('RedawnClient', { api: 1, alasNative: true });
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ oidc: 'auto' }));
+  vi.stubGlobal('fetch', fetcher);
+  const page = mount(Login);
+  await flushPromises();
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(page.find('#login-oidc').exists()).toBe(false);
+  expect(page.find('#login-submit').exists()).toBe(true);
+  page.unmount();
+});
+
 it('offers admin enrollment, validates confirmation locally and respects the remember setting', async () => {
   site.remember = false;
   const f = vi.fn().mockResolvedValue(Response.json({ setup_required: true, min_password_length: 12 }));

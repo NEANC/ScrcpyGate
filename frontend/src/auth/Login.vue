@@ -2,7 +2,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { ArrowRight, CheckCircle2, Eye, EyeOff, KeyRound, LoaderCircle, ShieldCheck, UserRound } from '@lucide/vue';
 import { ApiError, request } from '../api';
-import { errorText, site, t, type SessionResponse } from '../app';
+import { errorText, nativeClient, site, t, type SessionResponse } from '../app';
 import Preferences from '../components/Preferences.vue';
 import Brand from '../components/Brand.vue';
 import type { Challenge } from './challenge';
@@ -64,7 +64,7 @@ async function inspect(auto = false) {
       return;
     }
     setup.value = !!policy.setup_required;
-    oidc.value = !!policy.oidc && !setup.value;
+    oidc.value = !!policy.oidc && !setup.value && !nativeClient();
     minimum.value = policy.min_password_length ?? 12;
     if (setup.value) username.value = 'admin';
     needHttps.value = !!policy.captcha_enabled && !crypto.subtle;

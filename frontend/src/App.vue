@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watchEffect, type Component } from 'vue';
 import { AlertTriangle, CheckCircle2, Info, LoaderCircle } from '@lucide/vue';
 import { admin, login } from './navigation';
-import { dateTime, errorText, flash, preference, refreshSession, returnToLogin, session, site, syncPreferences, t } from './app';
+import { dateTime, errorText, flash, nativeClient, preference, refreshSession, returnToLogin, session, site, syncPreferences, t } from './app';
 import { startPresence } from './presence';
 import { resumeWatch, stopWatch, watchWarning } from './media/watch';
 import Account from './components/Account.vue';
@@ -32,6 +32,13 @@ let disconnect: (() => void) | undefined;
 let active = true;
 let loading = false;
 syncPreferences();
+
+const client = nativeClient();
+if (client) {
+  watchEffect(() => {
+    client.admin = !login && ready.value && session.is_active && session.is_admin && !session.must_change_password;
+  }, { flush: 'sync' });
+}
 
 // Keep the tab's deadline visible when the viewer is in the background.
 const countdown = computed(() => {
