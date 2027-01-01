@@ -544,6 +544,31 @@ describe('mirror workbench', () => {
     direct.unmount();
   });
 
+  it('keeps mobile layout options in one popover without remounting previews', async () => {
+    vi.stubGlobal('innerWidth', 375);
+    const page = mountWorkbench();
+    try {
+      await flushPromises();
+      await page.get('[data-layout="grid"]').trigger('click');
+      const menu = page.get('#preview-layout');
+      expect(page.get('[data-grid="layout"]').attributes('popovertarget')).toBe('preview-layout');
+      expect(menu.attributes('popover')).toBe('auto');
+      expect(page.get('[data-grid="start"]').element.closest('[popover]')).toBeNull();
+      const viewer = state.viewers.get('a');
+      await menu.get('[data-grid="fit"]').trigger('click');
+      await menu.get('[data-grid="arrangement"]').setValue('focus');
+      await menu.get('[data-grid="featured"]').setValue('b');
+      expect(menu.get<HTMLSelectElement>('[data-grid="featured"]').element.value).toBe('b');
+      await menu.get('[data-grid="move"]').trigger('click');
+      expect(page.find('[data-grid="done"]').exists()).toBe(true);
+      await page.get('[data-grid="done"]').trigger('click');
+      expect(page.find('[data-place]').exists()).toBe(false);
+      expect(state.viewers.get('a')).toBe(viewer);
+    } finally {
+      page.unmount();
+    }
+  });
+
   it('isolates layouts by account and screen and ignores invalid preferences', async () => {
     const key = 'scrcpygate-workspace:phone:operator';
     localStorage.setItem(key, JSON.stringify({ mode: 'grid', zoom: 5000, automatic: true, width: -1 }));
