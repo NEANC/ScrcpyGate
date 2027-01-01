@@ -1,0 +1,30 @@
+[Unit]
+Description=Gate private data socket for an existing RDC connection
+After=rdc.service network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+SupplementaryGroups=sg-rdc-gate
+Environment=SG_RDC_DIR=/var/lib/sg-rdc-adapter
+EnvironmentFile=-/etc/sg-rdc-adapter.conf
+ExecStart=/usr/local/bin/sg-rdc-adapter
+Restart=on-failure
+RestartSec=5
+UMask=0007
+ProtectSystem=strict
+ReadWritePaths=/var/lib/sg-rdc-adapter
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -96,3 +96,41 @@ func TestExternalKeyMissing(t *testing.T) {
 		t.Fatal("replaced missing key")
 	}
 }
+
+func TestRDSOnlyRotation(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	old := Token(32)
+	t.Setenv(keyEnv, old)
+	t.Setenv(keyEnv+"_FILE", filepath.Join(s.Dir, ".alas-token-encryption-key"))
+	raw, err := s.Seal("d1:", "sample-device-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(map[string]string{"rds_invite": raw}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(keyEnv, "")
+	t.Setenv(keyEnv+"_PREVIOUS", "")
+	if s.Provision() == nil {
+		t.Fatal("missing encryption key replaced")
+	}
+	if m, err := s.rotationStatus(); err == nil || m["state"] != "rds_unreadable" {
+		t.Fatal(m, err)
+	}
+	t.Setenv(keyEnv+"_PREVIOUS", old)
+	t.Setenv(keyEnv, Token(32))
+	if m, err := s.rotationStatus(); err != nil || m["needs_rotation"] != true {
+		t.Fatal(m, err)
+	}
+	if err := s.RotateCredentials(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(keyEnv+"_PREVIOUS", "")
+	if v, err := s.Unseal("d1:", s.Setting("rds_invite", "")); err != nil || v != "sample-device-code" {
+		t.Fatal("RDS credential was not rotated")
+	}
+}

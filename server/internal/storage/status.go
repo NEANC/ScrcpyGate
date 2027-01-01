@@ -38,7 +38,7 @@ func CredentialStatus(dir string) error {
 	return e
 }
 
-// rotationStatus reads one SQLite snapshot and never returns either setting's contents.
+// rotationStatus reads one SQLite snapshot and never returns credentials.
 func (s *Store) rotationStatus() (map[string]any, error) {
 	values, err := encryptedSettings(s.DB)
 	if err != nil {
@@ -77,6 +77,16 @@ func (s *Store) rotationStatus() (map[string]any, error) {
 		_, old, err := s.unseal("p1:", push)
 		if err != nil {
 			return failed("push_unreadable")
+		}
+		if old {
+			status["needs_rotation"] = true
+		}
+	}
+	if raw := values["rds_invite"]; raw != "" {
+		_, old, err := s.unseal("d1:", raw)
+		if err != nil {
+			status["decryptable"] = false
+			return failed("rds_unreadable")
 		}
 		if old {
 			status["needs_rotation"] = true

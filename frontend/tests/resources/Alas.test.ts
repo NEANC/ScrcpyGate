@@ -36,6 +36,16 @@ describe('Alas', () => {
     request.mockReset();
   });
 
+  it.each([1, 2])('keeps the JSON editor but hides proxied HTML only on compatible native API %i', async (api) => {
+    vi.stubGlobal('RedawnClient', { api, alasNative: true });
+    request.mockResolvedValue(overview);
+    const page = mount(Alas);
+    await flushPromises();
+    expect(page.find('[href="/api/admin/alas/webui/"]').exists()).toBe(api !== 1);
+    expect(page.get('.binding-card').text()).toContain('farm');
+    page.unmount();
+  });
+
   it('shows implicit admin access without creating editable grants or duplicating bound configs', async () => {
     request.mockResolvedValue({
       ...overview,

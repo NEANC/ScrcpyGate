@@ -1,0 +1,13 @@
+# Merge into the Gate service. No published data port or host networking.
+services:
+  gate:
+    environment:
+      SG_RDC_DIR: /run/sg-rdc
+    group_add:
+      - "${SG_RDC_GID:?Set SG_RDC_GID to the numeric gid of sg-rdc-gate}"
+    volumes:
+      - type: bind
+        source: /var/lib/sg-rdc-adapter
+        target: /run/sg-rdc
+        bind:
+          create_host_path: false

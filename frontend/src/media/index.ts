@@ -1,6 +1,6 @@
 import { isNewerSequence, parseRawPacket, RawStartupQueue, type JMuxerPlayer, type RawPacket } from './raw-v2';
 import { openDecoder } from './webcodecs';
-import { errorText, t } from '../app';
+import { errorText, nativeClient, t } from '../app';
 import { ApiError, request, wsUrl } from '../api';
 import { attachPointer, remapInput, type Screen } from './pointer';
 import { attachKeyboard } from './keyboard';
@@ -63,6 +63,7 @@ export function setTargets(targets: () => Viewer[]): void {
 
 /** 创建管理单个设备视频、控制租约和触控输入的 Viewer。 */
 export function createViewer(video: HTMLVideoElement, options: ViewerOptions): Viewer {
+  const allowRtc = !options.grid && !(nativeClient() && window.__rdForceRelay === true);
   let videoSocket: WebSocket | null = null;
   let starting: Promise<void> | undefined;
   let sampleAt = 0,
@@ -294,7 +295,7 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
 
   // Keep WS playing until an authenticated receiver has a decoded current frame.
   async function startRtc(epoch: number) {
-    if (options.grid || protocol !== 'raw-v2' || !videoSocket || !Number.isSafeInteger(epoch) || epoch <= rtcEpoch)
+    if (!allowRtc || protocol !== 'raw-v2' || !videoSocket || !Number.isSafeInteger(epoch) || epoch <= rtcEpoch)
       return;
     if (receiver) fallbackRtc('epoch_changed', false);
     rtcEpoch = epoch;
@@ -665,8 +666,8 @@ export function createViewer(video: HTMLVideoElement, options: ViewerOptions): V
     if (!started.ok || !started.viewer_token) throw new Error(t('设备无法启动投屏', 'Could not start mirroring'));
     viewerToken = started.viewer_token;
     const query = new URLSearchParams({ viewer_token: started.viewer_token });
-    if (!options.grid) query.set('rtc', '1');
-    else query.set('view', 'grid');
+    if (options.grid) query.set('view', 'grid');
+    else if (allowRtc) query.set('rtc', '1');
     const socket = new WebSocket(wsUrl(`/ws/devices/${encodeURIComponent(options.deviceId)}/video?${query}`));
     videoSocket = socket;
     sampleBytes = sampleFrames = probe = probeAt = 0;

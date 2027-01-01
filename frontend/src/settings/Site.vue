@@ -3,6 +3,8 @@ import { onMounted, ref } from 'vue';
 import { Download, RefreshCw, RotateCcw, Save, Upload, Wrench } from '@lucide/vue';
 import { download, request } from '../api';
 import { errorText, t, toast } from '../app';
+import Dialog from '../components/Dialog.vue';
+import Rds from './Rds.vue';
 import Runtime from './Runtime.vue';
 
 interface Settings {
@@ -14,6 +16,8 @@ interface Settings {
 }
 interface Snapshot {
   settings: Settings;
+  webEnabled?: boolean;
+  rdsSupported?: boolean;
   version: string;
   timezone: string;
   serverTime: number;
@@ -22,6 +26,7 @@ const data = ref<Snapshot>();
 const original = ref('');
 const busy = ref(false);
 const failure = ref('');
+const confirmWebOff = ref(false);
 const importing = ref<HTMLInputElement>();
 const dirty = () => !!data.value && JSON.stringify(data.value.settings) !== original.value;
 
@@ -32,6 +37,27 @@ async function load() {
   try {
     data.value = await request<Snapshot>('/api/admin/settings');
     original.value = JSON.stringify(data.value.settings);
+  } catch (e) {
+    failure.value = errorText(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+// Keep delivery out of the retention draft, imports and resets.
+async function setWeb(enabled: boolean) {
+  if (busy.value || typeof data.value?.webEnabled !== 'boolean') return;
+  confirmWebOff.value = false;
+  busy.value = true;
+  failure.value = '';
+  try {
+    const result = await request<{ enabled: boolean }>('/api/admin/settings/web', {
+      method: 'PUT',
+      body: { enabled },
+    });
+    if (result.enabled !== enabled) throw new Error(t('请刷新以核实网页分发状态。', 'Refresh to verify web delivery.'));
+    data.value.webEnabled = enabled;
+    toast(enabled ? t('网页分发已开启', 'Web delivery enabled') : t('网页分发已关闭', 'Web delivery disabled'), 'success');
   } catch (e) {
     failure.value = errorText(e);
   } finally {
@@ -137,6 +163,39 @@ onMounted(() => {
       </button>
     </header>
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
+    <section v-if="typeof data?.webEnabled === 'boolean'" class="card stack">
+      <div class="toolbar justify-between">
+        <h2>{{ t('网页分发', 'Web delivery') }}</h2>
+        <label class="toolbar">
+          {{ data.webEnabled ? t('已开启', 'On') : t('已关闭', 'Off') }}
+          <input
+            type="checkbox" role="switch" class="switch" :aria-label="t('网页分发', 'Web delivery')"
+            aria-describedby="web-description" :aria-checked="data.webEnabled" :checked="data.webEnabled"
+            :disabled="busy" @click.prevent="data.webEnabled ? confirmWebOff = true : setWeb(true)"
+          />
+        </label>
+      </div>
+      <p id="web-description" class="muted">
+        {{ data.webEnabled
+          ? t('浏览器可访问工作台、后台和 ALAS 网页。关闭后仅提供客户端所需的数据接口。',
+              'Browsers can open the workbench, administration and ALAS pages. Turn this off to serve only client data.')
+          : t('网页已关闭。客户端仍可登录、投屏和操作 ALAS。重新开启后可用浏览器访问。',
+              'Web pages are off. Clients can still sign in, cast and manage ALAS. Turn this on to restore browser access.') }}
+      </p>
+    </section>
+    <Dialog v-if="confirmWebOff" :title="t('关闭网页分发？', 'Turn off web delivery?')" @close="confirmWebOff = false">
+      <div class="stack">
+        <p>{{ t('浏览器将无法打开或刷新登录页、工作台、后台和 ALAS 网页。已打开的页面可能暂时可用。',
+                'Browsers cannot open or reload sign-in, the workbench, administration or ALAS pages. Open pages may keep working temporarily.') }}</p>
+        <p>{{ t('请先确认能在内置工作台的客户端中以管理员身份登录。要恢复浏览器访问，请在客户端的“后台 → 站点设置”重新开启网页分发。',
+                'First verify admin sign-in with a client that bundles the workbench. To restore browser access, enable Web delivery in Administration → Site settings in that client.') }}</p>
+      </div>
+      <template #footer>
+        <button type="button" class="btn" @click="confirmWebOff = false">{{ t('取消', 'Cancel') }}</button>
+        <button type="button" class="btn danger" :disabled="busy" @click="setWeb(false)">{{ t('确认关闭', 'Turn off') }}</button>
+      </template>
+    </Dialog>
+    <Rds v-if="data?.rdsSupported === true" />
     <Runtime area="site" />
     <form v-if="data" class="card retention" @submit.prevent="save">
       <h2>{{ t('记录保留', 'Record retention') }}</h2>

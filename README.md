@@ -16,6 +16,8 @@ English · [简体中文](README.zh.md)
 
 </div>
 
+[Local clients, web delivery controls and optional RDS networking](deploy/sg-rdc/README.en.md)
+
 [NEANC](https://github.com/NEANC/ScrcpyGate) maintains this fork of [Ange-Katrina/ScrcpyGate](https://github.com/Ange-Katrina/ScrcpyGate) independently.
 
 ScrcpyGate is a self-hosted [scrcpy](https://github.com/Genymobile/scrcpy) gateway for Android phones and emulators. Connect devices to one server, then give teammates access to the ones they need. Each viewer needs only a browser.

@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -48,6 +49,8 @@ type Server struct {
 	relayWake    chan struct{}
 	webUITickets sync.Map
 	settingsMu   sync.Mutex
+	webDisabled  atomic.Bool
+	rds          rdsClient
 	alasStatusMu sync.Mutex
 	alasStatuses map[string]*alasStatusEntry
 	live         hub
@@ -101,10 +104,33 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 	s.mirrors.OnViewers = func(id string, count int) {
 		s.broadcastDevice(id, M{"device_id": s.db.PublicID(id), "viewer_count": count}, "viewer_count")
 	}
+	s.loadWebDistribution()
 	s.Use(s.boundary)
-	for _, path := range []string{"/healthz", "/api/access-status"} {
-		s.Get(path, func(w http.ResponseWriter, r *http.Request) { reply(w, 200, M{"ok": true}) })
-	}
+	s.Get("/healthz", func(w http.ResponseWriter, r *http.Request) { reply(w, 200, M{"ok": true}) })
+	s.Get("/api/access-status", func(w http.ResponseWriter, r *http.Request) {
+		data := M{"ok": true}
+		switch mode := r.URL.Query().Get("client"); mode {
+		case "probe":
+			data["gate"] = 1
+			if isRDS(r) {
+				w.Header().Set("X-SG-Gate", "1")
+			}
+		case "1", "route":
+			data["gate"] = 1
+			if mode == "1" {
+				data["site"] = pages.Site(r)
+				// Protocol support only. Device and ALAS permissions are checked on each request.
+				data["panel"], data["alas_native"], data["rtc"] = false, true, true
+			}
+			if u := current(r); u.Role == "admin" && u.Active() && !u.MustChange {
+				ip, _ := netip.ParseAddr(s.cfg.String("SG_RTC_LAN_IP", ""))
+				if ip.Is4() && ip.IsPrivate() && s.allowedHost(ip.String()) {
+					data["lan_ip"] = ip.String()
+				}
+			}
+		}
+		reply(w, 200, data)
+	})
 	for _, path := range web.Routes {
 		s.Get(path, func(w http.ResponseWriter, r *http.Request) {
 			u := current(r)
@@ -140,6 +166,9 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Get("/api/admin/settings", s.siteSettings)
 		r.Get("/api/admin/settings/export", s.siteSettings)
 		r.Put("/api/admin/settings", s.siteSettings)
+		r.Put("/api/admin/settings/web", s.setWebDistribution)
+		r.Get("/api/admin/settings/rds", s.rdsSettings)
+		r.Put("/api/admin/settings/rds", s.rdsSettings)
 		for _, op := range []string{"reset", "import", "maintenance"} {
 			r.Post("/api/admin/settings/"+op, s.siteSettings)
 		}
@@ -221,6 +250,7 @@ func New(db *storage.Store, c *config.Config, events *audit.Log, root string) (*
 		r.Put("/api/admin/login-guard", s.policy)
 		r.Post("/api/admin/login-guard/unlock", s.policy)
 	})
+	s.restoreRDS()
 	return s, nil
 }
 
@@ -307,26 +337,13 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 			fail(w, 403, "untrusted proxy")
 			return
 		}
-		public, _ := url.Parse(s.cfg.String("PUBLIC_BASE_URL", ""))
-		base := ""
-		if public != nil {
-			base = public.Host
-		}
 		host := strings.ToLower(strings.TrimSuffix((&url.URL{Host: r.Host}).Hostname(), "."))
 		scheme := "http"
 		if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 			scheme = "https"
 		}
 		requestOrigin := canonicalOrigin(scheme, r.Host)
-		allowed := false
-		for _, v := range strings.Split("localhost,127.0.0.1,::1,scrcpygate,web-scrcpy,"+s.cfg.String("ALLOWED_HOSTS", "")+","+base, ",") {
-			v = strings.TrimSpace(v)
-			if v == host || strings.EqualFold((&url.URL{Host: v}).Hostname(), host) {
-				allowed = true
-				break
-			}
-		}
-		if !allowed || host == "" {
+		if host == "" || !isRDS(r) && !s.allowedHost(host) {
 			fail(w, 400, "invalid host")
 			return
 		}
@@ -350,6 +367,10 @@ func (s *Server) boundary(next http.Handler) http.Handler {
 		if banned {
 			s.deniedAccess(r, ip.String(), 403, "deny_ban")
 			fail(w, 403, "ip_banned")
+			return
+		}
+		if s.webDisabled.Load() && !dataRoute(r) {
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/static/assets/") {
@@ -466,4 +487,19 @@ func downloadReady(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+func (s *Server) allowedHost(host string) bool {
+	public, _ := url.Parse(s.cfg.String("PUBLIC_BASE_URL", ""))
+	base := ""
+	if public != nil {
+		base = public.Host
+	}
+	for _, v := range strings.Split("localhost,127.0.0.1,::1,scrcpygate,web-scrcpy,"+s.cfg.String("ALLOWED_HOSTS", "")+","+base, ",") {
+		v = strings.TrimSpace(v)
+		if v == host || strings.EqualFold((&url.URL{Host: v}).Hostname(), host) {
+			return true
+		}
+	}
+	return false
 }

@@ -3,7 +3,7 @@ import { ref } from 'vue';
 import { AlertCircle, LogOut, MonitorX, ShieldCheck } from '@lucide/vue';
 import Dialog from './Dialog.vue';
 import { request } from '../api';
-import { dateTime, errorText, logout, returnToLogin, session, t, toast } from '../app';
+import { dateTime, errorText, logout, nativeClient, returnToLogin, session, t, toast } from '../app';
 
 const emit = defineEmits<{ close: [] }>();
 const current = ref(''),
@@ -162,7 +162,7 @@ async function close() {
         </div>
       </form>
       <button
-        v-if="session.oidc_enabled && session.is_active && !session.must_change_password && mode === 'password'"
+        v-if="session.oidc_enabled && !nativeClient() && session.is_active && !session.must_change_password && mode === 'password'"
         id="account-oidc"
         class="btn"
         :disabled="busy"

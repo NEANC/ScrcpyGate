@@ -23,7 +23,7 @@ import {
   ShieldCheck,
 } from '@lucide/vue';
 import { ApiError, request } from '../api';
-import { errorText, preference, session, t, toast } from '../app';
+import { errorText, nativeClient, preference, session, t, toast } from '../app';
 import Account from '../components/Account.vue';
 import Dialog from '../components/Dialog.vue';
 import Notifications from '../components/Notifications.vue';
@@ -64,6 +64,7 @@ interface Snapshot {
   user?: typeof session;
 }
 const initialQuery = new URLSearchParams(location.search);
+const client = nativeClient();
 const initialDevice = initialQuery.get('device');
 let initialAlas = initialQuery.get('alas');
 const viewportWidth = ref(window.innerWidth);
@@ -152,7 +153,7 @@ const compactSync = computed(() => narrow.value || (isSplit.value && viewportWid
 const touch = window.matchMedia?.('(pointer: coarse)').matches;
 const directionKey = computed(() => previews.value ? 'gridDirection' : 'singleDirection');
 const orientation = computed({
-  get: () => prefs.value[directionKey.value] || (narrow.value || touch ? 'portrait' : 'auto'),
+  get: () => prefs.value[directionKey.value] || (client?.landscape ? 'landscape' : narrow.value || touch ? 'portrait' : 'auto'),
   set(value: Orientation) {
     prefs.value[directionKey.value] = value;
     rememberView();
@@ -688,19 +689,30 @@ async function choose(id: string, open = false) {
 }
 
 // Stop only this browser's own watchers.
-async function stopAll() {
-  if (!confirm(t('停止当前所有投屏？', 'Stop all your streams?'))) return;
+async function stopStreams() {
   waitingForPreview.clear();
   exitControl();
   busy.value = true;
   try {
-    await Promise.all([...viewers.values()].map((v) => v.stop()));
+    await Promise.all(liveIds.value.map((id) => viewers.get(id)?.stop()));
   } catch (e) {
     toast(errorText(e), 'error');
   } finally {
     busy.value = false;
   }
 }
+
+function stopAll() {
+  if (confirm(t('停止当前所有投屏？', 'Stop all your streams?'))) void stopStreams();
+}
+
+// Native settings can cover an active WebView without triggering pagehide.
+function nativeVisibility() {
+  if (document.hidden) void stopStreams();
+}
+if (client) watch(mode, (next) => {
+  if (next === 'alas') void stopStreams();
+});
 
 // Receive state changes through the single presence socket.
 function event({ detail }: CustomEvent) {
@@ -761,6 +773,10 @@ onMounted(() => {
     return viewer?.owned ? [viewer] : [];
   }));
   document.addEventListener('scrcpygate:event', event as EventListener);
+  if (client) {
+    document.addEventListener('redawn:hide', stopStreams);
+    document.addEventListener('visibilitychange', nativeVisibility);
+  }
   if (window.ResizeObserver) {
     observe = new ResizeObserver((entries) => {
       for (const { target, contentRect } of entries) {
@@ -780,6 +796,8 @@ onBeforeUnmount(() => {
   catalogGeneration++;
   clearInterval(timer);
   document.removeEventListener('scrcpygate:event', event as EventListener);
+  document.removeEventListener('redawn:hide', stopStreams);
+  document.removeEventListener('visibilitychange', nativeVisibility);
   observe?.disconnect();
   sync();
   setTargets(() => []);
