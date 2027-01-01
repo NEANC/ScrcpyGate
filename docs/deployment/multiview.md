@@ -40,4 +40,6 @@ Select the sync button again to work independently. Removing a window releases c
 
 ## On a phone
 
+In Console and Linked view, tap **Layout** in the preview toolbar to change orientation, preview rate, automatic arrangement, featured device, device headers or zoom. Tap **Move**, select two previews to swap them, then tap the check mark to finish. Tap outside the panel to dismiss it.
+
 On narrow screens, **Linked view** stacks the panes. In **Console** (the four-square icon), tap the sliders for **Display settings** or the pointer for **Control mode**. Swipe inside a controlled picture to operate the device, or start a swipe on its name to scroll the workspace.
